@@ -1,9 +1,8 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
-import { commandProgram, notOnPath, spawnProgram } from "../../program-launch.ts";
 import { readGobraOutput } from "../../readers/gobra.ts";
 import { readGoArchitecture, readGoList } from "../../readers/go-list.ts";
 import { TrustLedger } from "../../trust/ledger.ts";
@@ -15,22 +14,11 @@ import { matchTrusted, readSourceText, type Site, type SourceText } from "../tru
 import { goPackageName, scanGoTopLevelFuncs, type DeclaredGoFunc } from "./declarations.ts";
 import { gobraSoundnessProblems } from "./soundness.ts";
 import { gobraMemberStatus, hasGobraEvidence, parseGobraStats, type GobraMemberStat } from "./stats.ts";
-import { cleanGobraEnv, gobraArgv, goModuleRoot, goPackages, isGoRefuteFile, isGoSpotFile } from "./unit.ts";
+import { cleanGobraEnv, gobraArgv, goModuleRoot, isGoRefuteFile, isGoSpotFile } from "./unit.ts";
+import { gobraRunner, readGobraBytes, readGobraStatsFile, type GobraGateRun } from "./runner.ts";
+import { withGoSnapshot, type GoSnapshot } from "./snapshot.ts";
 
-export type GobraGateRunResult = { code: number | null; stdout: string; stderr: string };
-export type GobraGateRun = (argv: readonly string[], cwd: string, env?: NodeJS.ProcessEnv) => Promise<GobraGateRunResult>;
-
-const spawnRun: GobraGateRun = (argv, cwd, env) => new Promise(done => {
-  const file = commandProgram(argv[0]!, cwd, env ?? process.env);
-  if (file === undefined) return done({ code: null, stdout: "", stderr: notOnPath(argv[0]!) });
-  const child = spawnProgram(file, argv.slice(1), { cwd, env: env ?? process.env, stdio: ["ignore", "pipe", "pipe"] });
-  let stdout = "";
-  let stderr = "";
-  child.stdout.setEncoding("utf8").on("data", chunk => { stdout += String(chunk); });
-  child.stderr.setEncoding("utf8").on("data", chunk => { stderr += String(chunk); });
-  child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));
-  child.on("close", code => done({ code, stdout, stderr }));
-});
+export type { GobraGateRun } from "./runner.ts";
 
 export interface GobraToolPaths {
   java: string;
@@ -41,6 +29,7 @@ export interface GobraToolPaths {
 export interface GobraTrustOptions {
   files: readonly string[];
   root: string;
+  signal?: AbortSignal;
   run?: GobraGateRun;
   tools?: GobraToolPaths;
 }
@@ -184,7 +173,7 @@ function accountMembers(ledger: TrustLedger, lines: string[], pkg: string, oblig
   }
 }
 
-async function verify(run: GobraGateRun, tools: GobraToolPaths, files: readonly string[], root: string, ledger: TrustLedger, lines: string[], subject: string) {
+async function verify(run: GobraGateRun, tools: GobraToolPaths, files: readonly string[], root: string, ledger: TrustLedger, lines: string[], subject: string, signal?: AbortSignal) {
   const statsDir = await mkdtemp(join(tmpdir(), "pdd-kit-gobra-trust-"));
   try {
     let moduleRoot: string;
@@ -199,10 +188,12 @@ async function verify(run: GobraGateRun, tools: GobraToolPaths, files: readonly 
     const result = await run(argv, moduleRoot, { ...cleanGobraEnv(), LC_ALL: "C.UTF-8" });
     const report = ledger.readWhole(readGobraOutput(result.stdout, result.stderr, gobraPin.commit), subject, lines);
     const output = `${result.stdout}\n${result.stderr}`;
-    const raw = await readFile(join(statsDir, "stats.json"), "utf8").catch(() => undefined);
+    const raw = await readGobraStatsFile(join(statsDir, "stats.json"), signal).catch(error => {
+      lines.push(ledger.incomplete(`${subject}  ${printedText(error instanceof Error ? error.message : String(error))}`));
+      return undefined;
+    });
     let stats: GobraMemberStat[] | undefined;
-    if (raw === undefined) lines.push(ledger.incomplete(`${subject}  Gobra wrote no stats.json`));
-    else {
+    if (raw !== undefined) {
       try {
         stats = parseGobraStats(raw);
       } catch (error) {
@@ -219,7 +210,7 @@ async function checkGoBuild(run: GobraGateRun, files: readonly string[], pkg: st
   const dir = dirname(files[0]!);
   const shown = show(dir);
   const go = async (args: string[]) => {
-    const result = await run(["go", ...args], dir, { ...cleanGobraEnv(), LC_ALL: "C", GOENV: "off", GOFLAGS: "", GOTOOLCHAIN: "local" });
+    const result = await run(["go", ...args], dir, { ...cleanGobraEnv(), LC_ALL: "C", GOENV: "off", GOFLAGS: "", GOTOOLCHAIN: "local", GOWORK: "off" });
     if (result.code === 0) return result;
     const detail = printedTail((result.stderr || result.stdout).trim().slice(0, 400));
     lines.push(ledger.refusal(`DRIFT      go ${args[0]} failed in ${shown}: ${detail || `exit ${result.code}`}`));
@@ -295,21 +286,35 @@ function refutationStats(stats: readonly GobraMemberStat[], main: readonly Gobra
 }
 
 export async function gobraTrust(options: GobraTrustOptions): Promise<{ text: string; ok: boolean }> {
-  const root = resolve(options.root);
-  const show = (file: string) => shownPath(root, file);
-  const run = options.run ?? spawnRun;
   const ledger = new TrustLedger();
   const lines: string[] = [];
-  const fail = (line: string) => { lines.push(ledger.refusal(line)); };
-  const tools = options.tools ?? resolvePinnedGobraTools();
-  let checkedSolver = false;
-  const dependencies = new Set<string>();
-  let packages: string[][] = [];
+  const signal = options.signal;
+  const launch = options.run ?? gobraRunner(signal);
+  const run: GobraGateRun = async (argv, cwd, env) => {
+    signal?.throwIfAborted();
+    const result = await launch(argv, cwd, env);
+    if (result.incomplete) throw new Error(result.incomplete);
+    return result;
+  };
   try {
-    packages = await goPackages(options.files, root, dependencies);
+    await withGoSnapshot(resolve(options.root), options.files, signal, snapshot =>
+      verifyPackages(snapshot, options.tools ?? resolvePinnedGobraTools(), run, ledger, lines, signal));
+    signal?.throwIfAborted();
   } catch (error) {
     lines.push(ledger.incomplete(`PROBLEM    ${printedText(error instanceof Error ? error.message : String(error))}`));
   }
+  const verdict = ledger.verdict();
+  lines.push(...verdict.lines);
+  return { text: lines.join("\n"), ok: verdict.justified };
+}
+
+async function verifyPackages(
+  { root, packages, dependencies }: GoSnapshot, tools: GobraToolPaths | string, run: GobraGateRun,
+  ledger: TrustLedger, lines: string[], signal?: AbortSignal,
+) {
+  const show = (file: string) => shownPath(root, file);
+  const fail = (line: string) => { lines.push(ledger.refusal(line)); };
+  let checkedSolver = false;
   for (const files of packages) {
     const dir = dirname(files[0]!);
     const inputs: GoInput[] = [];
@@ -323,12 +328,7 @@ export async function gobraTrust(options: GobraTrustOptions): Promise<{ text: st
         invalid = true;
         continue;
       }
-      const text = await readFile(file, "utf8").catch(() => undefined);
-      if (text === undefined) {
-        lines.push(ledger.incomplete(`PROBLEM    ${shown} can't be read`));
-        invalid = true;
-        continue;
-      }
+      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await readGobraBytes(file, signal));
       const scanned = scanGoSource(text);
       for (const problem of gobraSoundnessProblems(pathFrom(root, file), text, scanned)) {
         fail(`UNSOUND    ${problem.message}`);
@@ -389,7 +389,7 @@ export async function gobraTrust(options: GobraTrustOptions): Promise<{ text: st
       }
       checkedSolver = true;
     }
-    const result = await verify(run, tools, files, root, ledger, lines, `GOBRA      ${show(dir)}`);
+    const result = await verify(run, tools, files, root, ledger, lines, `GOBRA      ${show(dir)}`, signal);
     if (!result) continue;
     if (result.code !== 0 || !result.complete || result.errors !== 0 || result.diagnostics.length) {
       fail(`GOBRA      ${show(dir)}  no clean verification (exit ${result.code}): ${printedTail(result.output.trim().slice(-400))}`);
@@ -412,11 +412,7 @@ export async function gobraTrust(options: GobraTrustOptions): Promise<{ text: st
       ledger.source(refuteShown);
       const error = gobraRefuteObligations(ledger, refuteShown);
       if (error) lines.push(error);
-      const refuteText = await readFile(refuteFile, "utf8").catch(() => undefined);
-      if (refuteText === undefined) {
-        lines.push(ledger.incomplete(`REFUTE     ${refuteShown} can't be read`));
-        continue;
-      }
+      const refuteText = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await readGobraBytes(refuteFile, signal));
       const refuteScanned = scanGoSource(refuteText);
       const problems = gobraSoundnessProblems(pathFrom(root, refuteFile), refuteText, refuteScanned);
       for (const problem of problems) fail(`REFUTE     ${problem.message}`);
@@ -439,7 +435,7 @@ export async function gobraTrust(options: GobraTrustOptions): Promise<{ text: st
         fail(`REFUTE     ${refuteShown} must declare one distinct concrete checked Go function with no trust sites`);
         continue;
       }
-      const rejected = await verify(run, tools, [...files, refuteFile], root, ledger, lines, `REFUTE     ${refuteShown}`);
+      const rejected = await verify(run, tools, [...files, refuteFile], root, ledger, lines, `REFUTE     ${refuteShown}`, signal);
       if (!rejected) continue;
       if (rejected.code !== 1 || !rejected.stats || !packageVerified(rejected.stats, pkg, files.length + 1)
           || !refutationStats(rejected.stats, result.stats, fn)
@@ -451,7 +447,4 @@ export async function gobraTrust(options: GobraTrustOptions): Promise<{ text: st
       }
     }
   }
-  const verdict = ledger.verdict();
-  lines.push(...verdict.lines);
-  return { text: lines.join("\n"), ok: verdict.justified };
 }

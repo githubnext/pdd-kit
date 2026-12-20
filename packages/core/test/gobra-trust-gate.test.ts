@@ -1,6 +1,6 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
@@ -134,14 +134,15 @@ type FixtureOptions = {
   revision?: string;
   failGo?: string;
   refute?: { members?: unknown[]; code: number | null; output: string };
-  onRun?: (argv: readonly string[]) => void;
+  signal?: AbortSignal;
+  onRun?: (argv: readonly string[], cwd: string, original: string) => void;
 };
 
 async function checkPackage(t: TestContext, files: Record<string, string>, members: unknown[], options: FixtureOptions = {}) {
   const root = await makeGoProject(t, { "go.mod": "module example.com/demo\n\ngo 1.22\n", ...files });
   const names = Object.keys(files);
   const run: GobraGateRun = async (argv, cwd) => {
-    options.onRun?.(argv);
+    await options.onRun?.(argv, cwd, root);
     if (argv[0] === tools.z3) return { code: 0, stdout: options.solver ?? solver, stderr: "" };
     if (argv[0] === "go") {
       const listing = {
@@ -161,7 +162,7 @@ async function checkPackage(t: TestContext, files: Record<string, string>, membe
     if (stats) await writeFile(join(statsDir, "stats.json"), JSON.stringify(count ? [...stats, packageInit(count)] : stats));
     return { code: refute ? refute.code : options.code ?? 0, stdout: (options.revision ?? revision) + (refute?.output ?? options.output ?? "Gobra found 0 errors.\n"), stderr: "" };
   };
-  return gobraTrust({ root, files: [join(root, names[0]!)], run, tools });
+  return gobraTrust({ root, files: [join(root, names[0]!)], run, tools, signal: options.signal });
 }
 
 test("a mutation needs a complete Gobra report and a checked local body with the corresponding result", () => {
@@ -175,6 +176,47 @@ test("a mutation needs a complete Gobra report and a checked local body with the
   assert.equal(mutationJudged({ ...run, stats: [] }, []), false);
   assert.equal(mutationJudged({ ...run, exitCode: 1 }, []), false);
   assert.equal(mutationJudged({ ...run, output: revision + "Gobra found 1 error.", exitCode: 1 }, []), false);
+});
+
+test("verification and the Go build use the same snapshot and reject a concurrent save", async t => {
+  const checked: string[] = [];
+  let snapshot = "";
+  const result = await checkPackage(t, { "arith.go": cleanArithGo }, [verifiedMember("SafeMidpoint")], {
+    async onRun(argv, cwd, original) {
+      if (argv[0] === tools.java) {
+        snapshot = cwd;
+        assert.notEqual(cwd, original);
+        assert.ok(argv.includes(join(cwd, "arith.go")));
+        await writeFile(join(original, "arith.go"), "package arith\n");
+      }
+      if (argv[0] === tools.java || argv[1] === "build") {
+        assert.equal(cwd, snapshot);
+        checked.push(await readFile(join(cwd, "arith.go"), "utf8"));
+      }
+    },
+  });
+  assert.deepEqual(checked, [cleanArithGo, cleanArithGo]);
+  assert.equal(result.ok, false);
+  assert.match(result.text, /arith\.go changed during verification/);
+  assert.doesNotMatch(result.text, /trust account: justified/);
+  await assert.rejects(readFile(join(snapshot, "arith.go")), { code: "ENOENT" });
+});
+
+test("a changed Go module, new sibling or cancellation cannot earn proof credit", async t => {
+  for (const change of ["go.mod", "new.go", "cancel"]) {
+    const controller = new AbortController();
+    const result = await checkPackage(t, { "arith.go": cleanArithGo }, [verifiedMember("SafeMidpoint")], {
+      signal: controller.signal,
+      async onRun(argv, _cwd, original) {
+        if (argv[1] !== "build") return;
+        if (change === "cancel") controller.abort();
+        else await writeFile(join(original, change), "changed\n");
+      },
+    });
+    assert.equal(result.ok, false, change);
+    assert.doesNotMatch(result.text, /trust account: justified/);
+    assert.match(result.text, change === "cancel" ? /abort/i : /changed during verification/);
+  }
 });
 
 test("the gate requires the pinned Gobra revision and the complete Z3 version", async t => {
@@ -486,7 +528,7 @@ test("a same-named declaration in a different directory cannot supply evidence f
     if (argv[0] === "go") {
       return { code: 0, stdout: argv[1] === "env" ? "amd64" : JSON.stringify({ Name: "arith", Dir: cwd, GoFiles: ["a.go"] }), stderr: "" };
     }
-    const members = argv.includes(join(root, "left/a.go")) ? [verifiedMember("SafeMidpoint")] : [];
+    const members = argv.includes(join(cwd, "left/a.go")) ? [verifiedMember("SafeMidpoint")] : [];
     await writeFile(join(argv[argv.indexOf("--gobraDirectory") + 1]!, "stats.json"), JSON.stringify([...members, packageInit(1)]));
     return { code: 0, stdout: revision + "Gobra found 0 errors.", stderr: "" };
   };

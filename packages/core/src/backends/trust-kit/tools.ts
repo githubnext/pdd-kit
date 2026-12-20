@@ -15,8 +15,8 @@ import { trustGate } from "./main.ts";
 export const trustTool = (backend: Exclude<GateBackend, "verus">, help: ToolHelp): BackendGate => ({
   describe: help.summary,
   help,
-  run: async args => {
-    const result = await trustGate([backend, ...args], leanAuditProgram);
+  run: async (args, signal) => {
+    const result = await trustGate([backend, ...args], leanAuditProgram, signal);
     // The gate's own reason, said as this command's, then this command's usage.
     if (result.exitCode === 2) throw new UsageError(`${result.text.split("\n")[0]!.replace(/^trust-gate \S+/, `pdd-kit tool ${backend} trust`)} Usage: ${[help.usage].flat().join(" ")}`);
     return result;

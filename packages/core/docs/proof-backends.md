@@ -272,7 +272,7 @@ To run each gate on your machine, use these commands:
 - Name a Go file to check its package, including sibling `.gobra` specifications and `*_spots_test.go` proof tests. Run `go test ./...` separately to execute the tests. The gate compares the package with `go list` and `go build`. It compiles tests with `go test -c` when the package has proof tests.
 - Use a 64-bit Go target. Keep imports in ordinary tests, not in verified files. PDD Kit refuses constructs the pinned verifier can translate incorrectly. Examples include floating point, interfaces, named integer types, parallel assignments and arithmetic in loop conditions.
 - Give each trusted declaration, bodyless function and domain axiom its own `// TRUSTED: <why>` comment. A comment cannot authorize `assume`, `inhale` or unchecked termination.
-- The gate runs Gobra itself. A skipped body or a result from an imported package cannot count as a local proof. Each `*_refute_NAME.go` needs the matching `//go:build pdd_refute_NAME` tag. Gobra must reject its false assertion or postcondition. A syntax error or tool failure does not count.
+- The gate runs Gobra and the Go build on the same private copy. If the inputs change during verification, rerun the check. A skipped body or a result from an imported package cannot count as a local proof. Each `*_refute_NAME.go` needs the matching `//go:build pdd_refute_NAME` tag. Gobra must reject its false assertion or postcondition. A syntax error or tool failure does not count.
 
 </details>
 

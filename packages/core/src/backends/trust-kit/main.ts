@@ -84,7 +84,7 @@ function sameText(a: string, b: string): boolean {
 }
 
 /** Runs the gate `args` name, Lean's audit running `auditProgram`, PddKitAudit.lean, which an `--audit` must name, and gives back what to print and the exit code. */
-export async function trustGate(args: readonly string[], auditProgram: string): Promise<{ text: string; exitCode: number }> {
+export async function trustGate(args: readonly string[], auditProgram: string, signal?: AbortSignal): Promise<{ text: string; exitCode: number }> {
   const [backend, ...rest] = args;
   // Help is a call of its own: alone, or right after the backend. A gate's 0 means it checked, so a help word anywhere
   // else, an option's value or a file, makes the call a mistake rather than a pass.
@@ -107,11 +107,21 @@ export async function trustGate(args: readonly string[], auditProgram: string): 
     const unknown = words.find(word => word.startsWith("-"));
     if (unknown !== undefined) return refused(backend, `trust-gate gobra has no option ${unknown}.`);
     if (!words.length) return refused(backend, "trust-gate gobra needs the .go or .gobra files to check.");
-    const result = await gobraTrust({
-      files: words.map(file => resolve(file)),
-      root: top,
-    });
-    return { text: result.text, exitCode: result.ok ? 0 : 1 };
+    const controller = signal ? undefined : new AbortController();
+    const stop = () => controller?.abort();
+    if (controller) {
+      process.once("SIGINT", stop);
+      process.once("SIGTERM", stop);
+    }
+    try {
+      const result = await gobraTrust({ files: words.map(file => resolve(file)), root: top, signal: signal ?? controller?.signal });
+      return { text: result.text, exitCode: result.ok ? 0 : 1 };
+    } finally {
+      if (controller) {
+        process.off("SIGINT", stop);
+        process.off("SIGTERM", stop);
+      }
+    }
   }
   if (backend === "lemmascript") {
     const audit = words.indexOf("--audit");

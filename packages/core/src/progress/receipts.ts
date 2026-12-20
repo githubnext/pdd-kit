@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
 import { join, posix } from "node:path";
 
-import { goModuleRoot, goPackages } from "../backends/gobra/unit.ts";
+import { goInputs } from "../backends/gobra/unit.ts";
 import { pathFrom } from "../workflows/lib/repository-paths.ts";
 import { containedFolder } from "../backends/contained-writes.ts";
 import { Writable } from "node:stream";
@@ -188,16 +187,13 @@ export async function inFingerprint(root: string, paths: readonly string[], sign
 export async function gobraInFingerprint(root: string, targets: readonly ReceiptTarget[], signal?: AbortSignal): Promise<boolean> {
   const named = targets.map(target => target.path);
   if (!named.length || !await inFingerprint(root, named, signal)) return false;
-  const dependencies = new Set<string>();
   try {
-    for (const files of await goPackages(named, root, dependencies)) {
-      const module = join(goModuleRoot(files[0]!, root), "go.mod");
-      if (existsSync(module)) dependencies.add(module);
-    }
-  } catch {
+    const { dependencies } = await goInputs(named, root);
+    return await inFingerprint(root, [...dependencies].map(file => pathFrom(root, file)), signal);
+  } catch (error) {
+    if (signal?.aborted) throw error;
     return false;
   }
-  return inFingerprint(root, [...dependencies].map(file => pathFrom(root, file)), signal);
 }
 
 /**

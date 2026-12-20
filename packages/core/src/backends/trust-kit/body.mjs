@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { access, link, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
@@ -23728,6 +23728,9 @@ async function goPackages(files, cwd, dependencies) {
         const inputs = [];
         for (const entry of await readdir(dir, { withFileTypes: true })) {
             const name = entry.name;
+            if (/\.(?:s|S|syso|c|cc|cpp|cxx|m|f|F|for|f90|swig|swigcxx)$/.test(name)) {
+                throw new Error(`${printedPath(join(dir, name))} is not a Go source that Gobra can verify`);
+            }
             if (!isGoFile(name))
                 continue;
             const file = join(dir, name);
@@ -23762,6 +23765,22 @@ function goModuleRoot(file, stop) {
     }
     return top;
 }
+async function goInputs(files, root) {
+    const dependencies = new Set();
+    const packages = await goPackages(files, root, dependencies);
+    for (const group of packages) {
+        const module = goModuleRoot(group[0], root);
+        for (const name of ["go.mod", "go.sum"]) {
+            const path = join(module, name);
+            const entry = lstatSync(path, { throwIfNoEntry: false });
+            if (entry && !entry.isFile())
+                throw new Error(`${printedPath(path)} is not a regular file`);
+            if (entry)
+                dependencies.add(path);
+        }
+    }
+    return { packages, dependencies };
+}
 function goModuleName(moduleRoot) {
     try {
         const text = readFileSync(join(moduleRoot, "go.mod"), "utf8");
@@ -23794,12 +23813,749 @@ function cleanGobraEnv(env = process.env) {
         delete clean[name];
     return clean;
 }
-return { isGoFile, isGoSpotFile, isGoRefuteFile, gobraUnitFiles, goPackages, goModuleRoot, goModuleName, gobraArgv, gobraOverrides, cleanGobraEnv };
+return { isGoFile, isGoSpotFile, isGoRefuteFile, gobraUnitFiles, goPackages, goModuleRoot, goInputs, goModuleName, gobraArgv, gobraOverrides, cleanGobraEnv };
+})();
+
+// process-group-rules.ts
+const module_process_group_rules = (() => {
+/**
+ * Whether the integer `pid` is safe to pass negated to `process.kill(-pid, signal)`: from 2 to 2147483647 (the largest
+ * signed 32-bit `pid_t`), not this process (`ownPid`), and not this process's group (`ownGroup`, `undefined` when this
+ * process can't read it). The proof covers integers only; the bounds are written so `NaN` is refused too, and the
+ * caller refuses every other non-integer before it asks.
+ */
+function isSafeGroupId(pid, ownPid, ownGroup) {
+    // The process group rule accepts a PID only from 2 to 2147483647, never pdd-kit's own PID, and never its own process group when that group is known
+    //@ ensures \result ==> (2 <= pid && pid <= 2147483647 && pid !== ownPid && (ownGroup === undefined || pid !== ownGroup))
+    //@ ensures (2 <= pid && pid <= 2147483647 && pid !== ownPid && (ownGroup === undefined || pid !== ownGroup)) ==> \result
+    if (!(2 <= pid && pid <= 2147483647))
+        return false;
+    if (pid === ownPid)
+        return false;
+    if (ownGroup !== undefined && pid === ownGroup)
+        return false;
+    return true;
+}
+return { isSafeGroupId };
+})();
+
+// process-stat-rules.ts
+const module_process_stat_rules = (() => {
+/**
+ * How pdd-kit finds its own process group in the text of Linux's `/proc/self/stat`, kept apart from reading the file so
+ * that it is proved with LemmaScript.
+ *
+ * The text reads `pid (comm) state ppid pgrp …`. `comm`, the program's name, can hold spaces and parentheses, so the
+ * fields are counted after the last `)`: the group is the third run of characters other than white space after it. The
+ * pure functions below are the specification, and run only in this file's proofs and tests; `statGroupId` is the reader
+ * pdd-kit runs, a set of loops.
+ *
+ * The proof covers the whole answer `statGroupId` gives for a text, not the fields it skips: it doesn't check that the
+ * state or the parent is well formed. It counts Unicode characters where Node counts UTF-16 code units, so an index
+ * means something else in each and only the answer carries over. A text with an unpaired surrogate has no value in the
+ * proof, and is checked in Node only, by `test/process-stat-rules-domain.test.ts`.
+ */
+/** Whether `c` is one of the 25 characters JavaScript's `\s` and `trimStart` count as white space. */
+//@ pure
+function isStatSpace(c) {
+    // Note: a call is the function itself, which the scans' proofs rely on.
+    //@ ensures \result === isStatSpace(c)
+    return (c === " " ||
+        c === "\t" ||
+        c === "\n" ||
+        c === "\u000b" ||
+        c === "\u000c" ||
+        c === "\r" ||
+        c === "\u00a0" ||
+        c === "\u1680" ||
+        c === "\u2000" ||
+        c === "\u2001" ||
+        c === "\u2002" ||
+        c === "\u2003" ||
+        c === "\u2004" ||
+        c === "\u2005" ||
+        c === "\u2006" ||
+        c === "\u2007" ||
+        c === "\u2008" ||
+        c === "\u2009" ||
+        c === "\u200a" ||
+        c === "\u2028" ||
+        c === "\u2029" ||
+        c === "\u202f" ||
+        c === "\u205f" ||
+        c === "\u3000" ||
+        c === "\ufeff");
+}
+/** One past the index of the last `)` among the first `n` characters of `stat`, or 0 when they hold none. */
+//@ pure
+function parenEnd(stat, n) {
+    //@ type \result nat
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return 0;
+    if (stat.slice(n - 1, n) === ")")
+        return n;
+    return parenEnd(stat, n - 1);
+}
+/** The first index from `i` whose character isn't white space, or the length of `text` when there is none. */
+//@ pure
+function spaceEnd(text, i) {
+    //@ type \result nat
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return i;
+    if (isStatSpace(text.slice(i, i + 1)))
+        return spaceEnd(text, i + 1);
+    return i;
+}
+/** The first index from `i` whose character is white space, or the length of `text` when there is none. */
+//@ pure
+function wordEnd(text, i) {
+    //@ type \result nat
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return i;
+    if (isStatSpace(text.slice(i, i + 1)))
+        return i;
+    return wordEnd(text, i + 1);
+}
+/** Whether every character of `text` from index `i` up to `j` is an ASCII digit. */
+//@ pure
+function allDigits(text, i, j) {
+    //@ type i nat
+    //@ type j nat
+    //@ decreases j
+    if (j <= i)
+        return true;
+    if ("0123456789".indexOf(text.slice(j - 1, j)) < 0)
+        return false;
+    return allDigits(text, i, j - 1);
+}
+/** The number the ASCII digits of `text` from index `i` up to `j` spell. */
+//@ pure
+function digitsValue(text, i, j) {
+    //@ type i nat
+    //@ type j nat
+    //@ decreases j
+    if (j <= i)
+        return 0;
+    return digitsValue(text, i, j - 1) * 10 + "0123456789".indexOf(text.slice(j - 1, j));
+}
+/**
+ * The process group `stat` names: the third run of characters other than white space after the last `)`, when the
+ * text goes on after the run before it, the run is ASCII digits, and they spell a number from 1 to 2147483647, the
+ * largest signed 32-bit PID. 0 when there is none.
+ */
+//@ pure
+function statGroupOf(stat) {
+    const close = parenEnd(stat, stat.length);
+    if (close === 0)
+        return 0;
+    const stateEnd = wordEnd(stat, spaceEnd(stat, close));
+    if (stateEnd >= stat.length)
+        return 0;
+    const parentEnd = wordEnd(stat, spaceEnd(stat, stateEnd));
+    if (parentEnd >= stat.length)
+        return 0;
+    const groupStart = spaceEnd(stat, parentEnd);
+    const groupEnd = wordEnd(stat, groupStart);
+    if (groupStart >= groupEnd || !allDigits(stat, groupStart, groupEnd))
+        return 0;
+    const value = digitsValue(stat, groupStart, groupEnd);
+    if (value < 1 || value > 2147483647)
+        return 0;
+    return value;
+}
+/** One past the index of the last `)` in `stat`, or 0 when it holds none. */
+function lastParenEnd(stat) {
+    //@ type \result nat
+    //@ type n nat
+    //@ ensures \result === parenEnd(stat, stat.length)
+    let n = stat.length;
+    while (n > 0 && stat.slice(n - 1, n) !== ")") {
+        //@ invariant n <= stat.length
+        //@ invariant parenEnd(stat, n) === parenEnd(stat, stat.length)
+        //@ decreases n
+        n = n - 1;
+    }
+    return n;
+}
+/** The first index from `i` whose character isn't white space, or the length of `text`. */
+function skipSpace(text, i) {
+    //@ type \result nat
+    //@ type i nat
+    //@ type k nat
+    //@ requires i <= text.length
+    //@ ensures \result === spaceEnd(text, i)
+    let k = i;
+    let more = k < text.length && isStatSpace(text.slice(k, k + 1));
+    while (more) {
+        //@ invariant i <= k && k <= text.length
+        //@ invariant spaceEnd(text, k) === spaceEnd(text, i)
+        //@ invariant more === (k < text.length && isStatSpace(text.slice(k, k + 1)))
+        //@ decreases text.length - k
+        k = k + 1;
+        more = k < text.length && isStatSpace(text.slice(k, k + 1));
+    }
+    return k;
+}
+/** The first index from `i` whose character is white space, or the length of `text`. */
+function skipWord(text, i) {
+    //@ type \result nat
+    //@ type i nat
+    //@ type k nat
+    //@ requires i <= text.length
+    //@ ensures \result === wordEnd(text, i)
+    let k = i;
+    let more = k < text.length && !isStatSpace(text.slice(k, k + 1));
+    while (more) {
+        //@ invariant i <= k && k <= text.length
+        //@ invariant wordEnd(text, k) === wordEnd(text, i)
+        //@ invariant more === (k < text.length && !isStatSpace(text.slice(k, k + 1)))
+        //@ decreases text.length - k
+        k = k + 1;
+        more = k < text.length && !isStatSpace(text.slice(k, k + 1));
+    }
+    return k;
+}
+/**
+ * The number the characters of `text` from `i` up to `j` spell, when they are ASCII digits and spell a number from 1
+ * to 2147483647, and 0 otherwise. The running value stops growing once it passes 2147483647, so it stays a safe integer.
+ */
+function groupFromDigits(text, i, j) {
+    //@ type i nat
+    //@ type j nat
+    //@ type k nat
+    //@ requires i < j && j <= text.length
+    //@ ensures (allDigits(text, i, j) && 1 <= digitsValue(text, i, j) && digitsValue(text, i, j) <= 2147483647) ==> \result === digitsValue(text, i, j)
+    //@ ensures !(allDigits(text, i, j) && 1 <= digitsValue(text, i, j) && digitsValue(text, i, j) <= 2147483647) ==> \result === 0
+    let value = 0;
+    let k = i;
+    while (k < j && "0123456789".indexOf(text.slice(k, k + 1)) >= 0) {
+        //@ invariant i <= k && k <= j
+        //@ invariant allDigits(text, i, k)
+        //@ invariant digitsValue(text, i, k) <= 2147483647 ==> value === digitsValue(text, i, k)
+        //@ invariant digitsValue(text, i, k) > 2147483647 ==> value > 2147483647
+        //@ invariant 0 <= value && value <= 21474836479
+        //@ decreases j - k
+        const digit = "0123456789".indexOf(text.slice(k, k + 1));
+        if (value <= 2147483647)
+            value = value * 10 + digit;
+        k = k + 1;
+    }
+    if (k < j || value > 2147483647)
+        return 0;
+    return value;
+}
+/** The process group the text of `/proc/self/stat` names, from 1 to 2147483647, or 0 when it names none. */
+function statGroupId(stat) {
+    // The stat reader takes the third field after the last closing parenthesis and returns 0 unless it is ASCII digits that spell a number from 1 to 2147483647
+    //@ ensures \result === statGroupOf(stat)
+    const close = lastParenEnd(stat);
+    if (close === 0)
+        return 0;
+    const stateEnd = skipWord(stat, skipSpace(stat, close));
+    if (stateEnd >= stat.length)
+        return 0;
+    const parentEnd = skipWord(stat, skipSpace(stat, stateEnd));
+    if (parentEnd >= stat.length)
+        return 0;
+    const groupStart = skipSpace(stat, parentEnd);
+    const groupEnd = skipWord(stat, groupStart);
+    if (groupStart >= groupEnd)
+        return 0;
+    return groupFromDigits(stat, groupStart, groupEnd);
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by
+// process-stat-rules.test.ts. They sit here, beside the helper statGroupId's contract names: lsc 0.6.6 writes an
+// imported function's contract into another module with that helper unqualified and without its module, so a spot in
+// process-stat-rules.test.ts can't build.
+// pdd_spot: the group is the fifth field of an ordinary stat line.
+//@ ensures \result === 5
+function spotPlainLine() {
+    return statGroupId("7 (sh) S 1 5 5 0");
+}
+// pdd_spot: a program name holding a space and a closing parenthesis doesn't shift the fields.
+//@ ensures \result === 99
+function spotNameWithParenthesis() {
+    return statGroupId("42 (a) b) S 10 99 99 0");
+}
+// pdd_spot: a tab separates fields as a space does.
+//@ ensures \result === 6
+function spotTabSeparator() {
+    return statGroupId("4 (x)\tS\t1\t6\t0");
+}
+// pdd_spot: leading zeros spell the same number.
+//@ ensures \result === 7
+function spotLeadingZeros() {
+    return statGroupId("4 (x) S 1 007 0");
+}
+// pdd_spot: a group field that starts with digits but holds a letter names no group.
+//@ ensures \result === 0
+function spotDigitsThenLetter() {
+    return statGroupId("4 (x) S 1 5x 0");
+}
+// pdd_spot: 2147483647, the largest signed 32-bit PID, is a group.
+//@ ensures \result === 2147483647
+function spotLargestGroup() {
+    return statGroupId("4 (x) S 1 2147483647 0");
+}
+// pdd_spot: 2147483648, which wraps to a negative pid_t, names no group.
+//@ ensures \result === 0
+function spotWrappingGroup() {
+    return statGroupId("4 (x) S 1 2147483648 0");
+}
+// pdd_spot: group 0 names no group.
+//@ ensures \result === 0
+function spotZeroGroup() {
+    return statGroupId("4 (x) S 1 0 0");
+}
+// pdd_spot: a signed group names no group.
+//@ ensures \result === 0
+function spotSignedGroup() {
+    return statGroupId("4 (x) S 1 -5 0");
+}
+// pdd_spot: a line that ends before the group names no group.
+//@ ensures \result === 0
+function spotShortLine() {
+    return statGroupId("4 (x) S 1");
+}
+// pdd_spot: a line that ends in white space after the parent names no group.
+//@ ensures \result === 0
+function spotEmptyGroup() {
+    return statGroupId("4 (x) S 1 ");
+}
+// pdd_spot: a line with no closing parenthesis names no group.
+//@ ensures \result === 0
+function spotNoParenthesis() {
+    return statGroupId("4 x S 1 5 5");
+}
+return { isStatSpace, parenEnd, spaceEnd, wordEnd, allDigits, digitsValue, statGroupOf, statGroupId, spotPlainLine, spotNameWithParenthesis, spotTabSeparator, spotLeadingZeros, spotDigitsThenLetter, spotLargestGroup, spotWrappingGroup, spotZeroGroup, spotSignedGroup, spotShortLine, spotEmptyGroup, spotNoParenthesis };
+})();
+
+// readers/process-list.ts
+const module_readers_process_list = (() => {
+const { printedText } = module_workflows_lib_printed_path;
+/** Each process the list names, in its order, and each line of it that can't be read. */
+function readProcessList(output) {
+    if (output === "")
+        return { records: [], unread: [] };
+    const lines = output.split("\n");
+    const last = lines.pop();
+    const unread = [];
+    if (last !== "")
+        unread.push(`"${printedText(last)}" ends the list without a line break, so it may be cut short`);
+    const records = [];
+    for (const line of lines) {
+        const fields = /^[ \t]*(\d{1,10})[ \t]+(\d{1,10})[ \t]*$/.exec(line);
+        const pid = Number(fields?.[1]);
+        const parent = Number(fields?.[2]);
+        if (fields === null || pid > 0x7fff_ffff || parent > 0x7fff_ffff)
+            unread.push(`"${printedText(line)}" isn't a process's id and its parent's`);
+        else
+            records.push({ pid, parent });
+    }
+    return { records, unread };
+}
+return { readProcessList };
+})();
+
+// process-group.ts
+const module_process_group = (() => {
+const { isSafeGroupId } = module_process_group_rules;
+const { statGroupId } = module_process_stat_rules;
+const { programAt, spawnProgramSync } = module_program_launch;
+const { readProcessList } = module_readers_process_list;
+/**
+ * Maximum signed 32-bit POSIX `pid_t`. Node.js passes PIDs through V8 `ToInt32` to libuv `uv_kill(int, int)`, so
+ * larger JS integers wrap: `-(2 ** 32)` becomes `0` (own process group) and `-(2 ** 32 + 1)` becomes `-1` (every
+ * process this user can signal).
+ */
+const maxPosixPid = 0x7fff_ffff;
+/**
+ * Parses the POSIX process group ID (`pgrp`, field 5 — the third token after the closing `)` of `comm`) from the
+ * contents of Linux `/proc/self/stat`, or returns `undefined` when that token is missing or isn't ASCII digits that
+ * spell a number from 1 to `0x7fffffff`.
+ */
+function parseLinuxStatPgrp(stat) {
+    const pgrp = statGroupId(stat);
+    return pgrp === 0 ? undefined : pgrp;
+}
+/**
+ * This process's current POSIX process group ID on Linux, read from `/proc/self/stat`, or `undefined` when unavailable.
+ * When `/proc/self/stat` is unreadable or on non-Linux hosts, {@link isSafeProcessGroupId} still rejects `process.pid`.
+ */
+function currentProcessGroupId() {
+    if (process.platform !== "linux")
+        return undefined;
+    try {
+        return parseLinuxStatPgrp(readFileSync("/proc/self/stat", "utf8"));
+    }
+    catch {
+        return undefined;
+    }
+}
+/** Whether `pid` is a valid positive signed 32-bit PID (`[1, 0x7fffffff]`), safe for single-process liveness probes. */
+function isValidPositivePid(pid) {
+    return typeof pid === "number" && Number.isInteger(pid) && pid >= 1 && pid <= maxPosixPid;
+}
+/**
+ * Whether `pid` is safe to pass negated to `process.kill(-pid, signal)`: a signed 32-bit integer in `[2, 0x7fffffff]`
+ * that is neither this process nor its own process group. Rejects `0`, `-0`, `1`, negatives, floats, `NaN`,
+ * `±Infinity`, `undefined`, non-numbers, values that wrap in 32-bit `pid_t`, `process.pid`, and the caller's own
+ * process group ID.
+ */
+function isSafeProcessGroupId(pid) {
+    // A safe integer, the numbers isSafeGroupId's proof holds for; any other integer is past its 32-bit bound anyway.
+    if (typeof pid !== "number" || !Number.isSafeInteger(pid))
+        return false;
+    if (!isSafeGroupId(pid, process.pid, undefined))
+        return false;
+    return isSafeGroupId(pid, process.pid, currentProcessGroupId());
+}
+/**
+ * Sends `signal` to POSIX process group `-pid`, refusing any `pid` that fails {@link isSafeProcessGroupId}. Throws
+ * `RangeError` on a refused `pid` without calling `process.kill`. Propagates OS errors (such as `ESRCH` or `EPERM`)
+ * from `process.kill` unchanged.
+ */
+function signalProcessGroup(pid, signal) {
+    if (!isSafeProcessGroupId(pid)) {
+        throw new RangeError(`Refusing to signal process group for unsafe pid: ${String(pid)}`);
+    }
+    process.kill(-pid, signal);
+}
+/**
+ * Stops `child` via its POSIX process group when `ownGroup` is true, or directly otherwise. Snapshots `child.pid` once
+ * and refuses any numeric invalid PID without calling `process.kill` or `child.kill`. On POSIX, falls back to
+ * `child.kill(signal)` only when `process.kill` throws a non-`RangeError` OS error for a validated PID.
+ */
+function stopChildProcessGroup(child, signal, ownGroup) {
+    const pid = child.pid;
+    if (ownGroup) {
+        if (!isSafeProcessGroupId(pid))
+            return;
+        try {
+            signalProcessGroup(pid, signal);
+        }
+        catch (error) {
+            if (!(error instanceof RangeError))
+                child.kill(signal);
+        }
+        return;
+    }
+    if (pid !== undefined && !isSafeProcessGroupId(pid))
+        return;
+    child.kill(signal);
+}
+/** Whether `pid` is one process it's safe to signal alone: a valid PID other than init's and this process's own. */
+const isSafeProcessId = (pid) => isValidPositivePid(pid) && pid >= 2 && pid !== process.pid;
+/**
+ * Each live process's parent, by its id, as the system lists them now: from /proc on Linux and from `ps` elsewhere;
+ * undefined when they can't be listed whole.
+ */
+function processParents() {
+    const parents = new Map();
+    if (process.platform === "linux") {
+        let entries;
+        try {
+            entries = readdirSync("/proc");
+        }
+        catch {
+            return undefined;
+        }
+        for (const entry of entries) {
+            if (!/^\d+$/.test(entry))
+                continue;
+            let stat;
+            try {
+                stat = readFileSync(`/proc/${entry}/stat`, "utf8");
+            }
+            catch {
+                // It ended since the folder was read.
+                continue;
+            }
+            // pid (comm) state ppid pgrp …: the parent is the second field after the name's closing parenthesis.
+            const parent = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
+            if (Number.isInteger(parent))
+                parents.set(Number(entry), parent);
+        }
+        return parents;
+    }
+    // spawnSync reports a failure to start in its result, never by throwing.
+    const listed = spawnProgramSync(programAt("/bin/ps"), ["-A", "-o", "pid=", "-o", "ppid="], { encoding: "utf8", timeout: 5_000, windowsHide: true, env: { ...process.env, LC_ALL: "C" } });
+    if (listed.error !== undefined || listed.status !== 0)
+        return undefined;
+    const { records, unread } = readProcessList(listed.stdout);
+    if (unread.length > 0)
+        return undefined;
+    for (const { pid, parent } of records)
+        parents.set(pid, parent);
+    return parents;
+}
+/** The descendants of process `root`, by the parent links in `parents`, nearest first. */
+function descendantsOf(root, parents) {
+    const children = new Map();
+    for (const [pid, parent] of parents) {
+        if (pid === parent)
+            continue;
+        const siblings = children.get(parent);
+        if (siblings === undefined)
+            children.set(parent, [pid]);
+        else
+            siblings.push(pid);
+    }
+    const found = [];
+    const seen = new Set([root]);
+    for (let next = [root]; next.length > 0;) {
+        const after = [];
+        for (const pid of next) {
+            for (const child of children.get(pid) ?? []) {
+                if (seen.has(child))
+                    continue;
+                seen.add(child);
+                found.push(child);
+                after.push(child);
+            }
+        }
+        next = after;
+    }
+    return found;
+}
+/** How many times {@link killProcessTree} looks again for processes the tree started before it kills them. */
+const treeLooks = 16;
+/**
+ * Kills `child`'s POSIX process group and every process its members started, wherever that runs now: a tool that runs
+ * its commands in process groups of their own, as pdd-kit's own commands do, starts them outside the group, and only
+ * their parent links find them, and a SIGKILL to the group alone would leave them running, reparented away. Each is
+ * stopped first (SIGSTOP), and the processes are listed again until a look finds none it hadn't, so none of them starts
+ * another unseen; then the group and each of them are killed (SIGKILL). Where the processes can't be listed, the group
+ * alone is. Refuses, as {@link stopChildProcessGroup} does, a group it isn't safe to signal, and never signals init or
+ * this process.
+ */
+function killProcessTree(child) {
+    const pid = child.pid;
+    if (!isSafeProcessGroupId(pid))
+        return;
+    const send = (target, signal) => {
+        if (!isSafeProcessId(target))
+            return;
+        try {
+            process.kill(target, signal);
+        }
+        catch {
+            // It ended since it was listed.
+        }
+    };
+    try {
+        signalProcessGroup(pid, "SIGSTOP");
+    }
+    catch {
+        // Its leader has ended; what it started is still listed by its links.
+    }
+    const found = [];
+    const seen = new Set();
+    for (let look = 0; look < treeLooks; look++) {
+        const parents = processParents();
+        if (parents === undefined)
+            break;
+        const fresh = descendantsOf(pid, parents).filter(descendant => !seen.has(descendant));
+        if (fresh.length === 0)
+            break;
+        for (const descendant of fresh) {
+            seen.add(descendant);
+            found.push(descendant);
+            send(descendant, "SIGSTOP");
+        }
+    }
+    stopChildProcessGroup(child, "SIGKILL", true);
+    for (const descendant of found)
+        send(descendant, "SIGKILL");
+}
+return { maxPosixPid, parseLinuxStatPgrp, currentProcessGroupId, isValidPositivePid, isSafeProcessGroupId, signalProcessGroup, stopChildProcessGroup, killProcessTree };
+})();
+
+// backends/gobra/runner.ts
+const module_backends_gobra_runner = (() => {
+const { killProcessTree } = module_process_group;
+const { commandProgram, notOnPath, programAt, spawnProgram, spawnProgramSync } = module_program_launch;
+const { windowsFolder } = module_backends_windows_folder;
+const defaultMaxBytes = 64 * 1024 * 1024;
+async function readGobraBytes(file, signal, maxBytes = defaultMaxBytes, label = "Go input") {
+    signal?.throwIfAborted();
+    const named = await lstat(file);
+    if (!named.isFile())
+        throw new Error(`${label} is not a regular file`);
+    signal?.throwIfAborted();
+    const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    try {
+        const found = await handle.stat();
+        signal?.throwIfAborted();
+        if (!found.isFile() || found.dev !== named.dev || found.ino !== named.ino)
+            throw new Error(`${label} changed while opening it`);
+        if (found.size > maxBytes)
+            throw new Error(`${label} exceeds ${maxBytes} bytes`);
+        const buffer = Buffer.alloc(found.size + 1);
+        let length = 0;
+        while (length < buffer.length) {
+            signal?.throwIfAborted();
+            const { bytesRead } = await handle.read(buffer, length, Math.min(64 * 1024, buffer.length - length), null);
+            if (bytesRead === 0)
+                break;
+            length += bytesRead;
+        }
+        signal?.throwIfAborted();
+        if (length !== found.size)
+            throw new Error(`${label} changed size while reading it`);
+        return buffer.subarray(0, length);
+    }
+    finally {
+        await handle.close();
+        signal?.throwIfAborted();
+    }
+}
+async function readGobraStatsFile(file, signal, maxBytes) {
+    const bytes = await readGobraBytes(file, signal, maxBytes, "Gobra stats.json");
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+}
+function gobraRunner(signal, options = {}) {
+    const { idleMs = 15 * 60 * 1000, maxBytes = defaultMaxBytes } = options;
+    const ownGroup = process.platform !== "win32";
+    return (argv, cwd, env = process.env) => new Promise(done => {
+        const failedStart = (incomplete) => done({ code: null, stdout: "", stderr: incomplete, incomplete });
+        if (signal?.aborted)
+            return failedStart("command aborted");
+        const file = commandProgram(argv[0] ?? "", cwd, env);
+        if (file === undefined)
+            return failedStart(notOnPath(argv[0] ?? ""));
+        let child;
+        try {
+            child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: ownGroup, windowsHide: true });
+        }
+        catch (error) {
+            return failedStart(error instanceof Error ? error.message : String(error));
+        }
+        const pid = child.pid;
+        if (pid === undefined) {
+            child.on("error", error => failedStart(error.message));
+            return;
+        }
+        const stdout = [];
+        const stderr = [];
+        let bytes = 0;
+        let incomplete;
+        let grace;
+        const stop = (why) => {
+            if (incomplete)
+                return;
+            incomplete = why;
+            child.stdout.destroy();
+            child.stderr.destroy();
+            if (child.exitCode !== null || child.signalCode !== null)
+                return;
+            grace = setTimeout(() => {
+                child.unref();
+                incomplete = `${why}; command did not exit after being stopped`;
+                finish(null, null);
+            }, 1_000);
+            if (ownGroup)
+                return killProcessTree(child);
+            const system = windowsFolder(process.env);
+            if (system)
+                spawnProgramSync(programAt(join(system, "taskkill.exe")), ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", timeout: 5_000, windowsHide: true });
+            child.kill("SIGKILL");
+        };
+        const abort = () => stop("command aborted");
+        signal?.addEventListener("abort", abort, { once: true });
+        const idle = setTimeout(() => stop(`no output for ${idleMs} ms`), idleMs);
+        for (const [stream, chunks] of [[child.stdout, stdout], [child.stderr, stderr]]) {
+            stream.on("data", (chunk) => {
+                idle.refresh();
+                bytes += chunk.length;
+                if (bytes > maxBytes)
+                    return stop(`combined output exceeds ${maxBytes} bytes`);
+                chunks.push(chunk);
+            });
+            stream.on("error", error => stop(`output pipe failed: ${error.message}`));
+        }
+        child.on("error", error => stop(error.message));
+        child.on("exit", () => {
+            clearTimeout(idle);
+            if (!incomplete)
+                grace = setTimeout(() => stop("output pipe still open after command exited"), 1_000);
+        });
+        const finish = (code, killedBy) => {
+            clearTimeout(idle);
+            clearTimeout(grace);
+            signal?.removeEventListener("abort", abort);
+            if (killedBy)
+                incomplete ??= `command terminated by ${killedBy}`;
+            if (!child.stdout.readableEnded || !child.stderr.readableEnded)
+                incomplete ??= "output pipe closed before EOF";
+            if (incomplete)
+                return done({ code: null, stdout: "", stderr: "", incomplete });
+            done({ code, stdout: Buffer.concat(stdout).toString("utf8"), stderr: Buffer.concat(stderr).toString("utf8") });
+        };
+        child.once("close", finish);
+    });
+}
+return { readGobraBytes, readGobraStatsFile, gobraRunner };
+})();
+
+// backends/gobra/snapshot.ts
+const module_backends_gobra_snapshot = (() => {
+const { printedPath } = module_workflows_lib_printed_path;
+const { pathFrom, realPathAsStored, repositoryPath } = module_workflows_lib_repository_paths;
+const { readGobraBytes } = module_backends_gobra_runner;
+const { goInputs } = module_backends_gobra_unit;
+async function withGoSnapshot(root, files, signal, check) {
+    signal?.throwIfAborted();
+    const original = await goInputs(files, root);
+    const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-gobra-source-"));
+    try {
+        const copy = realPathAsStored(scratch);
+        const target = (file) => {
+            const name = pathFrom(root, file);
+            if (repositoryPath(root, file) !== name)
+                throw new Error(`Go input is outside the project or reached through a link: ${printedPath(name)}`);
+            return join(copy, name);
+        };
+        const digests = new Map();
+        for (const file of original.dependencies) {
+            const dest = target(file);
+            const bytes = await readGobraBytes(file, signal);
+            digests.set(file, createHash("sha256").update(bytes).digest("hex"));
+            await mkdir(dirname(dest), { recursive: true });
+            await writeFile(dest, bytes, { flag: "wx", mode: 0o600, signal });
+        }
+        await check({ root: copy, packages: original.packages.map(group => group.map(target)), dependencies: new Set([...digests.keys()].map(target)) });
+        signal?.throwIfAborted();
+        const current = await goInputs(files, root);
+        if (current.dependencies.size !== digests.size)
+            throw new Error("The Go package file list changed during verification. Run the check again.");
+        for (const file of current.dependencies) {
+            const expected = digests.get(file);
+            if (!expected)
+                throw new Error("The Go package file list changed during verification. Run the check again.");
+            for (const path of [target(file), file]) {
+                const bytes = await readGobraBytes(path, signal);
+                if (createHash("sha256").update(bytes).digest("hex") !== expected) {
+                    throw new Error(`${printedPath(pathFrom(root, file))} changed during verification. Run the check again.`);
+                }
+            }
+        }
+    }
+    finally {
+        await rm(scratch, { recursive: true, force: true, maxRetries: 5 });
+    }
+}
+return { withGoSnapshot };
 })();
 
 // backends/gobra/trust.ts
 const module_backends_gobra_trust = (() => {
-const { commandProgram, notOnPath, spawnProgram } = module_program_launch;
 const { readGobraOutput } = module_readers_gobra;
 const { readGoArchitecture, readGoList } = module_readers_go_list;
 const { TrustLedger } = module_trust_ledger;
@@ -23811,19 +24567,9 @@ const { matchTrusted, readSourceText } = module_backends_trust_kit_sites;
 const { goPackageName, scanGoTopLevelFuncs } = module_backends_gobra_declarations;
 const { gobraSoundnessProblems } = module_backends_gobra_soundness;
 const { gobraMemberStatus, hasGobraEvidence, parseGobraStats } = module_backends_gobra_stats;
-const { cleanGobraEnv, gobraArgv, goModuleRoot, goPackages, isGoRefuteFile, isGoSpotFile } = module_backends_gobra_unit;
-const spawnRun = (argv, cwd, env) => new Promise(done => {
-    const file = commandProgram(argv[0], cwd, env ?? process.env);
-    if (file === undefined)
-        return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
-    const child = spawnProgram(file, argv.slice(1), { cwd, env: env ?? process.env, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8").on("data", chunk => { stdout += String(chunk); });
-    child.stderr.setEncoding("utf8").on("data", chunk => { stderr += String(chunk); });
-    child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));
-    child.on("close", code => done({ code, stdout, stderr }));
-});
+const { cleanGobraEnv, gobraArgv, goModuleRoot, isGoRefuteFile, isGoSpotFile } = module_backends_gobra_unit;
+const { gobraRunner, readGobraBytes, readGobraStatsFile } = module_backends_gobra_runner;
+const { withGoSnapshot } = module_backends_gobra_snapshot;
 function resolvePinnedGobraTools(env = process.env) {
     const toolsHome = resolve(env.PDD_KIT_TOOLS_HOME?.trim() || join(homedir(), ".pdd-kit", "tools"));
     const jreDir = join(toolsHome, gobraJavaPin.tool, gobraJavaPin.version);
@@ -23961,7 +24707,7 @@ function accountMembers(ledger, lines, pkg, obligations, stats) {
         }
     }
 }
-async function verify(run, tools, files, root, ledger, lines, subject) {
+async function verify(run, tools, files, root, ledger, lines, subject, signal) {
     const statsDir = await mkdtemp(join(tmpdir(), "pdd-kit-gobra-trust-"));
     try {
         let moduleRoot;
@@ -23977,11 +24723,12 @@ async function verify(run, tools, files, root, ledger, lines, subject) {
         const result = await run(argv, moduleRoot, { ...cleanGobraEnv(), LC_ALL: "C.UTF-8" });
         const report = ledger.readWhole(readGobraOutput(result.stdout, result.stderr, gobraPin.commit), subject, lines);
         const output = `${result.stdout}\n${result.stderr}`;
-        const raw = await readFile(join(statsDir, "stats.json"), "utf8").catch(() => undefined);
+        const raw = await readGobraStatsFile(join(statsDir, "stats.json"), signal).catch(error => {
+            lines.push(ledger.incomplete(`${subject}  ${printedText(error instanceof Error ? error.message : String(error))}`));
+            return undefined;
+        });
         let stats;
-        if (raw === undefined)
-            lines.push(ledger.incomplete(`${subject}  Gobra wrote no stats.json`));
-        else {
+        if (raw !== undefined) {
             try {
                 stats = parseGobraStats(raw);
             }
@@ -23999,7 +24746,7 @@ async function checkGoBuild(run, files, pkg, show, ledger, lines) {
     const dir = dirname(files[0]);
     const shown = show(dir);
     const go = async (args) => {
-        const result = await run(["go", ...args], dir, { ...cleanGobraEnv(), LC_ALL: "C", GOENV: "off", GOFLAGS: "", GOTOOLCHAIN: "local" });
+        const result = await run(["go", ...args], dir, { ...cleanGobraEnv(), LC_ALL: "C", GOENV: "off", GOFLAGS: "", GOTOOLCHAIN: "local", GOWORK: "off" });
         if (result.code === 0)
             return result;
         const detail = printedTail((result.stderr || result.stdout).trim().slice(0, 400));
@@ -24086,22 +24833,32 @@ function refutationStats(stats, main, fn) {
         && target.viperMembers.every(vm => !vm.fromImport && vm.taskName === target.pkgId && (!vm.hasBody || vm.verified));
 }
 async function gobraTrust(options) {
-    const root = resolve(options.root);
-    const show = (file) => shownPath(root, file);
-    const run = options.run ?? spawnRun;
     const ledger = new TrustLedger();
     const lines = [];
-    const fail = (line) => { lines.push(ledger.refusal(line)); };
-    const tools = options.tools ?? resolvePinnedGobraTools();
-    let checkedSolver = false;
-    const dependencies = new Set();
-    let packages = [];
+    const signal = options.signal;
+    const launch = options.run ?? gobraRunner(signal);
+    const run = async (argv, cwd, env) => {
+        signal?.throwIfAborted();
+        const result = await launch(argv, cwd, env);
+        if (result.incomplete)
+            throw new Error(result.incomplete);
+        return result;
+    };
     try {
-        packages = await goPackages(options.files, root, dependencies);
+        await withGoSnapshot(resolve(options.root), options.files, signal, snapshot => verifyPackages(snapshot, options.tools ?? resolvePinnedGobraTools(), run, ledger, lines, signal));
+        signal?.throwIfAborted();
     }
     catch (error) {
         lines.push(ledger.incomplete(`PROBLEM    ${printedText(error instanceof Error ? error.message : String(error))}`));
     }
+    const verdict = ledger.verdict();
+    lines.push(...verdict.lines);
+    return { text: lines.join("\n"), ok: verdict.justified };
+}
+async function verifyPackages({ root, packages, dependencies }, tools, run, ledger, lines, signal) {
+    const show = (file) => shownPath(root, file);
+    const fail = (line) => { lines.push(ledger.refusal(line)); };
+    let checkedSolver = false;
     for (const files of packages) {
         const dir = dirname(files[0]);
         const inputs = [];
@@ -24115,12 +24872,7 @@ async function gobraTrust(options) {
                 invalid = true;
                 continue;
             }
-            const text = await readFile(file, "utf8").catch(() => undefined);
-            if (text === undefined) {
-                lines.push(ledger.incomplete(`PROBLEM    ${shown} can't be read`));
-                invalid = true;
-                continue;
-            }
+            const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await readGobraBytes(file, signal));
             const scanned = scanGoSource(text);
             for (const problem of gobraSoundnessProblems(pathFrom(root, file), text, scanned)) {
                 fail(`UNSOUND    ${problem.message}`);
@@ -24186,7 +24938,7 @@ async function gobraTrust(options) {
             }
             checkedSolver = true;
         }
-        const result = await verify(run, tools, files, root, ledger, lines, `GOBRA      ${show(dir)}`);
+        const result = await verify(run, tools, files, root, ledger, lines, `GOBRA      ${show(dir)}`, signal);
         if (!result)
             continue;
         if (result.code !== 0 || !result.complete || result.errors !== 0 || result.diagnostics.length) {
@@ -24213,11 +24965,7 @@ async function gobraTrust(options) {
             const error = gobraRefuteObligations(ledger, refuteShown);
             if (error)
                 lines.push(error);
-            const refuteText = await readFile(refuteFile, "utf8").catch(() => undefined);
-            if (refuteText === undefined) {
-                lines.push(ledger.incomplete(`REFUTE     ${refuteShown} can't be read`));
-                continue;
-            }
+            const refuteText = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await readGobraBytes(refuteFile, signal));
             const refuteScanned = scanGoSource(refuteText);
             const problems = gobraSoundnessProblems(pathFrom(root, refuteFile), refuteText, refuteScanned);
             for (const problem of problems)
@@ -24242,7 +24990,7 @@ async function gobraTrust(options) {
                 fail(`REFUTE     ${refuteShown} must declare one distinct concrete checked Go function with no trust sites`);
                 continue;
             }
-            const rejected = await verify(run, tools, [...files, refuteFile], root, ledger, lines, `REFUTE     ${refuteShown}`);
+            const rejected = await verify(run, tools, [...files, refuteFile], root, ledger, lines, `REFUTE     ${refuteShown}`, signal);
             if (!rejected)
                 continue;
             if (rejected.code !== 1 || !rejected.stats || !packageVerified(rejected.stats, pkg, files.length + 1)
@@ -24256,9 +25004,6 @@ async function gobraTrust(options) {
             }
         }
     }
-    const verdict = ledger.verdict();
-    lines.push(...verdict.lines);
-    return { text: lines.join("\n"), ok: verdict.justified };
 }
 return { resolvePinnedGobraTools, gobraObligations, gobraRefuteObligations, gobraTrust };
 })();
@@ -24345,7 +25090,7 @@ function sameText(a, b) {
     }
 }
 /** Runs the gate `args` name, Lean's audit running `auditProgram`, PddKitAudit.lean, which an `--audit` must name, and gives back what to print and the exit code. */
-async function trustGate(args, auditProgram) {
+async function trustGate(args, auditProgram, signal) {
     const [backend, ...rest] = args;
     // Help is a call of its own: alone, or right after the backend. A gate's 0 means it checked, so a help word anywhere
     // else, an option's value or a file, makes the call a mistake rather than a pass.
@@ -24374,11 +25119,22 @@ async function trustGate(args, auditProgram) {
             return refused(backend, `trust-gate gobra has no option ${unknown}.`);
         if (!words.length)
             return refused(backend, "trust-gate gobra needs the .go or .gobra files to check.");
-        const result = await gobraTrust({
-            files: words.map(file => resolve(file)),
-            root: top,
-        });
-        return { text: result.text, exitCode: result.ok ? 0 : 1 };
+        const controller = signal ? undefined : new AbortController();
+        const stop = () => controller?.abort();
+        if (controller) {
+            process.once("SIGINT", stop);
+            process.once("SIGTERM", stop);
+        }
+        try {
+            const result = await gobraTrust({ files: words.map(file => resolve(file)), root: top, signal: signal ?? controller?.signal });
+            return { text: result.text, exitCode: result.ok ? 0 : 1 };
+        }
+        finally {
+            if (controller) {
+                process.off("SIGINT", stop);
+                process.off("SIGTERM", stop);
+            }
+        }
     }
     if (backend === "lemmascript") {
         const audit = words.indexOf("--audit");

@@ -6,6 +6,8 @@
 
 ## Evidence
 
+The gate copies each package’s Go files, specifications, tests, refutations and module metadata to a private directory. Gobra and the Go build read that copy. Before accepting the result, the gate compares the input list and bytes with the working tree and the copy. A change, a cancelled subprocess or an incomplete report stops proof credit.
+
 `gobraTrust` records every input file, member obligation, missing declared function, and refuted SPOT in a single `TrustLedger`, checks `go list -json` via `readGoList`, verifies `go build` and `go test -c` parity, and requires Viper verification failures in `stats.json` for sibling `*_refute_*.go` files.
 
 The [body evidence rule](../../../../../../packages/core/src/backends/gobra/evidence-rules.ts) accepts a result only for a concrete, non-trusted body from the current verification task. It must be local and checked. A proof needs success. A refutation needs failure, and the caller also checks the diagnostic and source location. The rule does not establish that the statistics are complete or that compiling two inputs gives them the same meaning.

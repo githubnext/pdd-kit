@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -11,6 +11,7 @@ import { absolutePathLines } from "../path-program.ts";
 import { posixSh } from "../sh.ts";
 import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
 import type { Command } from "../types.ts";
+import { readGobraStatsFile } from "./runner.ts";
 import { parseGobraStats, type GobraMemberStat } from "./stats.ts";
 import { cleanGobraEnv, gobraArgv, gobraOverrides, goModuleRoot } from "./unit.ts";
 
@@ -52,7 +53,7 @@ export async function runGobra(files: readonly string[], options: GobraRunOption
   try {
     const result = await verify(statsDir);
     try {
-      result.stats = parseGobraStats(await readFile(join(statsDir, "stats.json"), "utf8"));
+      result.stats = parseGobraStats(await readGobraStatsFile(join(statsDir, "stats.json"), signal));
     } catch (error) {
       result.statsError = (error as NodeJS.ErrnoException).code === "ENOENT" ? "Gobra wrote no stats.json" : String(error);
     }

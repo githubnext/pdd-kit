@@ -40,6 +40,9 @@ export async function goPackages(files: readonly string[], cwd: string, dependen
     const inputs: string[] = [];
     for (const entry of await readdir(dir, { withFileTypes: true })) {
       const name = entry.name;
+      if (/\.(?:s|S|syso|c|cc|cpp|cxx|m|f|F|for|f90|swig|swigcxx)$/.test(name)) {
+        throw new Error(`${printedPath(join(dir, name))} is not a Go source that Gobra can verify`);
+      }
       if (!isGoFile(name)) continue;
       const file = join(dir, name);
       if (!entry.isFile()) throw new Error(`${printedPath(file)} is not a regular Go or Gobra file`);
@@ -67,6 +70,21 @@ export function goModuleRoot(file: string, stop: string): string {
     dir = parent;
   }
   return top;
+}
+
+export async function goInputs(files: readonly string[], root: string) {
+  const dependencies = new Set<string>();
+  const packages = await goPackages(files, root, dependencies);
+  for (const group of packages) {
+    const module = goModuleRoot(group[0]!, root);
+    for (const name of ["go.mod", "go.sum"]) {
+      const path = join(module, name);
+      const entry = lstatSync(path, { throwIfNoEntry: false });
+      if (entry && !entry.isFile()) throw new Error(`${printedPath(path)} is not a regular file`);
+      if (entry) dependencies.add(path);
+    }
+  }
+  return { packages, dependencies };
 }
 
 export function goModuleName(moduleRoot: string): string {
