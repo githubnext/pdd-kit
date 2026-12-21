@@ -40,8 +40,8 @@ The PDD Kit extension gives Atomic skills and tools for formal verification. You
 
 ## Requirements
 
-- [Atomic](https://github.com/bastani-inc/atomic) 0.12.11 or later. To check, run `atomic --version`.
-- Node.js with built-in TypeScript support and `npm` on your `PATH`. Atomic 0.12.11 installed from npm requires Node.js 24.20 or later.
+- [Atomic](https://github.com/bastani-inc/atomic) 0.12.12 or later. To check, run `atomic --version`.
+- Node.js with built-in TypeScript support and `npm` on your `PATH`. Atomic 0.12.12 installed from npm requires Node.js 24.20 or later.
 
 ## Install
 
