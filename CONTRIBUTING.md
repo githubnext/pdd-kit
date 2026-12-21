@@ -17,6 +17,7 @@ You need these tools:
 
 - [Node.js](https://nodejs.org) 24.20 or later, and Git.
 - A stable [Rust](https://rustup.rs) toolchain with `cargo`, and a C compiler: GCC or Clang on Linux (on Debian and Ubuntu, `sudo apt install build-essential`), Xcode's command line tools on macOS (`xcode-select --install`), MSVC on Windows. They build the native module, the Rust code behind the `ast_grep` search tool.
+- [Go](https://go.dev/dl/) 1.24 or later to run the Gobra trust gate tests. They use the Go standard library to read the package under a held directory handle.
 - [ShellCheck](https://www.shellcheck.net), if you change a shell script in `scripts/`.
 
 To prepare the checkout, run these commands:

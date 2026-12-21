@@ -246,6 +246,13 @@ jobs:
       # them. Linux runners only; the proofs job below runs this same step, on Linux too.
       - *lemmascript-lsc
 
+      - name: Set up Go for the Gobra snapshot tests
+        if: contains(needs.plan.outputs.tests, 'packages/core/test/gobra-trust-gate.test.ts')
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.5'
+          cache: false
+
       # This runner's part of the test files the plan chose, by position in the list. On Windows, the install job runs
       # the Windows installer tests, so they're left out here.
       - name: Test
