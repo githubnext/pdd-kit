@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 
 import type { lscTypeScript } from "../../packages/core/src/backends/lemmascript/trust.ts";
 import { imports, type Repository } from "./test-plan.ts";
-import { declaresGlobally, provesEverything, readUnitTimes, runnerPlan, unitSeconds, unitTimesFile, type Change } from "./unit-shards.ts";
+import { declaresGlobally, provesEverything, readUnitTimes, runnerPlan, runnerSeconds, unitSeconds, unitTimesFile, type Change } from "./unit-shards.ts";
 
 /**
  * A pull request runs some of test.yml's costlier legs only when its change can reach what they test. A push to main,
@@ -78,9 +78,6 @@ export function windowsTests(changes: readonly Change[] | undefined, diff: strin
 
 /** The LemmaScript runners a full run uses, and the fewest a pull request that proves only some units uses. */
 export const lemmascriptRunners = { full: 36, fewest: 6 } as const;
-
-/** The seconds of Lean work a runner should take at most on a pull request that proves only some units. */
-const runnerSeconds = 600;
 
 /**
  * How many LemmaScript runners a run uses. Every runner checks its part of every unit with `pdd-kit tool backend`, so

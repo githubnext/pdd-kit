@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { load } from "js-yaml";
 
-import { committedUnits } from "../.github/scripts/unit-backends.ts";
+import { committedUnits, indexUnits } from "../.github/scripts/unit-backends.ts";
 import { backendWeights, changesOf, coverageProblem, declaresGlobally, gateTargets, leanHeaderImports, provesEverything, readUnitTimes, runnerParts, runnerPlace, runnerPlan, runnerUnits, touchedUnits, unitGroups, unitSeconds, type Repository, type Targets } from "../.github/scripts/unit-shards.ts";
 import { lemmascriptRunners } from "../.github/scripts/pr-legs.ts";
 import { lscPin } from "../packages/core/src/backends/lemmascript/lsc.ts";
@@ -124,7 +124,49 @@ test("with the committed timings, test.yml's LemmaScript runners hold each of th
   assert.equal(plan.parts.length, total);
   const generated = plan.parts.flatMap(part => part.generated);
   assert.deepEqual([...generated].sort(), files.filter(file => file.endsWith(".def.lean")).sort());
-  assert.equal(new Set(generated).size, generated.length, "no generated file is on two runners");
+  assert.equal(new Set(generated).size, generated.length, "each generated file has one owner");
+  const targets = gateTargets(ts!, repository, top);
+  const units = new Set(plan.parts.flatMap(part => part.units));
+  for (const part of plan.parts) {
+    const checked = new Set([...part.units, ...part.support.map(file => file.replace(/\.def\.lean$/, ".ts"))]);
+    for (const unit of checked) {
+      for (const dependency of targets(unit)) {
+        if (units.has(dependency)) assert.ok(checked.has(dependency), `${unit} needs ${dependency} on the same runner`);
+      }
+    }
+  }
+});
+
+test("only oversized proof groups split, and every owner gets its transitive imports without duplicating their tests", () => {
+  const tree: Record<string, string> = {};
+  for (const [name, dependencies] of Object.entries({ helper: ["shared"], shared: ["helper"], left: ["shared"], right: ["helper"], unrelated: [] })) {
+    tree[`src/${name}.ts`] = dependencies.map(dep => `import { value } from "./${dep}.ts";`).join("\n");
+    tree[`src/${name}.test.ts`] = `import { value } from "./${name}.ts";`;
+    tree[`src/${name}.def.lean`] = "";
+    tree[`src/${name}.test.def.lean`] = "";
+  }
+  const repository = { files: Object.keys(tree), read: (path: string) => tree[path]! };
+  const imports = relativeTargets(repository);
+  const touched = [{ path: "src/shared.ts", deleted: false }];
+  const plan = runnerPlan(repository, 6, imports, touched, () => 100);
+  const owners = plan.parts.flatMap(part => part.generated);
+  assert.deepEqual(owners.sort(), repository.files.filter(file => file.endsWith(".def.lean") && !file.includes("unrelated")).sort());
+  const owner = (name: string) => plan.parts.find(part => part.units.includes(`src/${name}.ts`))!;
+  assert.notEqual(owner("left"), owner("right"));
+  assert.ok(Math.max(...plan.parts.map(part => part.seconds)) < owners.length * 100);
+  for (const name of ["left", "right", "helper", "shared"]) {
+    const part = owner(name);
+    assert.ok(part.units.includes(`src/${name}.test.ts`));
+    const kept = [...part.generated, ...part.support];
+    assert.equal(new Set(kept).size, kept.length);
+    assert.ok(kept.includes("src/shared.def.lean") && kept.includes("src/helper.def.lean"));
+    assert.ok(!part.support.some(file => file.endsWith(".test.def.lean")));
+    assert.equal(part.seconds, kept.length * 100);
+  }
+  for (const one of [runnerPlan(repository, 6, imports, touched, () => 50), runnerPlan(repository, 1, imports, touched, () => 100), runnerPlan(repository, 6, imports, touched, () => 100, true)]) {
+    assert.equal(one.parts.filter(part => part.generated.length).length, 1);
+    assert.ok(one.parts.every(part => part.support.length === 0));
+  }
 });
 
 test("units group by their imports as the trust gate resolves them, with the pinned lsc's own TypeScript: a ./unit.js names unit.ts", { skip: needsLsc }, () => {
@@ -335,8 +377,14 @@ test("with either weighting, Lean seconds or the files the backend check reads, 
   const top = join(import.meta.dirname, "..");
   const files = execFileSync("git", ["ls-files", "-z"], { cwd: top, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(Boolean);
   const repository: Repository = { files, read: (path: string) => readFileSync(join(top, path), "utf8") };
-  const targets = gateTargets(ts!, repository, top);
+  const resolve = gateTargets(ts!, repository, top);
+  const resolved = new Map<string, string[]>();
+  const targets = (file: string) => {
+    if (!resolved.has(file)) resolved.set(file, resolve(file));
+    return resolved.get(file)!;
+  };
   const generated = files.filter(file => file.endsWith(".def.lean")).sort();
+  const indexed = indexUnits(repository);
   const whole = committedUnits(repository).units.map(unit => `${unit.files[0]} ${[...unit.files].sort().join(" ")}`).sort();
   const weightings = { "Lean seconds": unitSeconds(readUnitTimes(readFileSync(join(top, ".github", "scripts", "lemmascript-unit-times.json"), "utf8"))), "backend files": backendWeights(repository) };
   for (const [weighting, seconds] of Object.entries(weightings)) {
@@ -350,8 +398,13 @@ test("with either weighting, Lean seconds or the files the backend check reads, 
       if (weighting !== "backend files") continue;
       // Each runner's backend check reads the units of the generated files its index keeps, as unit-backends.ts does.
       const read = parts.flatMap(part => {
-        const kept = new Set(part.generated);
-        return committedUnits({ files: files.filter(file => !file.endsWith(".def.lean") || kept.has(file)), read: repository.read }).units.map(unit => `${unit.files[0]} ${[...unit.files].sort().join(" ")}`);
+        const selected = indexed(part.generated);
+        if (total === lemmascriptRunners.full) {
+          const kept = new Set(part.generated);
+          const shard = files.filter(file => !file.endsWith(".def.lean") || kept.has(file));
+          assert.deepEqual(selected, committedUnits({ files: shard, read: repository.read }));
+        }
+        return selected.units.map(unit => `${unit.files[0]} ${[...unit.files].sort().join(" ")}`);
       });
       assert.deepEqual(read.sort(), whole, `${total} runners: the backend check reads every unit once, with every file it reads on the whole tree`);
     }

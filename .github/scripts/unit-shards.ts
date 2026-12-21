@@ -152,26 +152,55 @@ export function unitSeconds(times: UnitTimes): (unit: string) => number {
   return unit => times.get(unit) ?? fallback;
 }
 
-/**
- * Groups spread over `total` runners by their units' seconds: the longest group first, each to the runner with the
- * least time so far, the first such runner on a tie. A group is never split, since its units prove together.
- */
-export function runnerParts(groups: readonly (readonly string[])[], total: number, seconds: (unit: string) => number = () => 1): string[][] {
+export const runnerSeconds = 600;
+export const supportHeading = "Shared proof inputs checked again on this runner:";
+
+function proofClosure(owners: readonly string[], selected: ReadonlySet<string>, imports: Targets): string[] {
+  const checked = new Set(owners);
+  for (const unit of checked) {
+    for (const dependency of imports(unit)) if (selected.has(dependency)) checked.add(dependency);
+  }
+  return [...checked];
+}
+
+export function runnerParts(
+  groups: readonly (readonly string[])[], total: number, seconds: (unit: string) => number = () => 1,
+  dependencies?: Targets,
+): string[][] {
   const parts: string[][] = Array.from({ length: total }, () => []);
-  const loads: number[] = parts.map(() => 0);
-  const cost = (group: readonly string[]) => group.reduce((sum, unit) => sum + seconds(unit), 0);
-  const order = groups.map(group => ({ group, cost: cost(group), first: [...group].sort()[0]! }));
-  for (const { group, cost } of order.sort((left, right) => right.cost - left.cost || right.group.length - left.group.length || left.first.localeCompare(right.first))) {
-    const least = loads.indexOf(Math.min(...loads));
-    parts[least]!.push(...group);
-    loads[least]! += cost;
+  const loads = parts.map(() => 0);
+  const held = parts.map(() => new Set<string>());
+  const cost = (units: readonly string[]) => units.reduce((sum, unit) => sum + seconds(unit), 0);
+  const selected = new Set(groups.flat());
+  const budget = Math.max(runnerSeconds, cost([...selected]) / total);
+  const job = (owners: readonly string[], checked: readonly string[] = owners) => ({
+    owners, checked, cost: cost(checked), first: [...owners].sort()[0]!,
+  });
+  const jobs = groups.flatMap(group => {
+    const whole = job(group);
+    if (!dependencies || whole.cost <= budget) return [whole];
+    const pairs = unitGroups(group, unit => [unit.replace(/\.test(\.[cm]?ts)$/, "$1")]);
+    const separate = pairs.map(pair => job(pair, proofClosure(pair, selected, dependencies)));
+    return separate.some(piece => piece.cost >= whole.cost) ? [whole] : separate;
+  });
+  jobs.sort((left, right) => right.cost - left.cost || right.owners.length - left.owners.length || left.first.localeCompare(right.first));
+  for (const { owners, checked } of jobs) {
+    const projected = held.map((already, place) => loads[place]! + cost(checked.filter(unit => !already.has(unit))));
+    const least = projected.indexOf(Math.min(...projected));
+    parts[least]!.push(...owners);
+    for (const unit of checked) held[least]!.add(unit);
+    loads[least] = projected[least]!;
+  }
+  if (jobs.length > groups.length) {
+    const whole = runnerParts(groups, total, seconds);
+    if (Math.max(...loads) >= Math.max(...whole.map(cost))) return whole;
   }
   return parts;
 }
 
 /**
  * Why the runners' `parts` don't hold each of `units` exactly once, or undefined when they do: a unit no runner proves
- * would pass unproved, and one on two runners would prove twice what one runner's time was measured for.
+ * would pass unproved, and one with two owners would get two conflicting timing estimates.
  */
 export function coverageProblem(parts: readonly (readonly string[])[], units: readonly string[]): string | undefined {
   const chosen = new Set(units);
@@ -197,8 +226,7 @@ function unitOf(tracked: ReadonlySet<string>, file: string): string {
   return tracked.has(source) ? source : file;
 }
 
-/** One runner's part: its units, the generated files that name them, and the seconds they were measured at. */
-export type RunnerPart = { units: string[]; generated: string[]; seconds: number };
+export type RunnerPart = { units: string[]; generated: string[]; support: string[]; seconds: number };
 
 /**
  * Each unit's weight for the check that `pdd-kit tool backend` takes every unit (unit-backends.ts): how many files it
@@ -213,12 +241,12 @@ export function backendWeights(repository: Repository): (unit: string) => number
 
 /**
  * Every runner's part, as `runnerUnits` describes it, and why the runners prove what they do, the lightest part first,
- * or with `heaviestFirst` the heaviest. The Lean steps' parts go lightest first, so runner 1, which also runs the faithful
+ * or for a backend check the heaviest. The Lean steps' parts go lightest first, so runner 1, which also runs the faithful
  * subset's evidence, has the least Lean work; the backend check's parts go heaviest first, so the runner with the most
  * Lean work has the least of that check. It throws when the parts don't hold each chosen unit exactly once (see
  * `coverageProblem`).
  */
-export function runnerPlan(repository: Repository, total: number, targets: Targets, changed?: readonly Change[], seconds: (unit: string) => number = () => 1, heaviestFirst = false): { generated: string[]; parts: RunnerPart[]; why: string } {
+export function runnerPlan(repository: Repository, total: number, targets: Targets, changed?: readonly Change[], seconds: (unit: string) => number = () => 1, backendCheck = false): { generated: string[]; parts: RunnerPart[]; why: string } {
   const tracked = new Set(repository.files);
   const generated = repository.files.filter(file => file.endsWith(".def.lean"));
   const units = generated.map(file => unitOf(tracked, file));
@@ -238,18 +266,24 @@ export function runnerPlan(repository: Repository, total: number, targets: Targe
       }
     }
   }
-  const load = (part: readonly string[]) => part.reduce((sum, unit) => sum + seconds(unit), 0);
-  const parts = runnerParts(groups, total, seconds).map((part, place) => ({ part, place, load: load(part) })).sort((left, right) => (heaviestFirst ? right.load - left.load : left.load - right.load) || left.place - right.place).map(entry => entry.part);
-  const problem = coverageProblem(parts, groups.flat());
+  const chosen = groups.flat();
+  const selected = new Set(chosen);
+  const ownership = runnerParts(groups, total, seconds, backendCheck ? undefined : resolveImports);
+  const problem = coverageProblem(ownership, chosen);
   if (problem !== undefined) throw new Error(`The runners' parts don't hold each unit to prove exactly once: ${problem}`);
-  return {
-    generated,
-    parts: parts.map(part => {
-      const held = new Set(part);
-      return { units: part, generated: generated.filter(file => held.has(unitOf(tracked, file))), seconds: part.reduce((sum, unit) => sum + seconds(unit), 0) };
-    }),
-    why,
-  };
+  const parts = ownership.map(units => {
+    const owned = new Set(units);
+    const checked = new Set(proofClosure(units, selected, resolveImports));
+    const files = generated.filter(file => checked.has(unitOf(tracked, file)));
+    return {
+      units,
+      generated: files.filter(file => owned.has(unitOf(tracked, file))),
+      support: files.filter(file => !owned.has(unitOf(tracked, file))),
+      seconds: [...checked].reduce((sum, unit) => sum + seconds(unit), 0),
+    };
+  });
+  parts.sort((left, right) => backendCheck ? right.seconds - left.seconds : left.seconds - right.seconds);
+  return { generated, parts, why };
 }
 
 /**
@@ -257,11 +291,12 @@ export function runnerPlan(repository: Repository, total: number, targets: Targe
  * unit of the TypeScript file beside it, and one with no TypeScript file beside it stands alone. With `changed`, a
  * pull request's change, the runners share only the groups that hold a unit it touches (see `touchedUnits`), unless
  * it needs every unit proved; without, they share every group, by their units' `seconds` (see `runnerParts`). Either
- * way the runners' parts together hold each chosen `.def.lean` just once.
+ * way each chosen `.def.lean` has one owner. `support` lists the other imports its gate must check.
  */
-export function runnerUnits(repository: Repository, shard: number, total: number, targets: Targets, changed?: readonly Change[], seconds?: (unit: string) => number): { generated: string[]; mine: Set<string>; why: string } {
+export function runnerUnits(repository: Repository, shard: number, total: number, targets: Targets, changed?: readonly Change[], seconds?: (unit: string) => number): { generated: string[]; mine: Set<string>; support: Set<string>; why: string } {
   const { generated, parts, why } = runnerPlan(repository, total, targets, changed, seconds);
-  return { generated, mine: new Set(parts[shard - 1]!.generated), why };
+  const part = parts[shard - 1]!;
+  return { generated, mine: new Set(part.generated), support: new Set(part.support), why };
 }
 
 /**
@@ -522,6 +557,13 @@ function main(argv: readonly string[]): number {
   if (touched) console.log(`Runner ${place.shard} of ${place.total} proves ${mine.size} of the ${generated.length} units' generated files, measured at ${Math.round(part.seconds)} s; the longest runner's part was measured at ${Math.round(longest)} s:`);
   else console.log(`Runner ${place.shard} of ${place.total} checks ${mine.size} of the ${generated.length} units' generated files with pdd-kit tool backend, ${part.seconds} files to read; the most any runner reads is ${longest}:`);
   for (const file of mine) console.log(`  ${file}`);
+  if (part.support.length) {
+    console.log(supportHeading);
+    for (const file of part.support) {
+      console.log(`  ${file}`);
+      mine.add(file);
+    }
+  }
   const others = generated.filter(file => !mine.has(file));
   if (others.length > 0) execFileSync("git", ["--literal-pathspecs", "rm", "--cached", "--quiet", "--", ...others]);
   const kept = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(file => file.endsWith(".def.lean"));

@@ -72,6 +72,9 @@ knowledge:
       pdd-kit tool lemmascript install
       pdd-kit tool lemmascript trust packages/setup/src/install-summary.ts packages/setup/src/install-summary.test.ts
       For isolated mutation runs, restore the package's local .lake/package-overrides.json in each copy before lake build.
+      node --import ./packages/core/test/support/hermetic.ts --test --test-force-exit tests/unit-shards.test.ts tests/unit-times-refresh.test.ts tests/pr-legs.test.ts
+      Refresh weights only from a completed full test run on main: node .github/scripts/unit-times-refresh.ts RUN_ID githubnext/pdd-kit
+      The --touched proof step keeps owned definitions and the imports that the same trust check must verify. The timings file counts each owner once.
       To reproduce the six-runner CI check, use a disposable checkout: node .github/scripts/unit-shards.ts 3/6 changes the Git index. Then run NODE_OPTIONS=--max-old-space-size=3072 node .github/scripts/unit-backends.ts.
   - name: installers
     contents: |

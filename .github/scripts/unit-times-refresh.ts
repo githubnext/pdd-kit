@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 
-import { readUnitTimes, unitSeconds, unitTimesFile } from "./unit-shards.ts";
+import { coverageProblem, readUnitTimes, supportHeading, unitSeconds, unitTimesFile } from "./unit-shards.ts";
 
 /**
  * Refreshes .github/scripts/lemmascript-unit-times.json from a finished `test` run in which every LemmaScript runner
@@ -20,17 +20,23 @@ export const leanSteps = [/^Regenerate each committed \.def\.lean/, /^Build ever
  * The generated files a LemmaScript runner's log says it proved: the list unit-shards.ts prints after its last
  * "Runner k of n proves" line, one indented path per line. Undefined when the log has no such line.
  */
-export function provedFiles(log: string): string[] | undefined {
+export function proofFiles(log: string): { owned: string[]; support: string[] } | undefined {
   const lines = log.split("\n").map(line => line.replace(/\x1b\[[0-9;]*m/g, "").replace(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z /, "").replace(/\r$/, ""));
   const start = lines.findLastIndex(line => /^Runner \d+ of \d+ proves /.test(line));
   if (start < 0) return undefined;
-  const files: string[] = [];
+  const owned: string[] = [];
+  const support: string[] = [];
+  let files = owned;
   for (const line of lines.slice(start + 1)) {
+    if (line === supportHeading) {
+      files = support;
+      continue;
+    }
     const listed = /^ {2}(\S.*\.def\.lean)$/.exec(line);
     if (!listed) break;
     files.push(listed[1]!);
   }
-  return files;
+  return { owned, support };
 }
 
 /** The unit a generated file names, as the timings file keys it: the TypeScript file beside it, or the file itself. */
@@ -44,14 +50,23 @@ export function unitKey(tracked: ReadonlySet<string>, file: string): string {
  * seconds weighs the mean of the measured ones), each at least one second, rounded. Units no runner proved are left out,
  * as units that no longer exist.
  */
-export function refreshedTimes(old: ReadonlyMap<string, number>, runners: readonly { units: readonly string[]; seconds: number }[]): Record<string, number> {
+export function refreshedTimes(old: ReadonlyMap<string, number>, runners: readonly { units: readonly string[]; support?: readonly string[]; seconds: number }[]): Record<string, number> {
   const weight = unitSeconds(old);
   const times: Record<string, number> = {};
-  for (const { units, seconds } of runners) {
-    const total = units.reduce((sum, unit) => sum + weight(unit), 0);
+  for (const { units, support = [], seconds } of runners) {
+    const total = [...new Set([...units, ...support])].reduce((sum, unit) => sum + weight(unit), 0);
     for (const unit of units) times[unit] = Math.max(1, Math.round(total === 0 ? seconds / units.length : (seconds * weight(unit)) / total));
   }
   return Object.fromEntries(Object.entries(times).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)));
+}
+
+export function checkOwnership(runners: readonly { units: string[]; support: string[] }[], units: string[]): void {
+  const problem = coverageProblem(runners.map(part => part.units), units);
+  if (problem) throw new Error(`Expected the full set of proofs before refreshing timings: ${problem}`);
+  const all = new Set(units);
+  for (const part of runners) for (const unit of part.support) {
+    if (!all.has(unit) || part.units.includes(unit)) throw new Error(`${unit} must be owned by another runner`);
+  }
 }
 
 type Job = { id: number; name: string; conclusion: string | null; steps?: { name: string; started_at: string | null; completed_at: string | null }[] };
@@ -73,18 +88,16 @@ function main(argv: readonly string[]): number {
   if (failed.length > 0) throw new Error(`run ${run}'s LemmaScript runners didn't all pass: ${failed.map(job => job.name).join(", ")}`);
   const tracked = new Set(execFileSync("git", ["ls-files", "-z"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(Boolean));
   const parts = runners.map(job => {
-    const files = provedFiles(gh("api", "--allow-escape-sequences", `repos/${repository}/actions/jobs/${job.id}/logs`));
+    const files = proofFiles(gh("api", "--allow-escape-sequences", `repos/${repository}/actions/jobs/${job.id}/logs`));
     if (files === undefined) throw new Error(`${job.name}'s log says nothing of the units it proved`);
     const steps = (job.steps ?? []).filter(step => leanSteps.some(pattern => pattern.test(step.name)) && step.started_at && step.completed_at);
     if (steps.length !== leanSteps.length) throw new Error(`${job.name} reports ${steps.length} of its ${leanSteps.length} Lean steps`);
     const seconds = steps.reduce((sum, step) => sum + (Date.parse(step.completed_at!) - Date.parse(step.started_at!)) / 1000, 0);
-    return { name: job.name, units: [...new Set(files.map(file => unitKey(tracked, file)))], seconds };
+    const keys = (paths: string[]) => paths.map(file => unitKey(tracked, file));
+    return { name: job.name, units: keys(files.owned), support: keys(files.support), seconds };
   });
-  const seen = new Map<string, string>();
-  for (const part of parts) for (const unit of part.units) {
-    if (seen.has(unit)) throw new Error(`${unit} was proved by both ${seen.get(unit)} and ${part.name}: the run didn't split its units`);
-    seen.set(unit, part.name);
-  }
+  const units = [...tracked].filter(file => file.endsWith(".def.lean")).map(file => unitKey(tracked, file));
+  checkOwnership(parts, units);
   const times = refreshedTimes(readUnitTimes(readFileSync(unitTimesFile, "utf8")), parts);
   writeFileSync(unitTimesFile, `${JSON.stringify(times, null, 2)}\n`);
   for (const part of parts.toSorted((left, right) => right.seconds - left.seconds)) console.log(`${part.name}: ${Math.round(part.seconds)} s over ${part.units.length} units`);

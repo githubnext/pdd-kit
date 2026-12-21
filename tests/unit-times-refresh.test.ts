@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { leanSteps, provedFiles, refreshedTimes, unitKey } from "../.github/scripts/unit-times-refresh.ts";
+import { checkOwnership, leanSteps, proofFiles, refreshedTimes, unitKey } from "../.github/scripts/unit-times-refresh.ts";
 import { readUnitTimes } from "../.github/scripts/unit-shards.ts";
 
 test("a runner's log gives the generated files its last 'Runner k of n proves' list names, through timestamps and colour codes", () => {
@@ -15,8 +15,11 @@ test("a runner's log gives the generated files its last 'Runner k of n proves' l
     "2026-12-11T10:24:29.6549940Z   packages/core/src/a-rules.test.def.lean",
     "2026-12-11T10:24:29.8511040Z ##[group]Run actions/cache/restore",
   ].join("\n");
-  assert.deepEqual(provedFiles(log), ["packages/core/src/a-rules.def.lean", "packages/core/src/a-rules.test.def.lean"]);
-  assert.equal(provedFiles("no runner line\n"), undefined);
+  const owned = ["packages/core/src/a-rules.def.lean", "packages/core/src/a-rules.test.def.lean"];
+  assert.deepEqual(proofFiles(log), { owned, support: [] });
+  const shared = log.replace("2026-12-11T10:24:29.8511040Z", "Shared proof inputs checked again on this runner:\n  helper.def.lean\n2026-12-11T10:24:29.8511040Z");
+  assert.deepEqual(proofFiles(shared), { owned, support: ["helper.def.lean"] });
+  assert.equal(proofFiles("no runner line\n"), undefined);
 });
 
 test("a generated file is keyed by the TypeScript file beside it, or by itself when there is none, as unit-shards.ts keys a unit", () => {
@@ -35,6 +38,23 @@ test("a runner's Lean seconds are shared among its units by their old seconds, a
   assert.equal(times["c.ts"], 1, "never below a second");
   assert.equal(times["new.ts"], 1);
   assert.doesNotThrow(() => readUnitTimes(JSON.stringify(times)), "the timings file unit-shards.ts reads");
+});
+
+test("a timing refresh needs exactly one owner for every tracked unit, not just the units a PR touched", () => {
+  const runs = [{ units: ["a"], support: ["b"] }, { units: ["b"], support: [] }];
+  assert.doesNotThrow(() => checkOwnership(runs, ["a", "b"]));
+  assert.throws(() => checkOwnership(runs, ["a", "b", "c"]), /no runner proves c/);
+  assert.throws(() => checkOwnership([...runs, runs[1]!], ["a", "b"]), /b is on runners/);
+  assert.throws(() => checkOwnership([{ units: ["a"], support: ["a"] }], ["a"]), /another runner/);
+  assert.throws(() => checkOwnership([{ units: ["a"], support: ["b"] }], ["a"]), /another runner/);
+});
+
+test("a shared proof costs time on each runner but only its owner sets its new weight", () => {
+  const old = new Map([["caller.ts", 300], ["helper.ts", 100]]);
+  assert.deepEqual(refreshedTimes(old, [
+    { units: ["helper.ts"], seconds: 90 },
+    { units: ["caller.ts"], support: ["helper.ts"], seconds: 440 },
+  ]), { "caller.ts": 330, "helper.ts": 90 });
 });
 
 test("the Lean steps the refresh counts are the regeneration, the build and the trust gate, as test.yml names them", async () => {

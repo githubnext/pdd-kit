@@ -33,20 +33,28 @@ export function generatedDefinition(source: string, text: string): string {
  * is a matched source that isn't a test, and its test is the source beside it named like it with `.test` before the
  * extension. Units are checked apart, so one unit's code never counts in another's checks.
  */
-export function committedUnits(repository: Repository): { units: { name: string; files: string[] }[]; unmatched: string[] } {
+export function committedUnits(repository: Repository): { units: Unit[]; unmatched: string[] } {
+  return indexUnits(repository)(repository.files.filter(file => file.endsWith(".def.lean")));
+}
+
+export function indexUnits(repository: Repository) {
   const writers = new Map<string, string[]>();
   for (const file of repository.files.filter(isTypeScript)) {
     const generated = generatedDefinition(file, repository.read(file));
     writers.set(generated, [...writers.get(generated) ?? [], file]);
   }
+  const edges = imports(repository);
+  return (generated: readonly string[]) => unitsForDefinitions(generated, writers, edges);
+}
+
+function unitsForDefinitions(definitions: readonly string[], writers: ReadonlyMap<string, string[]>, edges: ReadonlyMap<string, Set<string>>) {
   const sources = new Set<string>();
   const unmatched: string[] = [];
-  for (const generated of repository.files.filter(file => file.endsWith(".def.lean"))) {
+  for (const generated of definitions) {
     const matches = writers.get(generated) ?? [];
     if (matches.length === 1) sources.add(matches[0]!);
     else unmatched.push(generated);
   }
-  const edges = imports(repository);
   const units = [...sources].filter(source => !isTest(source)).map(source => {
     const extension = /\.[cm]?ts$/.exec(source)![0];
     const test = `${source.slice(0, -extension.length)}.test${extension}`;
