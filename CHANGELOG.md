@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.0.16] - 2026-12-21
+
+You can verify numeric array reads such as `xs[i]` in ES2022 projects with `@types/node@20` without excluding Node types from `tsconfig.json`.
+
+- **LemmaScript:** `report` and `trust` accept Node's compatibility declaration when it repeats the standard library's `at` method. If another declaration blocks a read, the diagnostic names its file and line. ([#735](https://github.com/githubnext/pdd-kit/issues/735), [#736](https://github.com/githubnext/pdd-kit/pull/736))
+
+Thanks to [@GustavFredrikson](https://github.com/GustavFredrikson) for reporting the issue and providing a reproducible example.
+
 ## [0.0.15] - 2026-12-21
 
 You can now verify self-contained Go packages in place with Gobra. Use Go 1.24 or later on a 64-bit target.
