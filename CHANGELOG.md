@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.0.15] - 2026-12-21
+
+You can now verify self-contained Go packages in place with Gobra. Use Go 1.24 or later on a 64-bit target.
+
+- **Check Go contracts.** Write contracts in Go comments, run the same examples with `go test`, and check that Gobra rejects deliberately false claims. ([#730](https://github.com/githubnext/pdd-kit/pull/730), [#732](https://github.com/githubnext/pdd-kit/pull/732))
+- **Keep proofs tied to the build.** PDD Kit installs Gobra and Z3, checks the same package snapshot with Gobra and Go, and rejects incomplete results. ([#731](https://github.com/githubnext/pdd-kit/pull/731), [#732](https://github.com/githubnext/pdd-kit/pull/732))
+
+Thanks to [@automoto](https://github.com/automoto) for proposing and implementing Go support in [#730](https://github.com/githubnext/pdd-kit/pull/730).
+
 ## [0.0.14] - 2026-12-20
 
 You can install PDD Kit and its verification tools without signing in to GitHub.

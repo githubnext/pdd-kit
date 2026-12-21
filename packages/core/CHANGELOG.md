@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.0.15] - 2026-12-21
+
+### Added
+
+- Verify self-contained Go packages in place with Gobra. The trust gate checks the verified files against the Go build, accounts for assumptions and checks false claims separately.
+  ([#730](https://github.com/githubnext/pdd-kit/pull/730))
+
 ## [0.0.14] - 2026-12-20
 
 ### Fixed
