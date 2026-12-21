@@ -107,11 +107,11 @@ export async function emittedTrustGateBody(): Promise<string> {
   const out = await mkdtemp(join(tmpdir(), "pdd-kit-trust-gate-"));
   try {
     await promisify(execFile)(process.execPath, [join(dirname(createRequire(import.meta.url).resolve("typescript/package.json")), "bin", "tsc"),
-      "--ignoreConfig", "--noEmit", "false", "--outDir", out, "--rootDir", join(repository, "src"), "--module", "nodenext", "--target", "es2022", "--types", "node", "--newLine", "lf",
+      "--ignoreConfig", "--allowJs", "--noEmit", "false", "--outDir", out, "--rootDir", join(repository, "src"), "--module", "nodenext", "--target", "es2022", "--types", "node", "--newLine", "lf",
       "--allowImportingTsExtensions", "--rewriteRelativeImportExtensions", "--verbatimModuleSyntax", "--strict", "--noUncheckedIndexedAccess", "--skipLibCheck",
       join(repository, "src", ...trustGateEntry.replace(/\.js$/, ".ts").split("/")),
+      join(repository, "src", "backends", "lemmascript", "array-receiver.mjs"),
     ], { cwd: repository });
-    // The plain JavaScript modules beside the sources (.mjs), which the compiler doesn't emit, go in as they are.
     const emitted = await filesUnder(out);
     for (const [path, text] of await filesUnder(join(repository, "src"))) if (path.endsWith(".mjs") && !emitted.has(path)) emitted.set(path, text);
     const bundle = bundleEmitted(emitted);

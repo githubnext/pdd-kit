@@ -19,6 +19,7 @@ export interface AccessorProblem {
   text: string;
   /** For a key that would be a number but for it: the first node of the program that stops `Math`'s results counting as numbers, by file name, line and text, and why. */
   held?: { file: string; line: number; text: string; reason: MathLoss };
+  array?: { name: string; file: string; line: number };
 }
 
 export const pureObjectCalls: readonly string[];

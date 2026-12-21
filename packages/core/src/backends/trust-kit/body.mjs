@@ -7495,6 +7495,124 @@ function declaredInTypeScriptLibrary(declaration) {
 return { typescriptLibraryFolder, isTypeScriptLibrary, declaredInTypeScriptLibrary };
 })();
 
+// backends/lemmascript/array-index-rules.ts
+const module_backends_lemmascript_array_index_rules = (() => {
+function allowsArrayDeclaration(declaration, libraryAt) {
+    // Outside the library, only Node's empty extension duplicating the library's at method is allowed
+    //@ ensures \result <==> (declaration.library || (libraryAt && declaration.nodeCompatibility && declaration.emptyExtension && declaration.onlyAt))
+    return declaration.library || (libraryAt && declaration.nodeCompatibility && declaration.emptyExtension && declaration.onlyAt);
+}
+function allowsArrayIndex(libraryIndex, libraryAt, declarations) {
+    //@ type i nat
+    // A library index needs a library declaration and every other declaration must be compatible
+    //@ ensures \result <==> (libraryIndex && exists(k: nat, k < declarations.length && declarations[k].library) && forall(k: nat, k < declarations.length ==> declarations[k].library || (libraryAt && declarations[k].nodeCompatibility && declarations[k].emptyExtension && declarations[k].onlyAt)))
+    let fromLibrary = false;
+    let compatible = true;
+    let i = 0;
+    while (compatible && i < declarations.length) {
+        //@ invariant i <= declarations.length
+        //@ invariant fromLibrary <==> exists(k: nat, k < i && declarations[k].library)
+        //@ invariant compatible <==> forall(k: nat, k < i ==> declarations[k].library || (libraryAt && declarations[k].nodeCompatibility && declarations[k].emptyExtension && declarations[k].onlyAt))
+        //@ decreases declarations.length - i
+        const declaration = declarations[i];
+        fromLibrary = fromLibrary || declaration.library;
+        compatible = allowsArrayDeclaration(declaration, libraryAt);
+        i++;
+    }
+    return libraryIndex && fromLibrary && compatible;
+}
+return { allowsArrayDeclaration, allowsArrayIndex };
+})();
+
+// backends/lemmascript/array-receiver.mjs
+const module_backends_lemmascript_array_receiver_mjs = (() => {
+const { allowsArrayDeclaration, allowsArrayIndex } = module_backends_lemmascript_array_index_rules;
+const { declaredInTypeScriptLibrary } = module_backends_lemmascript_typescript_library_mjs;
+function plainInterface(ts, declaration) {
+    if (!ts.isInterfaceDeclaration(declaration) || declaration.modifiers?.length || declaration.typeParameters?.length !== 1)
+        return false;
+    const parameter = declaration.typeParameters[0];
+    return !parameter.modifiers?.length && !parameter.constraint && !parameter.default;
+}
+function sameParameter(ts, checker, reference, declaration) {
+    const parameter = checker.getSymbolAtLocation(declaration.typeParameters[0].name);
+    return !!parameter && ts.isTypeReferenceNode(reference) && !reference.typeArguments && ts.isIdentifier(reference.typeName)
+        && checker.getSymbolAtLocation(reference.typeName) === parameter;
+}
+function onlyAt(ts, checker, base) {
+    if (!plainInterface(ts, base) || base.heritageClauses || base.members.length !== 1)
+        return false;
+    const method = base.members[0];
+    if (!ts.isMethodSignature(method) || !ts.isIdentifier(method.name) || method.name.text !== "at"
+        || method.modifiers?.length || method.questionToken || method.typeParameters || method.parameters.length !== 1)
+        return false;
+    const index = method.parameters[0];
+    if (!ts.isIdentifier(index.name) || index.name.text === "this" || index.modifiers?.length || index.dotDotDotToken || index.questionToken || index.initializer
+        || index.type?.kind !== ts.SyntaxKind.NumberKeyword)
+        return false;
+    const result = method.type;
+    return result !== undefined && ts.isUnionTypeNode(result) && result.types.length === 2
+        && sameParameter(ts, checker, result.types[0], base) && result.types[1].kind === ts.SyntaxKind.UndefinedKeyword;
+}
+function relativeIndexableBase(ts, checker, declaration) {
+    if (!plainInterface(ts, declaration) || declaration.members.length || declaration.heritageClauses?.length !== 1)
+        return;
+    const clause = declaration.heritageClauses[0];
+    if (clause.token !== ts.SyntaxKind.ExtendsKeyword || clause.types.length !== 1)
+        return;
+    const parent = clause.types[0];
+    if (!ts.isIdentifier(parent.expression) || parent.expression.text !== "RelativeIndexable" || parent.typeArguments?.length !== 1)
+        return;
+    if (sameParameter(ts, checker, parent.typeArguments[0], declaration))
+        return parent.expression;
+}
+function declarationFacts(ts, program, checker, declaration) {
+    const library = declaredInTypeScriptLibrary(declaration);
+    const facts = { library, nodeCompatibility: false, emptyExtension: false, onlyAt: false };
+    const entry = { facts, blocker: declaration };
+    if (library)
+        return entry;
+    const file = declaration.getSourceFile();
+    if (!file.isDeclarationFile || declaration.parent !== file || ts.isExternalModule(file) || file.parseDiagnostics?.length
+        || !program.isSourceFileFromExternalLibrary(file)
+        || !file.fileName.endsWith("/node_modules/@types/node/compatibility/indexable.d.ts"))
+        return entry;
+    facts.nodeCompatibility = true;
+    const baseName = relativeIndexableBase(ts, checker, declaration);
+    if (!baseName)
+        return entry;
+    facts.emptyExtension = true;
+    const bases = checker.getSymbolAtLocation(baseName)?.declarations ?? [];
+    const foreign = bases.find(base => base.getSourceFile() !== file);
+    if (foreign)
+        return { facts, blocker: foreign };
+    if (bases.length === 1 && bases[0].parent === file)
+        facts.onlyAt = onlyAt(ts, checker, bases[0]);
+    return entry;
+}
+function arrayReceiver(ts, program, checker, type) {
+    const symbol = type.getSymbol();
+    const name = symbol?.getName();
+    if (name !== "Array" && name !== "ReadonlyArray")
+        return { allowed: false };
+    const entries = (symbol.declarations ?? []).map(declaration => declarationFacts(ts, program, checker, declaration));
+    const index = checker.getIndexInfoOfType(type, ts.IndexKind.Number)?.declaration;
+    const libraryIndex = checker.isArrayType(type) && !!index && declaredInTypeScriptLibrary(index);
+    const at = checker.getPropertyOfType(type, "at")?.declarations ?? [];
+    const libraryAt = at.length > 0 && at.every(declaredInTypeScriptLibrary);
+    if (allowsArrayIndex(libraryIndex, libraryAt, entries.map(entry => entry.facts)))
+        return { allowed: true };
+    const incompatible = entries.find(entry => !allowsArrayDeclaration(entry.facts, true));
+    const declaration = (incompatible ?? entries.find(entry => !allowsArrayDeclaration(entry.facts, libraryAt)))?.blocker;
+    if (!declaration)
+        return { allowed: false };
+    const file = declaration.getSourceFile();
+    const blocker = ts.isInterfaceDeclaration(declaration) ? declaration.name.text : name;
+    return { allowed: false, array: { name: blocker, file: file.fileName, line: file.getLineAndCharacterOfPosition(declaration.getStart(file)).line + 1 } };
+}
+return { arrayReceiver };
+})();
+
 // backends/lemmascript/accessors.mjs
 const module_backends_lemmascript_accessors_mjs = (() => {
 // Finds what in a LemmaScript file could define or redefine a property on an object, which lsc's Lean, reading every
@@ -7503,6 +7621,7 @@ const module_backends_lemmascript_accessors_mjs = (() => {
 // and words each problem.
 
 const { declaredInTypeScriptLibrary, isTypeScriptLibrary } = module_backends_lemmascript_typescript_library_mjs;
+const { arrayReceiver } = module_backends_lemmascript_array_receiver_mjs;
 
 /** The only use of a global in `reachingGlobals` the check admits: a direct call of one of these `Object` members, which read an object and define nothing on it. */
 const pureObjectCalls = ["keys", "values", "entries", "fromEntries", "is", "hasOwn", "getOwnPropertyNames", "freeze", "isFrozen"];
@@ -8091,7 +8210,7 @@ const literalKey = (ts, key) => {
  *   (`x[key](…)`), which may call any member, `__defineGetter__` included.
  * - `dynamic-key`: any other element access with a key that isn't a literal, admitted only as a read (never a write,
  *   `++`, `delete` or destructuring target) when the program's checker places every member of its receiver as a string,
- *   a tuple, or TypeScript's own `Array` or `ReadonlyArray` (declared only in its library), and every member of its key
+ *   a tuple, or TypeScript's own `Array` or `ReadonlyArray` (as checked by `arrayReceiver`), and every member of its key
  *   as a number (never `any`, `unknown` or `never`), neither behind a cast, and its key is a number by how it is built
  *   (`runtimeNumbers`), since a type can lie; and a key that isn't a literal in a destructuring, an object literal or a
  *   class.
@@ -8106,7 +8225,6 @@ const literalKey = (ts, key) => {
  */
 function accessorProblems(ts, program, source, unit) {
   const checker = program.getTypeChecker();
-  const library = declaredInTypeScriptLibrary;
   const found = [];
   const lineOf = node => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
   const text = node => node.getText(source).replace(/\s+/g, " ");
@@ -8137,13 +8255,6 @@ function accessorProblems(ts, program, source, unit) {
     const members = checker.getNonNullableType(type);
     return members.isUnion() ? members.types.every(test) : test(members);
   };
-  /** Whether `type` is a string, a tuple, or TypeScript's own `Array` or `ReadonlyArray`, declared only in its library: no class, interface or augmentation of the unit's. */
-  const indexable = type => {
-    if ((type.flags & ts.TypeFlags.StringLike) !== 0 || checker.isTupleType?.(type)) return true;
-    const symbol = type.getSymbol();
-    const declarations = symbol?.declarations ?? [];
-    return ["Array", "ReadonlyArray"].includes(symbol?.getName()) && declarations.length > 0 && declarations.every(library);
-  };
   /** Whether `node` is behind an `as`, `<T>` or `satisfies` cast, which can make any value pass for another. */
   const cast = node => {
     for (let at = node; at && (ts.isParenthesizedExpression(at) || ts.isAsExpression(at) || ts.isTypeAssertionExpression(at) || ts.isNonNullExpression(at) || (ts.isSatisfiesExpression?.(at) ?? false)); at = at.expression) {
@@ -8164,12 +8275,26 @@ function accessorProblems(ts, program, source, unit) {
     const file = shown.getSourceFile();
     return { file: file.fileName, line: file.getLineAndCharacterOfPosition(shown.getStart(file)).line + 1, text: shown.getText(file).replace(/\s+/g, " "), reason };
   })();
-  /** Whether `access` reads, and doesn't write, an element of a string, a tuple or TypeScript's own array by a key that is a number by how it is built, neither behind a cast, so it reads an element and no other member. */
-  const numericIndexBy = (keys, access) => !written(ts, access) && !cast(access.expression) && !cast(access.argumentExpression)
-    && every(checker.getTypeAtLocation(access.expression), indexable)
-    && every(checker.getTypeAtLocation(access.argumentExpression), type => (type.flags & ts.TypeFlags.NumberLike) !== 0)
-    && keys.number(access.argumentExpression);
-  const numericIndex = access => numericIndexBy(numbers, access);
+  const receivers = new Map();
+  const checkIndex = access => {
+    let array;
+    const indexable = type => {
+      if ((type.flags & ts.TypeFlags.StringLike) !== 0 || checker.isTupleType?.(type)) return true;
+      if (!receivers.has(type)) receivers.set(type, arrayReceiver(ts, program, checker, type));
+      const result = receivers.get(type);
+      array = result.array;
+      return result.allowed;
+    };
+    const key = access.argumentExpression;
+    if (!written(ts, access) && !cast(access.expression) && !cast(key)
+      && every(checker.getTypeAtLocation(access.expression), indexable)
+      && every(checker.getTypeAtLocation(key), type => (type.flags & ts.TypeFlags.NumberLike) !== 0)) {
+      if (numbers.number(key)) return;
+      if (trusted?.number(key)) return report(access, "dynamic-key", text(access), held);
+    }
+    if (array) found.push({ line: lineOf(access), kind: "dynamic-key", text: text(access), array });
+    else report(access, "dynamic-key");
+  };
   const visit = node => {
     if ((ts.isGetAccessorDeclaration(node) || ts.isSetAccessorDeclaration(node)) && node.body) {
       report(node.name ?? node, ts.isGetAccessorDeclaration(node) ? "getter" : "setter", `${ts.isGetAccessorDeclaration(node) ? "get" : "set"} ${text(node.name)}`);
@@ -8188,7 +8313,7 @@ function accessorProblems(ts, program, source, unit) {
       const callee = unwrapped(ts, ts.isTaggedTemplateExpression(node) ? node.tag : node.expression);
       if (callee && ts.isElementAccessExpression(callee) && !literalKey(ts, callee.argumentExpression)) report(node, "computed-call", text(node));
     }
-    if (ts.isElementAccessExpression(node) && !literalKey(ts, node.argumentExpression) && !numericIndex(node)) report(node, "dynamic-key", text(node), trusted && numericIndexBy(trusted, node) ? held : undefined);
+    if (ts.isElementAccessExpression(node) && !literalKey(ts, node.argumentExpression)) checkIndex(node);
     if (ts.isBindingElement(node) && node.propertyName && ts.isComputedPropertyName(node.propertyName) && !literalKey(ts, node.propertyName.expression)) report(node, "dynamic-key", text(node));
     if (ts.isComputedPropertyName(node) && node.parent && (ts.isObjectLiteralElementLike(node.parent) || ts.isClassElement(node.parent)) && !literalKey(ts, node.expression)) report(node, "dynamic-key", text(node));
     ts.forEachChild(node, visit);
@@ -9377,6 +9502,10 @@ function detail(problem, base) {
         case "computed-call":
             return `calls \`${problem.text}\`, a member named at run time, which can be \`__defineGetter__\` or another that defines a property, and ${plain}. Call members by their names`;
         case "dynamic-key":
+            if (problem.array) {
+                const { name, file, line } = problem.array;
+                return `cannot verify \`${problem.text}\` as an array read because of the \`${name}\` declaration at \`${shownPath(base, file)}:${line}\`. Use the standard array type or exclude unused ambient types from the unit's tsconfig.json`;
+            }
             if (problem.held)
                 return `reads \`${problem.text}\` with a key that ${heldBy(problem.held, base)}`;
             return `reads \`${problem.text}\` with a key computed at run time, which can name \`__defineGetter__\`, \`constructor\` or \`__proto__\` on any object, and ${plain}. ${numberKey}, read a field by its name, or use a \`Map\``;

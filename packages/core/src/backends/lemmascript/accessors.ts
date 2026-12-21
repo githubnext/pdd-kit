@@ -66,6 +66,10 @@ function detail(problem: AccessorProblem, base: string): string {
     case "computed-call":
       return `calls \`${problem.text}\`, a member named at run time, which can be \`__defineGetter__\` or another that defines a property, and ${plain}. Call members by their names`;
     case "dynamic-key":
+      if (problem.array) {
+        const { name, file, line } = problem.array;
+        return `cannot verify \`${problem.text}\` as an array read because of the \`${name}\` declaration at \`${shownPath(base, file)}:${line}\`. Use the standard array type or exclude unused ambient types from the unit's tsconfig.json`;
+      }
       if (problem.held) return `reads \`${problem.text}\` with a key that ${heldBy(problem.held, base)}`;
       return `reads \`${problem.text}\` with a key computed at run time, which can name \`__defineGetter__\`, \`constructor\` or \`__proto__\` on any object, and ${plain}. ${numberKey}, read a field by its name, or use a \`Map\``;
     case "key-argument":

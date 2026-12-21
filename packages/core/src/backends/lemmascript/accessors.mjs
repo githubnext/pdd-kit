@@ -4,6 +4,7 @@
 // and words each problem.
 
 import { declaredInTypeScriptLibrary, isTypeScriptLibrary } from "./typescript-library.mjs";
+import { arrayReceiver } from "./array-receiver.mjs";
 
 /** The only use of a global in `reachingGlobals` the check admits: a direct call of one of these `Object` members, which read an object and define nothing on it. */
 export const pureObjectCalls = ["keys", "values", "entries", "fromEntries", "is", "hasOwn", "getOwnPropertyNames", "freeze", "isFrozen"];
@@ -592,7 +593,7 @@ const literalKey = (ts, key) => {
  *   (`x[key](…)`), which may call any member, `__defineGetter__` included.
  * - `dynamic-key`: any other element access with a key that isn't a literal, admitted only as a read (never a write,
  *   `++`, `delete` or destructuring target) when the program's checker places every member of its receiver as a string,
- *   a tuple, or TypeScript's own `Array` or `ReadonlyArray` (declared only in its library), and every member of its key
+ *   a tuple, or TypeScript's own `Array` or `ReadonlyArray` (as checked by `arrayReceiver`), and every member of its key
  *   as a number (never `any`, `unknown` or `never`), neither behind a cast, and its key is a number by how it is built
  *   (`runtimeNumbers`), since a type can lie; and a key that isn't a literal in a destructuring, an object literal or a
  *   class.
@@ -607,7 +608,6 @@ const literalKey = (ts, key) => {
  */
 export function accessorProblems(ts, program, source, unit) {
   const checker = program.getTypeChecker();
-  const library = declaredInTypeScriptLibrary;
   const found = [];
   const lineOf = node => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
   const text = node => node.getText(source).replace(/\s+/g, " ");
@@ -638,13 +638,6 @@ export function accessorProblems(ts, program, source, unit) {
     const members = checker.getNonNullableType(type);
     return members.isUnion() ? members.types.every(test) : test(members);
   };
-  /** Whether `type` is a string, a tuple, or TypeScript's own `Array` or `ReadonlyArray`, declared only in its library: no class, interface or augmentation of the unit's. */
-  const indexable = type => {
-    if ((type.flags & ts.TypeFlags.StringLike) !== 0 || checker.isTupleType?.(type)) return true;
-    const symbol = type.getSymbol();
-    const declarations = symbol?.declarations ?? [];
-    return ["Array", "ReadonlyArray"].includes(symbol?.getName()) && declarations.length > 0 && declarations.every(library);
-  };
   /** Whether `node` is behind an `as`, `<T>` or `satisfies` cast, which can make any value pass for another. */
   const cast = node => {
     for (let at = node; at && (ts.isParenthesizedExpression(at) || ts.isAsExpression(at) || ts.isTypeAssertionExpression(at) || ts.isNonNullExpression(at) || (ts.isSatisfiesExpression?.(at) ?? false)); at = at.expression) {
@@ -665,12 +658,26 @@ export function accessorProblems(ts, program, source, unit) {
     const file = shown.getSourceFile();
     return { file: file.fileName, line: file.getLineAndCharacterOfPosition(shown.getStart(file)).line + 1, text: shown.getText(file).replace(/\s+/g, " "), reason };
   })();
-  /** Whether `access` reads, and doesn't write, an element of a string, a tuple or TypeScript's own array by a key that is a number by how it is built, neither behind a cast, so it reads an element and no other member. */
-  const numericIndexBy = (keys, access) => !written(ts, access) && !cast(access.expression) && !cast(access.argumentExpression)
-    && every(checker.getTypeAtLocation(access.expression), indexable)
-    && every(checker.getTypeAtLocation(access.argumentExpression), type => (type.flags & ts.TypeFlags.NumberLike) !== 0)
-    && keys.number(access.argumentExpression);
-  const numericIndex = access => numericIndexBy(numbers, access);
+  const receivers = new Map();
+  const checkIndex = access => {
+    let array;
+    const indexable = type => {
+      if ((type.flags & ts.TypeFlags.StringLike) !== 0 || checker.isTupleType?.(type)) return true;
+      if (!receivers.has(type)) receivers.set(type, arrayReceiver(ts, program, checker, type));
+      const result = receivers.get(type);
+      array = result.array;
+      return result.allowed;
+    };
+    const key = access.argumentExpression;
+    if (!written(ts, access) && !cast(access.expression) && !cast(key)
+      && every(checker.getTypeAtLocation(access.expression), indexable)
+      && every(checker.getTypeAtLocation(key), type => (type.flags & ts.TypeFlags.NumberLike) !== 0)) {
+      if (numbers.number(key)) return;
+      if (trusted?.number(key)) return report(access, "dynamic-key", text(access), held);
+    }
+    if (array) found.push({ line: lineOf(access), kind: "dynamic-key", text: text(access), array });
+    else report(access, "dynamic-key");
+  };
   const visit = node => {
     if ((ts.isGetAccessorDeclaration(node) || ts.isSetAccessorDeclaration(node)) && node.body) {
       report(node.name ?? node, ts.isGetAccessorDeclaration(node) ? "getter" : "setter", `${ts.isGetAccessorDeclaration(node) ? "get" : "set"} ${text(node.name)}`);
@@ -689,7 +696,7 @@ export function accessorProblems(ts, program, source, unit) {
       const callee = unwrapped(ts, ts.isTaggedTemplateExpression(node) ? node.tag : node.expression);
       if (callee && ts.isElementAccessExpression(callee) && !literalKey(ts, callee.argumentExpression)) report(node, "computed-call", text(node));
     }
-    if (ts.isElementAccessExpression(node) && !literalKey(ts, node.argumentExpression) && !numericIndex(node)) report(node, "dynamic-key", text(node), trusted && numericIndexBy(trusted, node) ? held : undefined);
+    if (ts.isElementAccessExpression(node) && !literalKey(ts, node.argumentExpression)) checkIndex(node);
     if (ts.isBindingElement(node) && node.propertyName && ts.isComputedPropertyName(node.propertyName) && !literalKey(ts, node.propertyName.expression)) report(node, "dynamic-key", text(node));
     if (ts.isComputedPropertyName(node) && node.parent && (ts.isObjectLiteralElementLike(node.parent) || ts.isClassElement(node.parent)) && !literalKey(ts, node.expression)) report(node, "dynamic-key", text(node));
     ts.forEachChild(node, visit);

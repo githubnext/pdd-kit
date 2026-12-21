@@ -31,6 +31,11 @@ lean_lib AnnotationRules where
   srcDir := "src/backends/lemmascript"
   roots := #[`«annotation-rules.types», `«annotation-rules.def», `«annotation-rules.spec», `«annotation-rules.proof», `«annotation-rules.test.def»]
 
+lean_lib ArrayIndexRules where
+  srcDir := "src/backends/lemmascript"
+  roots := #[`«array-index-rules.types», `«array-index-rules.def», `«array-index-rules.proof»,
+    `«array-index-rules.test.types», `«array-index-rules.test.def», `«array-index-rules.test.proof»]
+
 -- src/backends/artifact-rules.ts and its tests
 lean_lib ArtifactRules where
   srcDir := "src/backends"

@@ -172,6 +172,66 @@ test("plain data stays: Object's read-only members called directly, arrays and s
     ]), []);
 });
 
+const indexable = [
+    "interface RelativeIndexable<T> { at(index: number): T | undefined; }",
+    "interface Array<T> extends RelativeIndexable<T> {}",
+    "interface ReadonlyArray<T> extends RelativeIndexable<T> {}",
+].join("\n");
+
+const withNodeTypes = (source: string, declarations = indexable, target = ts.ScriptTarget.ES2022, other?: string) => {
+    const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true, target } });
+    const fs = project.getFileSystem();
+    fs.writeFileSync("/node_modules/@types/node/index.d.ts", "/// <reference path=\"./compatibility/indexable.d.ts\" />\n");
+    fs.writeFileSync("/node_modules/@types/node/compatibility/indexable.d.ts", declarations);
+    if (other) fs.writeFileSync("/node_modules/@types/other/index.d.ts", `/// <reference types="node" />\n${other}`);
+    project.createSourceFile("/sum.ts", source);
+    const program = project.getProgram().compilerObject;
+    return accessorProblems(ts, program, program.getSourceFile("/sum.ts"));
+};
+
+test("Node's compatibility declaration for at leaves ES2022 arrays and readonly arrays readable by a loop counter", () => {
+    assert.deepEqual(withNodeTypes([
+        "export function sum(xs: readonly number[], ys: number[]): number {",
+        "  let total = 0;",
+        "  for (let i = 0; i < xs.length; i++) total += xs[i]! + ys[i]!;",
+        "  return total;",
+        "}",
+    ].join("\n")), []);
+});
+
+test("Node's compatibility declaration does not allow writes, cast keys or calls that supply an unchecked key", () => {
+    assert.deepEqual(withNodeTypes([
+        "function at(xs: number[], i: number) { return xs[i]; }",
+        "const xs = [0];",
+        "const i = 0;",
+        "xs[i] = 1;",
+        "export const value = at(xs, JSON.parse(\"0\")) + xs[i as number];",
+    ].join("\n")), [
+        { line: 1, kind: "dynamic-key", text: "xs[i]" },
+        { line: 4, kind: "dynamic-key", text: "xs[i]" },
+        { line: 5, kind: "dynamic-key", text: "xs[i as number]" },
+        { line: 5, kind: "key-argument", text: "at(xs, JSON.parse(\"0\"))" },
+    ]);
+});
+
+test("Node's compatibility declaration cannot add members or bases, supply a missing library method, or hide a local merge", () => {
+    const read = "function pick(xs: number[], i: number) { return xs[i]; }";
+    for (const [name, declarations] of Object.entries({
+        "an added Array member": indexable.replace("{}", "{ extra: number }"),
+        "a different base": indexable.replaceAll("RelativeIndexable", "Other"),
+        "a different at signature": indexable.replace("index: number", "index: number | string"),
+        "a this parameter instead of an index": indexable.replace("index: number", "this: number"),
+    })) assert.deepEqual(withNodeTypes(read, declarations).map(problem => problem.kind), ["dynamic-key"], name);
+    assert.deepEqual(withNodeTypes(read, indexable, ts.ScriptTarget.ES2021).map(problem => problem.kind), ["dynamic-key"]);
+    assert.deepEqual(withNodeTypes(`/// <reference no-default-lib="true" />\n${read}`).map(problem => problem.kind), ["dynamic-key"]);
+    assert.deepEqual(withNodeTypes(read, indexable, ts.ScriptTarget.ES2022, "interface Array<T> { at(index: string): T | undefined }"), [
+        { line: 1, kind: "dynamic-key", text: "xs[i]", array: { name: "Array", file: "/node_modules/@types/other/index.d.ts", line: 2 } },
+    ]);
+    assert.deepEqual(withNodeTypes(`${read}\ninterface RelativeIndexable<T> { extra: number }`), [
+        { line: 1, kind: "dynamic-key", text: "xs[i]", array: { name: "RelativeIndexable", file: "/sum.ts", line: 2 } },
+    ]);
+});
+
 test("a key that isn't a number by how it is built is refused where it is read, and the call or mention that feeds it in the file that makes it", () => {
     assert.deepEqual(problems(covariantKey), ["11 key-argument at([], keys[0]!)", "5 dynamic-key xs[i]"]);
     const files = {
@@ -380,6 +440,27 @@ test("a key that counts as a number but for a node elsewhere in the program that
     // A call that passes a parameter some element read is keyed by a Math result names the node too, at the read and the call.
     const keyed = ["function at(xs: number[], i: number): number {", "  return xs[i]!;", "}", "export function pick(xs: number[], x: number): number {", "  return at(xs, Math.floor(x));", "}"];
     assert.deepEqual(named(["export const m = Math;"], keyed), ["2 dynamic-key /test/helper.ts:1 math-value Math", "5 key-argument /test/helper.ts:1 math-value Math"]);
+});
+
+test("for a local copy of Node's compatibility declaration, the diagnostic names the blocking interface and its location instead of blaming the key", { skip: process.platform === "win32" ? "the fake lsc is a shell script" : false }, async () => {
+    const root = temporary("pdd-kit-accessor-array-");
+    await mkdir(join(root, "src"));
+    await writeFile(join(root, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: true, target: "ES2022", types: [] } }));
+    await writeFile(join(root, "src/indexable.d.ts"), indexable);
+    const file = join(root, "src/sum.ts");
+    await writeFile(file, "export function pick(xs: readonly number[], i: number) {\n  return xs[i];\n}\n");
+    const restore = await fakeTools();
+    try {
+        const problems = accessorProblemsIn(file);
+        assert.equal(problems.length, 1, JSON.stringify(problems));
+        assert.equal(problems[0]!.line, 2);
+        assert.match(problems[0]!.detail, /ReadonlyArray/);
+        assert.match(problems[0]!.detail, /`src\/indexable\.d\.ts:3`/);
+        assert.doesNotMatch(problems[0]!.detail, /key computed at run time/);
+    } finally {
+        restore();
+        await rm(root, { recursive: true, force: true });
+    }
 });
 
 test("supports() names the file and line of a read elsewhere in the tsconfig project that keeps a Math call's result from counting as a number, and how to write it", { skip: process.platform === "win32" ? "the fake lsc is a shell script" : false }, async () => {

@@ -98,4 +98,5 @@ knowledge:
       node packages/core/scripts/trust-gate.ts
       node bin/pdd-kit.mjs tool lemmascript trust-gate
       node bin/pdd-kit.mjs tool lemmascript trust-gate --check
+      An .mjs module that imports a .ts file needs compiler emission to rewrite the import. When a .d.mts hides it from tsc, include the .mjs entry explicitly in packages/core/scripts/trust-gate.ts.
       After changing a module the trust gate bundles (src/backends/trust-kit/ and what it imports, such as lemmascript/accessors.mjs or mutations.ts), run both writers and commit packages/core/src/backends/trust-kit/body.mjs and .github/pdd-kit/trust-gate.mjs. CI's release job fails with "isn't the trust gate this pdd-kit writes" when the second is stale.
