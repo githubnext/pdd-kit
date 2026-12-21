@@ -235,7 +235,7 @@ PDD Kit helps you prove code in place, in the same modules you build and ship:
 | **TypeScript** | LemmaScript |
 | **C** | Pulse |
 | **C#** | Pulse |
-| **Go** | [Gobra](packages/core/docs/proof-backends.md#which-backend-proves-your-code) for self-contained packages |
+| **Go** | Gobra |
 
 For protocols and state machines, your agent can check a TLA+ model and compare it with the implementation through tests. A proof about the model alone doesn't prove the code. See [which tools can check your code](packages/core/docs/proof-backends.md).
 
