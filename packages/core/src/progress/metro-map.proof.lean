@@ -288,7 +288,7 @@ prove_correct rowOf by
 
 set_option maxHeartbeats 4000000 in
 prove_correct mapTexts by
-  velvet_vcgen [mapTexts] with (expose_names; try finish)
+  velvet_vcgen [mapTexts] with (expose_names; try finish (splits := 0) (ematch := 1))
   all_goals (try simp only [natCast_def] at *)
   all_goals first
     | (intro m hm; exact invariant_6 m (by omega))
@@ -634,8 +634,13 @@ prove_correct tagCounts by
 
 set_option maxHeartbeats 4000000 in
 prove_correct chooseLayout by
-  velvet_vcgen [chooseLayout] with (expose_names; try finish)
+  velvet_vcgen [chooseLayout] with (expose_names; try finish (splits := 0) (ematch := 1))
   all_goals (try simp only [natCast_def] at *)
+  case ensures_9 =>
+    intro hs
+    have hf : found = true := by simpa using if_cond
+    obtain ⟨hr, hsl, _⟩ := invariant_7 hf
+    exact invariant_8 hf hs (by omega) (by omega)
   all_goals (try (have hf : found = true := by simpa using if_cond
                   have hpick := pick_perRow fits found picked invariant_5 invariant_6 invariant_3 (fun h => (invariant_4 h).2.1)
                   intro k hk hp; exfalso
@@ -708,7 +713,6 @@ prove_correct chooseLayout by
               | exact invariant_17 hf
               | exact invariant_18 hf
               | (intro i hi; obtain ⟨_, _, hx⟩ := invariant_7 hf; exact invariant_14 hf i hi (by omega))
-              | (intro hs; obtain ⟨hr, hsl, _⟩ := invariant_7 hf; exact invariant_8 hf ⟨hs, by omega, by omega⟩)
               | (intro k hk hc; exact invariant_18 hf k hk (by have := invariant_16 hf; omega) hc)
               | (intro k hk; exact invariant_19 hf k hk (by have := invariant_16 hf; omega))))))
 
@@ -1031,8 +1035,15 @@ prove_correct turnOnward by
 set_option maxHeartbeats 4000000 in
 set_option maxHeartbeats 4000000 in
 prove_correct rowLines by
-  velvet_vcgen [rowLines] with (expose_names; try finish)
+  velvet_vcgen [rowLines] with (expose_names; try finish (splits := 0) (ematch := 1))
   all_goals (try simp only [natCast_def] at *)
+  case ensures_2 =>
+    rw [← ensures_1, Array.size_append, Array.size_append]; omega
+  case ensures_3 =>
+    intro c hc _
+    have h : c < a.size := by omega
+    rw [append_get_lt (by simp; omega), append_get_lt h]
+    exact ⟨(ensures_3 c h).2.2.2.1, (ensures_2 c h).1, (ensures_2 c h).2, (ensures_3 c h).2.2.2.2⟩
   all_goals first
     | (intro c hc
        simp only [Array.size_append] at hc
@@ -1065,10 +1076,27 @@ prove_correct rowLines by
 
 set_option maxHeartbeats 8000000 in
 prove_correct rowCommands by
-  velvet_vcgen [rowCommands] with (expose_names; try finish)
+  velvet_vcgen [rowCommands] with (expose_names; try finish (splits := 0) (ematch := 0))
   all_goals (try simp only [natCast_def] at *)
   all_goals (try (intro h; simp [noStation] at h; done))
   all_goals first
+    | (intro h0
+       first | have hs := invariant_9 h0 | have hs := invariant_3 h0
+       have hlt := hs.1
+       repeat rw [push_get_lt (by (try simp); omega)]
+       first
+         | exact ⟨by simp; omega, hs.2⟩
+         | (intro _
+            first | exact invariant_10 h0 hlt | exact invariant_11 h0 hlt
+                  | exact invariant_6 h0 hlt | exact invariant_7 h0 hlt))
+    | (intro _
+       have hks : (k : Int) = selMove := by assumption
+       subst hks
+       simp only [Int.toNat_natCast]
+       repeat first | rw [push_get_at rfl] | rw [push_get_lt (by simp)]
+       exact ⟨by simp <;> omega, by omega, by assumption, by assumption, by rw [← ensures_1_7]; assumption⟩)
+    | (intro h0 h1 h2 h3; refine invariant_5 h0 ?_ h2 h3; grind)
+    | (rw [trackLabelWidth_spec]; split_ifs <;> omega)
     | (simp only [Array.size_push]; omega)
     | (intro j hj
        by_cases hjc : j < c
