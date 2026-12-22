@@ -51,9 +51,9 @@ The groups, run on the copy in this order:
   mutation  spec mutation on the planning snapshot and code mutation on the finished code, once each
             with seed pdd-kit, with each mutant's outcome; left out by --skip-mutation
 
-With --skip-mutation and the default runs it takes about 9 minutes on a 16-core machine; mutation
-adds about 5. To compare two branches, run it on the same <dir> with --pdd-kit naming each checkout's
-bin/pdd-kit.mjs.`;
+With --skip-mutation and the default runs it takes about 8 minutes on a quiet 16-core machine;
+mutation adds about 3 there, and more on a busy machine, which gives it fewer workers. To compare
+two branches, run it on the same <dir> with --pdd-kit naming each checkout's bin/pdd-kit.mjs.`;
 
 function usageError(problem: string): never {
   console.error(`${problem}\n\n${usage}`);
