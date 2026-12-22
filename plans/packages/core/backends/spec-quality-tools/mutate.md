@@ -10,7 +10,7 @@ Status: draft
 
 - **What it does:** Checks an unmodified snapshot and individual mutations in fresh copies, then writes a mutation report.
 - **Entrypoints:**
-  - `pdd-kit tool <backend> mutate` → `mutate`, `applied`, `keyOrder`, `sampledIndices`, `maskSpans`, `spliceOffsets`, `cSegments`, `rustCommentEnd`, `rustLiteralEnd`, `rustLifetimeEnd`, `rustNumberEnd`, `checkOutcome`, `rerunsAlone`, `workerCount`, `takesNext`, `reportedLength`, `stoppedReason`: Checks an unmodified snapshot and individual mutations in fresh copies, then writes a mutation report.
+  - `pdd-kit tool <backend> mutate` → `mutate`, `applied`, `keyOrder`, `sampledIndices`, `maskSpans`, `spliceOffsets`, `cSegments`, `rustCommentEnd`, `rustLiteralEnd`, `rustLifetimeEnd`, `rustNumberEnd`, `checkOutcome`, `rerunsAlone`, `workerCount`, `takesNext`, `reportedLength`, `stoppedReason`, `budgetDeadline`: Checks an unmodified snapshot and individual mutations in fresh copies, then writes a mutation report.
 
 [Module](__plan__.md) · [Research](../../../../../research/packages/core/backends/spec-quality-tools/mutate.md) · [Proof strategy](../../../../../research/packages/core/backends/spec-quality-tools/mutate.md#proof-strategy) · [Source](../../../../../packages/core/src/backends/spec-quality-tools.ts)
 
@@ -30,7 +30,7 @@ This is a proposed acceptance rule, not a reviewed proof claim.
 
 # Entrypoints
 
-## 1. `pdd-kit tool <backend> mutate` → [`mutate`](https://github.com/githubnext/pdd-kit/blob/65714b3bb140feac8076adb4d2b22cd8c48404f5/packages/core/src/backends/spec-quality-tools.ts#L569), [`applied`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/workflows/lib/mutant-rules.ts#L9-L15), `keyOrder`, `sampledIndices`, `maskSpans`, `spliceOffsets`, `cSegments`, `rustCommentEnd`, `rustLiteralEnd`, `rustLifetimeEnd`, `rustNumberEnd`, `checkOutcome`, `rerunsAlone`, `workerCount`, `takesNext`, `reportedLength`, `stoppedReason`
+## 1. `pdd-kit tool <backend> mutate` → [`mutate`](https://github.com/githubnext/pdd-kit/blob/65714b3bb140feac8076adb4d2b22cd8c48404f5/packages/core/src/backends/spec-quality-tools.ts#L569), [`applied`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/workflows/lib/mutant-rules.ts#L9-L15), `keyOrder`, `sampledIndices`, `maskSpans`, `spliceOffsets`, `cSegments`, `rustCommentEnd`, `rustLiteralEnd`, `rustLifetimeEnd`, `rustNumberEnd`, `checkOutcome`, `rerunsAlone`, `workerCount`, `takesNext`, `reportedLength`, `stoppedReason`, `budgetDeadline`
 
 - **Description:** Checks an unmodified snapshot and individual mutations in fresh copies, then writes a mutation report.
 
@@ -249,6 +249,22 @@ export function stoppedReason(reported: number, planned: number, survivors: numb
   //@ ensures (reported < planned && survivors > 0) ==> \result === "survivor"
   //@ ensures (reported < planned && survivors <= 0 && budgetOut) ==> \result === "budget"
   //@ ensures (reported < planned && survivors <= 0 && !budgetOut) ==> \result === "sample"
+```
+
+[`mutate-job-rules.ts:124-134`](https://github.com/githubnext/pdd-kit/blob/aa6353109348b4eafce7a544f54a38d83f333141/packages/core/src/backends/mutate-job-rules.ts#L124-L134)
+
+```typescript
+/**
+ * When a --budget run's time is up: `budget` milliseconds after `mutantsFrom`, when its first mutant may start, once it
+ * has copied the project, run the unmutated check and read its cache. The run began at `begun`, no later than that: what
+ * came before its mutants, however long it took, never spends the budget, so a budget shorter than the unmutated check
+ * still runs mutants. The run prints how long that took before any mutant runs, so the whole cost is shown.
+ */
+export function budgetDeadline(budget: number, begun: number, mutantsFrom: number): number {
+  //@ requires begun <= mutantsFrom
+  // A --budget run's time is up exactly its budget after its mutants may start, so the unmutated check and the cache's reading, which come before them, never spend it
+  //@ ensures \result === mutantsFrom + budget
+  //@ ensures \result - begun >= budget
 ```
 
 </details>
@@ -3564,6 +3580,92 @@ Scenario: a run that reports every mutant it planned didn't stop.
   Given 5 of 5 reported, 1 survivor, the budget spent
   When  stoppedReason(5, 5, 1, true) runs
   Then  it returns "none"
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>A --budget run's time is up exactly its budget after its mutants may start, so the unmutated check and the cache's reading, which come before them, never spend it</summary>
+
+```mermaid
+flowchart LR
+  B["run begins"] --> C["copy, unmutated check, cache keys"]
+  C --> M["first mutant may start"]
+  M -->|"+ budget"| D["time is up"]
+```
+
+**Caption:** The budget's clock starts when the mutants may start, never when the run begins. The run prints what came before that first, and its summary's `Fixed costs:` line repeats it. Value domain: times are whole milliseconds from Date.now(), and a --budget is whole milliseconds from 1 to 2147483000, its seconds rounded up to a millisecond; packages/core/test/mutate-job-rules-domain.test.ts checks the rule on the clock's real values and a --budget's edges. A budget shorter than the unmutated check still runs mutants: packages/core/test/mutate-runs.test.ts runs one.
+
+**Formal spec**
+
+[`mutate-job-rules.ts:124-134`](https://github.com/githubnext/pdd-kit/blob/aa6353109348b4eafce7a544f54a38d83f333141/packages/core/src/backends/mutate-job-rules.ts#L124-L134)
+
+```typescript
+/**
+ * When a --budget run's time is up: `budget` milliseconds after `mutantsFrom`, when its first mutant may start, once it
+ * has copied the project, run the unmutated check and read its cache. The run began at `begun`, no later than that: what
+ * came before its mutants, however long it took, never spends the budget, so a budget shorter than the unmutated check
+ * still runs mutants. The run prints how long that took before any mutant runs, so the whole cost is shown.
+ */
+export function budgetDeadline(budget: number, begun: number, mutantsFrom: number): number {
+  //@ requires begun <= mutantsFrom
+  // A --budget run's time is up exactly its budget after its mutants may start, so the unmutated check and the cache's reading, which come before them, never spend it
+  //@ ensures \result === mutantsFrom + budget
+  //@ ensures \result - begun >= budget
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: a 10 s budget after a 60 s unmutated check is up at 70 s.</summary>
+
+```gherkin
+@test @proved @spotBudgetAfterBaseline
+Scenario: a 10 s budget after a 60 s unmutated check is up at 70 s.
+  Given a run that began at 0 ms, its mutants starting at 60000 ms, a budget of 10000 ms
+  When  budgetDeadline(10000, 0, 60000) runs
+  Then  it returns 70000
+```
+
+</details>
+
+<details>
+<summary>Scenario: the unmutated check spends the budget: refuted</summary>
+
+```gherkin
+@test @refuted @refuteBudgetAfterBaseline
+Scenario: the unmutated check spends the budget: refuted
+  Given a run that began at 0 ms, its mutants starting at 60000 ms, a budget of 10000 ms
+  When  budgetDeadline(10000, 0, 60000) runs
+  Then  Lean can't prove it returns 10000
+```
+
+</details>
+
+<details>
+<summary>Scenario: the budget is up as the mutants start: refuted</summary>
+
+```gherkin
+@test @refuted @refuteBudgetAtMutantsStart
+Scenario: the budget is up as the mutants start: refuted
+  Given a run that began at 0 ms, its mutants starting at 60000 ms, a budget of 10000 ms
+  When  budgetDeadline(10000, 0, 60000) runs
+  Then  Lean can't prove it returns 60000
+```
+
+</details>
+
+<details>
+<summary>Scenario: with nothing before its mutants, a 5 s budget from 1 s is up at 6 s.</summary>
+
+```gherkin
+@test @proved @spotBudgetFromStart
+Scenario: with nothing before its mutants, a 5 s budget from 1 s is up at 6 s.
+  Given a run that began at 1000 ms, its mutants starting at 1000 ms, a budget of 5000 ms
+  When  budgetDeadline(5000, 1000, 1000) runs
+  Then  it returns 6000
 ```
 
 </details>
