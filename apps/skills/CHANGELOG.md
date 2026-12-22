@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.0.18] - 2026-12-22
+
+### Changed
+
+- The LemmaScript skill's attack runs `check`, then `pdd-kit tool lemmascript trust --report <the unit's files>`, which prints the trust account and then the `report --axioms` report from the same run, instead of running `prove` and `report --axioms` separately.
+  ([#745](https://github.com/githubnext/pdd-kit/issues/745))
+- The LemmaScript skill says an import of a function with a `//@ requires` carries a `// TRUSTED:` comment that says why each call meets it, since lsc never checks the `requires` at the call.
+  ([#746](https://github.com/githubnext/pdd-kit/issues/746))
+- The LemmaScript skill says the trust gate refuses what the faithful subset refuses.
+  ([#746](https://github.com/githubnext/pdd-kit/issues/746))
+
 ## [0.0.17] - 2026-12-22
 
 ### Changed

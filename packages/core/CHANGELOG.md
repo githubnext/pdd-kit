@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+## [0.0.18] - 2026-12-22
+
+### Added
+
+- `pdd-kit tool lemmascript trust --report <files>` runs the trust gate, then prints what `pdd-kit tool lemmascript report --axioms` prints of the same files, reading Lean's audits from the gate's own run instead of running them again. The gate's account, exit code and receipt are the same as without `--report`. A file whose audit the gate didn't credit, such as one whose build failed, is audited again, as the standalone report does. When a project file changes or a file of the unit is written while the command runs, or git can't fingerprint the unit's files, it prints a `No report:` line instead. On the trial project, the gate and the report take 40 s together instead of 48 s, and on `graph-rules.ts` with `marks.ts`, 745 s instead of 811 s.
+  ([#745](https://github.com/githubnext/pdd-kit/issues/745))
+
+### Changed
+
+- LemmaScript's proof check and `report --axioms` audit the files of one Lake package in one run of Lean's audit. That run imports the files' common imports and Lean's own modules once, instead of once per file, and still checks each file in an environment of its own, through Lean's kernel. On the trial project, `pdd-kit tool lemmascript trust` takes about 29 s instead of 35 s, with the same peak memory, and prints the same account. When the run fails or prints anything unexpected, each file is audited alone, as before, so refusals and errors read the same.
+  ([#744](https://github.com/githubnext/pdd-kit/issues/744))
+
+### Fixed
+
+- The LemmaScript and Pulse for C# checks no longer garble a character that reaches them split between two chunks of a program's output, such as a `«` in a module's name in a large Lean audit. A garbled character could make the gate refuse a proof it should accept. Run `pdd-kit tool BACKEND trust-gate` to update a committed trust gate.
+  ([#746](https://github.com/githubnext/pdd-kit/issues/746), by [@kanaiyathacker1980](https://github.com/kanaiyathacker1980))
+- The LemmaScript trust gate now needs a `// TRUSTED:` comment at the import of a function with a `//@ requires`, even when a file the gate checks proves it. lsc writes each call to an imported function as a plain Lean term, so nothing makes a proof show the call meets the `requires`. The comment says why each call does. Run `pdd-kit tool lemmascript trust-gate` to update a committed trust gate.
+  ([#746](https://github.com/githubnext/pdd-kit/issues/746))
+- `pdd-kit tool lemmascript trust` and the committed trust gate now refuse every node and `//@` clause read that `report` marks `UNFAITHFUL`, the same faithful-subset check CI's clause check runs. Before, the gate could say `justified` for a proof that holds of code lsc's Lean computes otherwise than Node. Run `pdd-kit tool lemmascript trust-gate` to update a committed trust gate.
+  ([#746](https://github.com/githubnext/pdd-kit/issues/746))
+- The `pulse-c` tools that run PAL find a header in a folder whose name has a character outside ASCII, such as `inclúde/`.
+  ([#771](https://github.com/githubnext/pdd-kit/pull/771), by [@kanaiyathacker1980](https://github.com/kanaiyathacker1980))
+
 ## [0.0.17] - 2026-12-22
 
 ### Added

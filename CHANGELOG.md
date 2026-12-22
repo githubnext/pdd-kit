@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.0.18] - 2026-12-22
+
+LemmaScript's trust gate now refuses a proof that can hold while your code behaves differently in Node.js, and proof checks take less time.
+
+- **Stricter trust gate.** `pdd-kit tool lemmascript trust` refuses an array read with nothing showing that the index is in range, and a length subtraction that can go below zero. It checks your code and your `//@` contracts. It also needs a `// TRUSTED:` comment where you import a function with a `//@ requires`, because LemmaScript doesn't check that your calls meet it. ([#746](https://github.com/githubnext/pdd-kit/issues/746), [#766](https://github.com/githubnext/pdd-kit/pull/766))
+- **Breaking change:** a proof that passed before can now fail. Run `pdd-kit tool lemmascript trust` on your files, and fix each `UNFAITHFUL` or `MISSING` line as it says. Then run `pdd-kit tool lemmascript trust-gate` to update the gate your CI runs.
+- **Faster LemmaScript checks.** Files in one Lake package now share one audit run. On our trial project, `trust` takes about 29 seconds instead of 35. ([#744](https://github.com/githubnext/pdd-kit/issues/744), [#759](https://github.com/githubnext/pdd-kit/pull/759))
+- **Verdict and report in one run.** `pdd-kit tool lemmascript trust --report` prints the gate's verdict, then the detailed report, without auditing the files twice. ([#745](https://github.com/githubnext/pdd-kit/issues/745), [#762](https://github.com/githubnext/pdd-kit/pull/762))
+- **Characters outside ASCII.** Pulse for C finds headers in folders such as `inclúde/`. The LemmaScript and Pulse for C# checks no longer garble a character that arrives in two parts. ([#763](https://github.com/githubnext/pdd-kit/pull/763), [#771](https://github.com/githubnext/pdd-kit/pull/771))
+
+Thanks to [@kanaiyathacker1980](https://github.com/kanaiyathacker1980) for both character fixes, a test of the keys in `watch` in [#765](https://github.com/githubnext/pdd-kit/pull/765), and a docs correction in [#767](https://github.com/githubnext/pdd-kit/pull/767).
+
 ## [0.0.17] - 2026-12-22
 
 Your agent waits less for PDD Kit, and LemmaScript proof checks run about a quarter faster on Linux x64.
