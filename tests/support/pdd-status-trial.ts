@@ -1,14 +1,15 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { loadavg } from "node:os";
+import type { ChildProcess } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { constants, loadavg } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 import { lscPin } from "../../packages/core/src/backends/lemmascript/pins.ts";
 import { isReleaseTag } from "../../packages/core/src/release-rules.ts";
-import { resolveProgram, spawnProgramSync, thisNode, type ResolvedProgram } from "../../packages/core/src/program-launch.ts";
+import { resolveProgram, spawnProgram, spawnProgramSync, thisNode, type ResolvedProgram } from "../../packages/core/src/program-launch.ts";
 import { sessionEnvironment } from "../../packages/core/src/session.ts";
-import { benchGroups, benchTable, machine, median, readGroups, type BenchGroup, type BenchResult, type Measured, type MutationRun } from "./trial-bench.ts";
+import { benchGroups, benchTable, machine, median, readGroups, temporaryFolder, type BenchGroup, type BenchResult, type Measured, type MutationRun } from "./trial-bench.ts";
 
 const usage = `Builds a small TypeScript project and walks it through every step /pdd-status shows, with the real
 pdd-kit tools and a real LemmaScript proof. Each recorded step is one git commit, so
@@ -698,11 +699,28 @@ const loadCounter = pathToFileURL(join(here, "load-count.mjs")).href;
 const trustApi = join(here, "trust-api.ts");
 const seed = "pdd-kit";
 
-function timed(program: ResolvedProgram, commandArgs: readonly string[], cwd: string, env: NodeJS.ProcessEnv, input = ""): Ran & { seconds: number } {
+/** The command the benchmark is running, which a signal that stops the benchmark stops too. */
+let running: ChildProcess | undefined;
+
+/** Runs `program` and times it, wall time from its start until it has ended and its output is read. */
+function timed(program: ResolvedProgram, commandArgs: readonly string[], cwd: string, env: NodeJS.ProcessEnv, input = ""): Promise<Ran & { seconds: number }> {
   const started = performance.now();
-  const result = spawnProgramSync(program, commandArgs, { cwd, env, input, encoding: "utf8", maxBuffer: 1 << 28 });
-  const seconds = (performance.now() - started) / 1000;
-  return { seconds, status: result.status ?? 1, out: `${result.stdout ?? ""}${result.stderr ?? ""}` };
+  const child = spawnProgram(program, commandArgs, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+  running = child;
+  const out: string[] = [];
+  child.stdout.on("data", (chunk: Buffer) => out.push(chunk.toString()));
+  child.stderr.on("data", (chunk: Buffer) => out.push(chunk.toString()));
+  // A command that never reads its input may end before it is written.
+  child.stdin.on("error", () => undefined);
+  child.stdin.end(input);
+  return new Promise(done => {
+    const ended = (status: number, more = "") => {
+      running = undefined;
+      done({ seconds: (performance.now() - started) / 1000, status, out: `${out.join("")}${more}` });
+    };
+    child.once("error", error => ended(1, error.message));
+    child.once("close", code => ended(code ?? 1));
+  });
 }
 
 const quiet = (program: ResolvedProgram, commandArgs: readonly string[], cwd: string) => {
@@ -721,7 +739,21 @@ async function bench() {
   }
   const source = realpathSync(root);
   const folder = mkdtempSync(`${source}.bench-`);
-  process.once("exit", () => rmSync(folder, { recursive: true, force: true }));
+  const removeCopy = () => rmSync(folder, { recursive: true, force: true });
+  process.once("exit", removeCopy);
+  // A stop by a signal ends the process without its exit event: the command running is stopped and the copy removed
+  // first.
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    process.once(signal, () => {
+      running?.kill(signal);
+      removeCopy();
+      process.exit(128 + constants.signals[signal]);
+    });
+  }
+  // A sibling of a mount point is on the filesystem above it: a copy there would measure another filesystem.
+  if (statSync(folder).dev !== statSync(source).dev) {
+    stop(`${root} is a filesystem of its own, so a copy beside it, in ${dirname(folder)}, would measure another one: benchmark a project in a folder of that filesystem instead.`);
+  }
   const project = join(folder, "project");
   const work = join(folder, "scratch");
   const agentHome = join(folder, "home");
@@ -740,7 +772,7 @@ async function bench() {
     }
   })();
   const tools = overrides.packages?.find(entry => entry.name === "LemmaScript")?.dir;
-  const context = machine({ project, tools, temporary: environment.TMPDIR || "/tmp" });
+  const context = machine({ project, tools, temporary: temporaryFolder(environment, process.platform) });
   const checkout = dirname(pddKitEntry);
   const commit = quiet(git, ["-C", checkout, "rev-parse", "--short", "HEAD"], checkout);
   const changed = quiet(git, ["-C", checkout, "status", "--porcelain", "--untracked-files=no"], checkout);
@@ -752,22 +784,22 @@ async function bench() {
   const agentEnv = { ...env, HOME: agentHome, USERPROFILE: agentHome };
   const measured: Measured[] = [];
   const loadAverage: BenchResult["loadAverage"] = [];
-  const inGroup = (group: BenchGroup, title: string, work: () => void) => {
+  const inGroup = async (group: BenchGroup, title: string, work: () => Promise<void>) => {
     if (!groups.includes(group)) return;
     step(title);
     const before = loadavg();
-    work();
+    await work();
     loadAverage.push({ group, before, after: loadavg() });
   };
-  const measure = (name: string, group: BenchGroup, words: readonly string[], options: { env: NodeJS.ProcessEnv; input?: string; agentOrProgress?: boolean }) => {
+  const measure = async (name: string, group: BenchGroup, words: readonly string[], options: { env: NodeJS.ProcessEnv; input?: string; agentOrProgress?: boolean }) => {
     const commandArgs = [pddKitEntry, "tool", ...words];
     // A hook or progress command runs once unmeasured first, and its files are counted on one more run; a report or a
     // trust account takes long enough that its first run is as warm as the rest.
-    if (options.agentOrProgress) timed(thisNode, commandArgs, project, options.env, options.input);
+    if (options.agentOrProgress) await timed(thisNode, commandArgs, project, options.env, options.input);
     const seconds: number[] = [];
     const exitCodes: number[] = [];
     for (let index = 0; index < (options.agentOrProgress ? runs : verificationRuns); index++) {
-      const ran = timed(thisNode, commandArgs, project, options.env, options.input);
+      const ran = await timed(thisNode, commandArgs, project, options.env, options.input);
       seconds.push(ran.seconds);
       exitCodes.push(ran.status);
       if (ran.status !== 0 && exitCodes.filter(code => code !== 0).length === 1) console.log(tail(ran.out));
@@ -776,7 +808,7 @@ async function bench() {
     if (options.agentOrProgress) {
       const out = join(work, "load-count.json");
       rmSync(out, { force: true });
-      timed(thisNode, ["--import", loadCounter, ...commandArgs], project, { ...options.env, PDD_KIT_LOAD_COUNT: out }, options.input);
+      await timed(thisNode, ["--import", loadCounter, ...commandArgs], project, { ...options.env, PDD_KIT_LOAD_COUNT: out }, options.input);
       if (existsSync(out)) {
         const counted = JSON.parse(readFileSync(out, "utf8")) as { files: number; typescript: number };
         files = { files: counted.files, typescript: counted.typescript };
@@ -796,31 +828,31 @@ async function bench() {
     ["progress status-line claude", ["progress", "status-line", "claude"], { session_id: session, cwd: project, workspace: { current_dir: project, project_dir: project } }],
     ["progress status-line copilot", ["progress", "status-line", "copilot"], { session_id: session, cwd: project, workspace: { current_dir: project } }],
   ];
-  inGroup("hooks", "Agents' hooks and status lines, with and without the setup the project recorded", () => {
-    for (const [name, words, payload] of agentCalls) measure(`${name}, setup recorded`, "hooks", words, { env: agentEnv, input: JSON.stringify(payload), agentOrProgress: true });
+  await inGroup("hooks", "Agents' hooks and status lines, with and without the setup the project recorded", async () => {
+    for (const [name, words, payload] of agentCalls) await measure(`${name}, setup recorded`, "hooks", words, { env: agentEnv, input: JSON.stringify(payload), agentOrProgress: true });
     writeFileSync(progressPath, `${JSON.stringify({ ...JSON.parse(recorded), setup: [] })}\n`);
-    for (const [name, words, payload] of agentCalls) measure(`${name}, no setup recorded`, "hooks", words, { env: agentEnv, input: JSON.stringify(payload), agentOrProgress: true });
+    for (const [name, words, payload] of agentCalls) await measure(`${name}, no setup recorded`, "hooks", words, { env: agentEnv, input: JSON.stringify(payload), agentOrProgress: true });
     writeFileSync(progressPath, recorded);
   });
-  inGroup("progress", "progress show and record", () => {
-    measure("progress show", "progress", ["progress", "show"], { env, agentOrProgress: true });
-    measure("progress record ship.ci (no evidence)", "progress", ["progress", "record", key, "ship.ci"], { env, agentOrProgress: true });
-    measure("progress record --setup setup.ready (reads its receipt)", "progress", ["progress", "record", "--setup", "lemmascript", "setup.ready"], { env, agentOrProgress: true });
+  await inGroup("progress", "progress show and record", async () => {
+    await measure("progress show", "progress", ["progress", "show"], { env, agentOrProgress: true });
+    await measure("progress record ship.ci (no evidence)", "progress", ["progress", "record", key, "ship.ci"], { env, agentOrProgress: true });
+    await measure("progress record --setup setup.ready (reads its receipt)", "progress", ["progress", "record", "--setup", "lemmascript", "setup.ready"], { env, agentOrProgress: true });
     writeFileSync(progressPath, recorded);
   });
-  inGroup("plan", "plan check", () => measure("plan check", "plan", ["plan", "check", `plans/${key}.md`], { env, agentOrProgress: true }));
-  inGroup("report", "lemmascript report and report --axioms", () => {
-    measure("lemmascript report", "report", ["lemmascript", "report", ...unit], { env });
-    measure("lemmascript report --axioms", "report", ["lemmascript", "report", ...unit, "--axioms"], { env });
+  await inGroup("plan", "plan check", () => measure("plan check", "plan", ["plan", "check", `plans/${key}.md`], { env, agentOrProgress: true }));
+  await inGroup("report", "lemmascript report and report --axioms", async () => {
+    await measure("lemmascript report", "report", ["lemmascript", "report", ...unit], { env });
+    await measure("lemmascript report --axioms", "report", ["lemmascript", "report", ...unit, "--axioms"], { env });
   });
-  inGroup("trust", "The trust account, through the command line and through the API", () => {
-    measure("lemmascript trust, command line with receipts", "trust", ["lemmascript", "trust", ...unit], { env });
+  await inGroup("trust", "The trust account, through the command line and through the API", async () => {
+    await measure("lemmascript trust, command line with receipts", "trust", ["lemmascript", "trust", ...unit], { env });
     const apiSeconds: number[] = [];
     const apiExits: number[] = [];
     for (let index = 0; index < verificationRuns; index++) {
       const out = join(work, "trust-api.json");
       rmSync(out, { force: true });
-      const ran = timed(thisNode, [trustApi, coreOf(pddKitEntry), out, ...unit], project, env);
+      const ran = await timed(thisNode, [trustApi, coreOf(pddKitEntry), out, ...unit], project, env);
       const result = existsSync(out) ? JSON.parse(readFileSync(out, "utf8")) as { ms: number; exitCode: number } : undefined;
       if (result === undefined) console.log(tail(ran.out));
       apiSeconds.push(result === undefined ? Number.NaN : result.ms / 1000);
@@ -831,16 +863,16 @@ async function bench() {
   });
 
   const mutation: MutationRun[] = [];
-  inGroup("mutation", "Mutation: spec on the planning snapshot, code on the finished code", () => {
+  await inGroup("mutation", "Mutation: spec on the planning snapshot, code on the finished code", async () => {
     // Spec mutation runs before the proof exists, as the workflow runs it: on the commit plan.check recorded.
     const planning = join(folder, "planning");
     cpSync(project, planning, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
     const planCheck = run(git, ["log", "--format=%H %s"], { cwd: planning }).out.split("\n").find(line => / plan\.check: /.test(line))?.split(" ")[0];
     if (planCheck === undefined) stop("the project's history has no plan.check commit to run spec mutation on");
     run(git, ["checkout", "-q", "--detach", planCheck], { cwd: planning });
-    const mutate = (kind: MutationRun["kind"], cwd: string, snapshot: string, inputs: readonly string[]) => {
+    const mutate = async (kind: MutationRun["kind"], cwd: string, snapshot: string, inputs: readonly string[]) => {
       const out = join(work, `mutation-${kind}.json`);
-      const ran = timed(thisNode, [pddKitEntry, "tool", "lemmascript", "mutate", "--kind", kind, "--seed", seed, "--work", join(work, `work-${kind}`), "--out", out, ...inputs.flatMap(input => ["--input", input]), "src/refunds.ts"], cwd, env);
+      const ran = await timed(thisNode, [pddKitEntry, "tool", "lemmascript", "mutate", "--kind", kind, "--seed", seed, "--work", join(work, `work-${kind}`), "--out", out, ...inputs.flatMap(input => ["--input", input]), "src/refunds.ts"], cwd, env);
       if (ran.status !== 0) console.log(tail(ran.out));
       const report = existsSync(out) ? JSON.parse(readFileSync(out, "utf8")) as { jobs?: number; generated?: number; killed?: number; timed_out?: number; unviable?: number; mutants?: { id: string; outcome: string }[] } : undefined;
       const mutants = (report?.mutants ?? []).map(({ id, outcome }) => ({ id, outcome }));
@@ -850,8 +882,8 @@ async function bench() {
       });
       console.log(`  mutation ${kind}: ${ran.seconds.toFixed(1)} s, ${report?.generated ?? 0} mutants, exit ${ran.status}`);
     };
-    mutate("spec", planning, `plan.check (${planCheck.slice(0, 7)})`, ["src/refunds.test.ts", "src/refunds.test.proof.lean"]);
-    mutate("code", project, "finished code", ["src/refunds.proof.lean", "src/refunds.test.ts", "src/refunds.test.proof.lean"]);
+    await mutate("spec", planning, `plan.check (${planCheck.slice(0, 7)})`, ["src/refunds.test.ts", "src/refunds.test.proof.lean"]);
+    await mutate("code", project, "finished code", ["src/refunds.proof.lean", "src/refunds.test.ts", "src/refunds.test.proof.lean"]);
   });
 
   const result: BenchResult = {

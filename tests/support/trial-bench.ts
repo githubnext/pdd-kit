@@ -21,6 +21,18 @@ export function readGroups(only: string): BenchGroup[] | { problem: string } {
   return benchGroups.filter(group => named.includes(group));
 }
 
+/**
+ * The temporary folder a command started with `env` on `platform` gets from Node's os.tmpdir(), where pdd-kit's
+ * commands make their scratch folders: on Windows TEMP, else TMP, else the Windows folder's temp; elsewhere TMPDIR,
+ * else TMP, else TEMP, else /tmp. A trailing separator is dropped, as tmpdir() drops it.
+ */
+export function temporaryFolder(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string {
+  const set = (name: string) => env[name] || undefined;
+  if (platform === "win32") return (set("TEMP") ?? set("TMP") ?? `${set("SystemRoot") ?? set("windir") ?? "C:\\Windows"}\\temp`).replace(/(?<!:)\\$/, "");
+  const folder = set("TMPDIR") ?? set("TMP") ?? set("TEMP") ?? "/tmp";
+  return folder.length > 1 && folder.endsWith("/") ? folder.slice(0, -1) : folder;
+}
+
 export function median(values: readonly number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);

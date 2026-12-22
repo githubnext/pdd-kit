@@ -4,10 +4,11 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 
-import { spawnProgramSync, thisNode } from "../packages/core/src/program-launch.ts";
+import { spawnProgram, spawnProgramSync, thisNode } from "../packages/core/src/program-launch.ts";
+import { eventually, untilExit } from "../packages/core/test/support/eventually.ts";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
 import { needsNativeAddon } from "../packages/core/test/support/native-addon.ts";
-import { benchTable, median, mountFrom, readGroups, type BenchResult } from "./support/trial-bench.ts";
+import { benchTable, median, mountFrom, readGroups, temporaryFolder, type BenchResult } from "./support/trial-bench.ts";
 
 // Lines of /proc/self/mountinfo as WSL 2 writes them: the Linux disk, with an optional field before the separator, a
 // tmpfs, a Windows drive (9P serving drvfs), and one whose mount point has a space.
@@ -112,6 +113,45 @@ test("the load counter counts the TypeScript files PDD Kit's loader reads itself
     assert.ok(count.urls.some(url => url.endsWith("/packages/core/bin/pdd-kit.mjs")), "the entry is counted");
     assert.equal(count.files, count.urls.length);
     assert.equal(count.typescript, count.urls.filter(url => url.endsWith(".ts")).length);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("the temporary folder is the one Node's tmpdir() gives the commands: TMPDIR, TMP, TEMP, then /tmp, or TEMP and TMP on Windows", () => {
+  assert.equal(temporaryFolder({ TMPDIR: "/scratch/", TMP: "/mnt/c/tmp" }, "linux"), "/scratch");
+  assert.equal(temporaryFolder({ TMPDIR: "", TMP: "/mnt/c/Users/me/AppData/Local/Temp" }, "linux"), "/mnt/c/Users/me/AppData/Local/Temp");
+  assert.equal(temporaryFolder({ TEMP: "/var/tmp" }, "darwin"), "/var/tmp");
+  assert.equal(temporaryFolder({}, "linux"), "/tmp");
+  assert.equal(temporaryFolder({ TEMP: "D:\\Temp\\", TMP: "E:\\tmp" }, "win32"), "D:\\Temp");
+  assert.equal(temporaryFolder({ TMP: "E:\\" }, "win32"), "E:\\");
+});
+
+/** A folder that passes for a finished trial project, enough for the progress group. */
+function fakeTrial(project: string): string {
+  const record = join(project, ".pdd-kit", "state", "progress.json");
+  mkdirSync(join(project, ".pdd-kit", "state"), { recursive: true });
+  mkdirSync(join(project, "src"));
+  writeFileSync(join(project, "src", "refunds.proof.lean"), "");
+  const recorded = `${JSON.stringify({ version: 1, setup: [], plans: [{ slug: "refunds/refund_amount", step: "ship.build", backends: ["lemmascript"], tries: { review: 0, attack: 0 }, history: [{ step: "ship.build", at: "2026-12-22T00:00:00.000Z" }] }] })}\n`;
+  writeFileSync(record, recorded);
+  return recorded;
+}
+
+test("a benchmark stopped by SIGTERM removes its copy before it exits", { skip: needsNativeAddon || (process.platform === "win32" ? "Windows has no SIGTERM to send" : false) }, async t => {
+  const folder = temporary("pdd-kit-bench-stopped-");
+  try {
+    const project = join(folder, "trial");
+    mkdirSync(project);
+    fakeTrial(project);
+    const child = spawnProgram(thisNode, [join(import.meta.dirname, "support", "pdd-status-trial.ts"), project, "--bench", "--only", "progress"], { env: process.env });
+    let out = "";
+    child.stdout.on("data", (chunk: Buffer) => { out += chunk.toString(); });
+    await eventually(() => out.includes("== progress show and record"), { signal: t.signal });
+    assert.equal(readdirSync(folder).filter(name => name.startsWith("trial.bench-")).length, 1, "the copy is there while it runs");
+    child.kill("SIGTERM");
+    assert.deepEqual(await untilExit(child, { signal: t.signal }), { code: 143, signal: null });
+    assert.deepEqual(readdirSync(folder), ["trial"]);
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
