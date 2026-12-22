@@ -135,7 +135,7 @@ export async function runSetup(args: readonly string[], io: SetupIo, env: NodeJS
       else if (kind === "notice") io.err(`${line.trimStart()}\n`);
     },
   });
-  const drive = windowsDriveWarning(onWindowsDrives(checkPlaces(checkoutOf(process.cwd()), env)), env);
+  const drive = windowsDriveWarning(onWindowsDrives(checkPlaces(checkoutOf(process.cwd()), ["."], env)), env);
   if (drive !== undefined) io.err(drive);
   const state = readState(machine);
   const rows: string[][] = [["Agent", "Result", "Check"]];

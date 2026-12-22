@@ -23,6 +23,7 @@ import { trustGateFolderOf } from "./trust-kit/file.ts";
 import { recordGateSteps, type GateRun } from "../progress/record-steps.ts";
 import { backendTitles } from "../progress/view.ts";
 import { runProcess } from "../workflows/lib/processes.ts";
+import { readNulList } from "../readers/git-list.ts";
 
 type Io = { out(text: string): void; err(text: string): void };
 
@@ -218,7 +219,7 @@ export async function receiptTargets(backend: string, tool: string, args: readon
 /**
  * Leaves a receipt of a gate tool's run, given `args` to check, in the project's progress record, warning when it can't:
  * the run stands, but the record can't count it, and when the project is on a Windows drive under WSL, that is the
- * likely cause, unless `onDriveWarned` says the run's own warning already named it.
+ * likely cause, unless `onDriveWarned` says the run's own warning already explained it.
  */
 async function leaveReceipt(root: string, backend: string, tool: string, exitCode: number, io: Io, signal: AbortSignal, check?: { args: readonly string[]; help: ToolHelp; before: string }, onDriveWarned = false): Promise<boolean> {
   try {
@@ -282,6 +283,18 @@ function planKeyOf(path: string | undefined): string | undefined {
   return isPlanKey(key) ? key : undefined;
 }
 
+/**
+ * The folders from `root` of the project's Lake packages, each holding a lakefile git tracks, as LemmaScript's ready
+ * check finds them to build; the project itself when git can't list them.
+ */
+async function lakePackages(root: string, signal: AbortSignal): Promise<string[]> {
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name))), LC_ALL: "C" };
+  const listed = await runProcess(["git", "-c", "core.fsmonitor=false", "ls-files", "-z", "--", "lakefile.lean", "*/lakefile.lean", "lakefile.toml", "*/lakefile.toml"], { cwd: root, env, signal, timeoutMs: 60_000 });
+  const files = listed.exit_code === 0 ? readNulList(listed.stdout) : undefined;
+  if (files === undefined || files.unread.length > 0) return ["."];
+  return [...new Set(files.records.map(file => posix.dirname(file)))];
+}
+
 /** `pdd-kit tool <backend> ready`: runs the backend's ready check in the project, prints what it printed, and leaves its receipt. */
 async function runReadyCheck(backend: ProofBackend, args: readonly string[], io: Io, signal: AbortSignal): Promise<number> {
   const read = readOptions(`pdd-kit tool ${backend.id} ready`, args, readyHelp(backend));
@@ -295,8 +308,9 @@ async function runReadyCheck(backend: ProofBackend, args: readonly string[], io:
   }
   const root = await progressRoot(process.cwd(), signal);
   // Loaded only here and on a receipt that can't be written, so plan check, which shares this file, loads none of it.
-  const { checkPlaces, onWindowsDrives, windowsDriveWarning } = await import("../windows-drive.ts");
-  const drive = windowsDriveWarning(onWindowsDrives(checkPlaces(root)));
+  const { checkPlaces, explainsReceipts, onWindowsDrives, windowsDriveWarning } = await import("../windows-drive.ts");
+  const onDrive = onWindowsDrives(checkPlaces(root, await lakePackages(root, signal)));
+  const drive = windowsDriveWarning(onDrive);
   if (drive !== undefined) io.err(drive);
   const check = backend.setup.ready;
   const program = check.argv[0] === posixSh ? shProgram() : check.argv[0];
@@ -310,7 +324,7 @@ async function runReadyCheck(backend: ProofBackend, args: readonly string[], io:
   const exitCode = run.exit_code === 0 ? 0 : 1;
   if (run.error !== undefined) io.err(`${backend.id}'s ready check couldn't start: ${run.error}\n`);
   else if (run.timed_out) io.err(`${backend.id}'s ready check took too long and was stopped.\n`);
-  const recorded = await leaveReceipt(root, backend.id, "ready", exitCode, io, signal, undefined, drive !== undefined);
+  const recorded = await leaveReceipt(root, backend.id, "ready", exitCode, io, signal, undefined, explainsReceipts(onDrive));
   const gate = backendGate("ready", read.args, exitCode, true, recorded);
   if (gate === "ready") await recordGateRun(root, { gate, backend: backend.id }, io, signal);
   return exitCode;

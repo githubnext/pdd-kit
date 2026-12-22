@@ -7,38 +7,6 @@ import LemmaScript.JSString
 
 set_option velvet.semantics.termination "total"
 
-method holds (mountPoint : String) (path : String) returns (res : Bool)
-  ensures ensures_1: (res ↔ JSString.slice mountPoint 0 1 = "/" ∧ JSString.slice path 0 mountPoint.length = mountPoint ∧ (path.length = mountPoint.length ∨ JSString.slice mountPoint (mountPoint.length - 1) mountPoint.length = "/" ∨ JSString.slice path mountPoint.length (mountPoint.length + 1) = "/") : Prop)
-  do
-    return Pure.holds mountPoint path
-
-method mountOf (mounts : Array MountEntry) (path : String) returns (res : Int)
-  ensures ensures_1: (res ≥ 0 - 1 : Prop)
-  ensures ensures_2: (res < mounts.size : Prop)
-  ensures ensures_3: (res < 0 ↔ (∀ k : Nat, k < mounts.size → ¬(Pure.holds (mounts[k]!).mountPoint path)) : Prop)
-  ensures ensures_4: (res ≥ 0 → Pure.holds (mounts[res.toNat]!).mountPoint path : Prop)
-  ensures ensures_5: (∀ k : Nat, res ≥ 0 → k < mounts.size → Pure.holds (mounts[k]!).mountPoint path → ((mounts[k]!).mountPoint).length ≤ ((mounts[res.toNat]!).mountPoint).length : Prop)
-  ensures ensures_6: (∀ k : Nat, res ≥ 0 → res < k → k < mounts.size → Pure.holds (mounts[k]!).mountPoint path → ((mounts[k]!).mountPoint).length < ((mounts[res.toNat]!).mountPoint).length : Prop)
-  do
-    let mut best : Int := 0 - 1
-    let mut pos : Nat := 0
-    while pos < mounts.size
-      invariant invariant_1: (pos ≤ mounts.size : Prop)
-      invariant invariant_2: (best ≥ 0 - 1 : Prop)
-      invariant invariant_3: (best < pos : Prop)
-      invariant invariant_4: (best < 0 ↔ (∀ k : Nat, k < pos → ¬(Pure.holds (mounts[k]!).mountPoint path)) : Prop)
-      invariant invariant_5: (best ≥ 0 → Pure.holds (mounts[best.toNat]!).mountPoint path : Prop)
-      invariant invariant_6: (∀ k : Nat, best ≥ 0 → k < pos → Pure.holds (mounts[k]!).mountPoint path → ((mounts[k]!).mountPoint).length ≤ ((mounts[best.toNat]!).mountPoint).length : Prop)
-      invariant invariant_7: (∀ k : Nat, best ≥ 0 → best < k → k < pos → Pure.holds (mounts[k]!).mountPoint path → ((mounts[k]!).mountPoint).length < ((mounts[best.toNat]!).mountPoint).length : Prop)
-      decreasing mounts.size - pos
-    do
-      let mount := mounts[pos]!
-      let _t0 ← holds mount.mountPoint path
-      if _t0 && (best < 0 || (mount.mountPoint).length ≥ ((mounts[best.toNat]!).mountPoint).length) then
-        best := pos
-      pos := pos + 1
-    return best
-
 method isOptionSeparator (c : String) returns (res : Bool)
   ensures ensures_1: (res ↔ c = "," ∨ c = ";" : Prop)
   do
@@ -59,8 +27,8 @@ method hasOption (options : String) (item : String) returns (res : Bool)
       invariant invariant_2: (found ↔ (∃ k : Nat, k < pos ∧ Pure.optionAt options item k) : Prop)
       decreasing options.length + 1 - pos
     do
-      let _t1 ← optionAt options item pos
-      if _t1 then
+      let _t0 ← optionAt options item pos
+      if _t0 then
         found := true
       pos := pos + 1
     return found
@@ -72,124 +40,61 @@ method isWindowsDrive (fsType : String) (superOptions : String) returns (res : B
     if !(_branch1) then
       let mut _branch0 : Bool := fsType = "9p"
       if _branch0 then
-        let _t2 ← hasOption superOptions "aname=drvfs"
-        _branch0 := _t2
+        let _t1 ← hasOption superOptions "aname=drvfs"
+        _branch0 := _t1
       _branch1 := _branch0
     return _branch1
 
-method onWindowsDrive (mounts : Array MountEntry) (path : String) returns (res : Bool)
-  ensures ensures_1: (res ↔ (∃ r : Nat, r < mounts.size ∧ Pure.holds (mounts[r]!).mountPoint path ∧ (∀ k : Nat, k < mounts.size → Pure.holds (mounts[k]!).mountPoint path → ((mounts[k]!).mountPoint).length ≤ ((mounts[r]!).mountPoint).length) ∧ (∀ k : Nat, r < k → k < mounts.size → Pure.holds (mounts[k]!).mountPoint path → ((mounts[k]!).mountPoint).length < ((mounts[r]!).mountPoint).length) ∧ ((mounts[r]!).fsType = "drvfs" ∨ (mounts[r]!).fsType = "9p" ∧ (∃ j : Nat, j ≤ ((mounts[r]!).superOptions).length ∧ Pure.optionAt (mounts[r]!).superOptions "aname=drvfs" j))) : Prop)
-  do
-    let _t3 ← mountOf mounts path
-    let «at» := _t3
-    let mut drive : Bool := false
-    let mut pos : Nat := 0
-    while pos < mounts.size
-      invariant invariant_1: (pos ≤ mounts.size : Prop)
-      invariant invariant_2: (drive ↔ «at» ≥ 0 ∧ «at» < pos ∧ ((mounts[«at».toNat]!).fsType = "drvfs" ∨ (mounts[«at».toNat]!).fsType = "9p" ∧ (∃ j : Nat, j ≤ ((mounts[«at».toNat]!).superOptions).length ∧ Pure.optionAt (mounts[«at».toNat]!).superOptions "aname=drvfs" j)) : Prop)
-      decreasing mounts.size - pos
-    do
-      let mut _branch2 : Bool := pos = «at»
-      if _branch2 then
-        let _t4 ← isWindowsDrive (mounts[pos]!).fsType (mounts[pos]!).superOptions
-        _branch2 := _t4
-      if _branch2 then
-        drive := true
-      pos := pos + 1
-    return drive
-
-method spotHomeOnRoot  returns (res : Int)
-  ensures ensures_1: (res = 0 : Prop)
-  do
-    let _t5 ← mountOf #[{ mountPoint := "/", fsType := "ext4", superOptions := "rw" }, { mountPoint := "/tmp", fsType := "tmpfs", superOptions := "rw" }, { mountPoint := "/mnt/c", fsType := "9p", superOptions := "rw,aname=drvfs;path=C:\\" }] "/home/me/dev/trial"
-    return _t5
-
-method spotRunOnTmpfs  returns (res : Int)
-  ensures ensures_1: (res = 1 : Prop)
-  do
-    let _t6 ← mountOf #[{ mountPoint := "/", fsType := "ext4", superOptions := "rw" }, { mountPoint := "/run", fsType := "tmpfs", superOptions := "rw" }, { mountPoint := "/mnt/c", fsType := "9p", superOptions := "rw,aname=drvfs;path=C:\\" }] "/run/user/1000"
-    return _t6
-
-method spotTmpfooOnRoot  returns (res : Int)
-  ensures ensures_1: (res = 0 : Prop)
-  do
-    let _t7 ← mountOf #[{ mountPoint := "/", fsType := "ext4", superOptions := "rw" }, { mountPoint := "/tmp", fsType := "tmpfs", superOptions := "rw" }] "/tmpfoo"
-    return _t7
-
-method spotRootItself  returns (res : Int)
-  ensures ensures_1: (res = 0 : Prop)
-  do
-    let _t8 ← mountOf #[{ mountPoint := "/", fsType := "ext4", superOptions := "rw" }, { mountPoint := "/tmp", fsType := "tmpfs", superOptions := "rw" }] "/"
-    return _t8
-
-method spotNoMounts  returns (res : Int)
-  ensures ensures_1: (res = 0 - 1 : Prop)
-  do
-    let _t9 ← mountOf #[] "/home/me"
-    return _t9
-
-method spotProjectOnDrive  returns (res : Bool)
+method spotDrive9p  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t10 ← onWindowsDrive #[{ mountPoint := "/", fsType := "ext4", superOptions := "rw" }, { mountPoint := "/mnt/c", fsType := "9p", superOptions := "rw,aname=drvfs;path=C:\\" }] "/mnt/c/Users/me/trial"
-    return _t10
-
-method spotDriveItself  returns (res : Bool)
-  ensures ensures_1: (res = true : Prop)
-  do
-    let _t11 ← onWindowsDrive #[{ mountPoint := "/", fsType := "ext4", superOptions := "rw" }, { mountPoint := "/mnt/c", fsType := "9p", superOptions := "rw,aname=drvfs;path=C:\\" }] "/mnt/c"
-    return _t11
-
-method spotHomeNotOnDrive  returns (res : Bool)
-  ensures ensures_1: (res = false : Prop)
-  do
-    let _t12 ← onWindowsDrive #[{ mountPoint := "/", fsType := "ext4", superOptions := "rw" }, { mountPoint := "/mnt/c", fsType := "9p", superOptions := "rw,aname=drvfs;path=C:\\" }] "/home/me/dev/trial"
-    return _t12
-
-method spotOvermountHidesDrive  returns (res : Bool)
-  ensures ensures_1: (res = false : Prop)
-  do
-    let _t13 ← onWindowsDrive #[{ mountPoint := "/", fsType := "ext4", superOptions := "rw" }, { mountPoint := "/mnt/c", fsType := "9p", superOptions := "rw,aname=drvfs;path=C:\\" }, { mountPoint := "/mnt/c", fsType := "ext4", superOptions := "rw" }] "/mnt/c/trial"
-    return _t13
-
-method spotBoundFolderOnDrive  returns (res : Bool)
-  ensures ensures_1: (res = true : Prop)
-  do
-    let _t14 ← onWindowsDrive #[{ mountPoint := "/", fsType := "ext4", superOptions := "rw" }, { mountPoint := "/home/me/proj", fsType := "9p", superOptions := "rw,aname=drvfs;path=C:\\" }] "/home/me/proj/src"
-    return _t14
-
-method spotBesideBoundFolder  returns (res : Bool)
-  ensures ensures_1: (res = false : Prop)
-  do
-    let _t15 ← onWindowsDrive #[{ mountPoint := "/", fsType := "ext4", superOptions := "rw" }, { mountPoint := "/home/me/proj", fsType := "9p", superOptions := "rw,aname=drvfs;path=C:\\" }] "/home/me/project"
-    return _t15
-
-method spotMntTmpfsNotDrive  returns (res : Bool)
-  ensures ensures_1: (res = false : Prop)
-  do
-    let _t16 ← onWindowsDrive #[{ mountPoint := "/", fsType := "ext4", superOptions := "rw" }, { mountPoint := "/mnt/wsl", fsType := "tmpfs", superOptions := "rw" }] "/mnt/wsl/x"
-    return _t16
-
-method spotDriversNotDrive  returns (res : Bool)
-  ensures ensures_1: (res = false : Prop)
-  do
-    let _t17 ← isWindowsDrive "9p" "ro,aname=drivers;fmask=222;dmask=222,cache=0x5"
-    return _t17
-
-method spotDrvfsType  returns (res : Bool)
-  ensures ensures_1: (res = true : Prop)
-  do
-    let _t18 ← isWindowsDrive "drvfs" "rw,noatime,uid=1000,gid=1000,case=off"
-    return _t18
+    let _t2 ← isWindowsDrive "9p" "rw,aname=drvfs;path=C:\\;uid=1000;gid=1000;symlinkroot=/mnt/,cache=0x5,access=client,msize=65536,trans=fd,rfd=6,wfd=6"
+    return _t2
 
 method spotDriveWithMetadata  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t19 ← isWindowsDrive "9p" "rw,dirsync,aname=drvfs;path=C:\\;uid=1000;gid=1000;metadata;symlinkroot=/mnt/"
-    return _t19
+    let _t3 ← isWindowsDrive "9p" "rw,dirsync,aname=drvfs;path=C:\\;uid=1000;gid=1000;metadata;symlinkroot=/mnt/"
+    return _t3
+
+method spotOptionAtEnd  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    let _t4 ← isWindowsDrive "9p" "rw;aname=drvfs"
+    return _t4
+
+method spotDrvfsType  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    let _t5 ← isWindowsDrive "drvfs" "rw,noatime,uid=1000,gid=1000,case=off"
+    return _t5
+
+method spotDriversNotDrive  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    let _t6 ← isWindowsDrive "9p" "ro,aname=drivers;fmask=222;dmask=222,cache=0x5"
+    return _t6
 
 method spotLongerOptionNotDrive  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t20 ← isWindowsDrive "9p" "rw,aname=drvfs2;path=C:\\"
-    return _t20
+    let _t7 ← isWindowsDrive "9p" "rw,aname=drvfs2;path=C:\\"
+    return _t7
+
+method spotOptionPrefixNotDrive  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    let _t8 ← isWindowsDrive "9p" "rw,xaname=drvfs;path=C:\\"
+    return _t8
+
+method spotTmpfsNotDrive  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    let _t9 ← isWindowsDrive "tmpfs" "rw,nosuid,nodev,mode=755"
+    return _t9
+
+method spotExt4NotDrive  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    let _t10 ← isWindowsDrive "ext4" "rw,discard,errors=remount-ro,data=ordered"
+    return _t10

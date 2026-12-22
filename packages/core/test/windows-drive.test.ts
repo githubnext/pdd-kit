@@ -5,14 +5,16 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { test } from "node:test";
+import { pathToFileURL } from "node:url";
+import { after, test } from "node:test";
 
 import { registry } from "../src/backends/registry.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import type { ProofBackend } from "../src/backends/types.ts";
 import { readReceipt } from "../src/progress/receipts.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
-import { existingRealPath, mountLines, onWindowsDrives, readMountinfo, receiptDriveHint, unescapeField, windowsDriveWarning } from "../src/windows-drive.ts";
+import { windowsDriveFolder } from "./support/windows-drive.ts";
+import { existingRealPath, explainsReceipts, mountIdOf, mountLines, onWindowsDrives, readMountinfo, receiptDriveHint, unescapeField, windowsDriveWarning } from "../src/windows-drive.ts";
 
 // Lines of /proc/self/mountinfo as WSL 2 writes them: the Linux disk, with optional fields before the separator, a tmpfs,
 // WSL's own 9P drivers, drive C: (9P serving drvfs) without metadata as this machine mounts it, drive D: with metadata,
@@ -33,8 +35,8 @@ const mountinfo = [
 test("mountinfo's fields are read past the optional ones, with their octal escapes undone", () => {
   assert.equal(unescapeField("/mnt/my\\040drive\\011x\\012y\\134z"), "/mnt/my drive\tx\ny\\z");
   const lines = mountLines(mountinfo);
-  assert.deepEqual(lines.map(line => line.entry.mountPoint), ["/", "/tmp", "/usr/lib/wsl/drivers", "/mnt/c", "/mnt/d", "/mnt/my drive"]);
-  assert.deepEqual(lines[0], { entry: { mountPoint: "/", fsType: "ext4", superOptions: "rw,discard,errors=remount-ro,data=ordered" }, source: "/dev/sdd" });
+  assert.deepEqual(lines.map(line => [line.id, line.mountPoint]), [[64, "/"], [70, "/tmp"], [138, "/usr/lib/wsl/drivers"], [83, "/mnt/c"], [84, "/mnt/d"], [96, "/mnt/my drive"]]);
+  assert.deepEqual(lines[0], { id: 64, mountPoint: "/", fsType: "ext4", superOptions: "rw,discard,errors=remount-ro,data=ordered", source: "/dev/sdd" });
   assert.equal(lines[3]!.source, "C:\\");
   assert.deepEqual(mountLines("not a mountinfo line\n\n"), []);
 });
@@ -44,30 +46,47 @@ test("a folder that doesn't exist yet is on the mount of the nearest folder abov
   assert.equal(existingRealPath(join(root, "not", "made", "yet")), existingRealPath(root));
 });
 
-test("the places on a Windows drive are found by mount, with or without metadata, and nothing else is", linuxOnly, async () => {
-  const fake = (path: string) => ({ what: "project" as const, path });
-  // Paths that exist on every Linux machine stand in for the real path's mount: / on the Linux disk, and the rest
-  // checked through the lines above.
-  assert.deepEqual(onWindowsDrives([fake("/")], mountinfo), []);
-  assert.deepEqual(onWindowsDrives([fake("/")], undefined), []);
-  const drive = mountinfo.replace(" / / rw,relatime", " / /x rw,relatime").replace("/mnt/c rw,noatime", "/ rw,noatime");
-  const [found] = onWindowsDrives([fake("/")], drive);
-  assert.deepEqual(found && { source: found.source, mountPoint: found.mountPoint, metadata: found.metadata }, { source: "C:\\", mountPoint: "/", metadata: false });
-  const withMetadata = mountinfo.replace(" / / rw,relatime", " / /x rw,relatime").replace("/mnt/d rw,noatime", "/ rw,noatime");
-  assert.equal(onWindowsDrives([fake("/")], withMetadata)[0]?.metadata, true);
+test("a place is on the mount whose line has the ID the kernel gives it, with or without metadata, and on none when that can't be read", linuxOnly, () => {
+  const project = (path: string) => ({ what: "project" as const, path });
+  const root = temporary("windows-drive-");
+  const on = (id: number | undefined) => onWindowsDrives([project(root)], mountinfo, () => id);
+  assert.deepEqual(on(64), [], "the Linux disk");
+  assert.deepEqual(on(70), [], "a tmpfs");
+  assert.deepEqual(on(138), [], "WSL's 9P drivers");
+  const [found] = on(83);
+  assert.deepEqual(found && { real: found.real, source: found.source, mountPoint: found.mountPoint, metadata: found.metadata }, { real: existingRealPath(root), source: "C:\\", mountPoint: "/mnt/c", metadata: false });
+  assert.equal(on(84)[0]?.metadata, true);
+  assert.equal(on(96)[0]?.mountPoint, "/mnt/my drive");
+  assert.deepEqual(on(undefined), [], "a mount ID that can't be read is no answer");
+  assert.deepEqual(on(999), [], "nor is one with no line");
+  assert.deepEqual(onWindowsDrives([project(root)], "", () => 83), [], "nor is empty mountinfo");
+  assert.equal(readMountinfo("win32"), undefined, "off Linux there is none to read");
 });
 
-test("a folder linked to a Windows drive is found where its link leads", linuxOnly, async () => {
+test("of a mount over a folder that holds another mount, the kernel's ID names the one a path is on, not the longest mount point", linuxOnly, () => {
+  // A tmpfs mounted at /a/b, then a drive's folder bound over /a, which hides it: mountinfo still lists /a/b.
+  const hidden = `${mountinfo}686 64 0:98 / /a/b rw,relatime - tmpfs t rw\n687 64 0:58 /Users/me /a rw,noatime - 9p C:\\134 rw,aname=drvfs;path=C:\\\n`;
+  const [found] = onWindowsDrives([{ what: "project", path: temporary("windows-drive-") }], hidden, () => 687);
+  assert.equal(found?.mountPoint, "/a");
+});
+
+test("a folder linked onto a Windows drive is found where its link leads", linuxOnly, async () => {
   const root = temporary("windows-drive-");
   const target = join(root, "on-the-drive");
   await mkdir(target);
   await symlink(target, join(root, "project"));
-  const real = existingRealPath(target)!;
-  const bound = `${mountinfo}130 64 0:58 /Users/me/proj ${real.replaceAll(" ", "\\040")} rw,noatime - 9p C:\\134 rw,aname=drvfs;path=C:\\\n`;
-  const [found] = onWindowsDrives([{ what: "project", path: join(root, "project") }], bound);
-  assert.equal(found?.real, real);
-  assert.equal(found?.mountPoint, real);
-  assert.deepEqual(onWindowsDrives([{ what: "project", path: root }], bound), []);
+  const seen: string[] = [];
+  const found = onWindowsDrives([{ what: "project", path: join(root, "project") }], mountinfo, path => (seen.push(path), 83));
+  assert.deepEqual(seen, [existingRealPath(target)], "the mount ID is read where the link leads");
+  assert.equal(found[0]?.real, existingRealPath(target));
+});
+
+test("the kernel's mount ID of a real folder is the ID of its line in mountinfo", { skip: readMountinfo() === undefined }, () => {
+  const live = readMountinfo()!;
+  const root = temporary("windows-drive-");
+  const id = mountIdOf(root);
+  assert.ok(id !== undefined && mountLines(live).some(line => line.id === id), `${id}`);
+  assert.equal(mountIdOf(join(root, "not-there")), undefined);
 });
 
 test("the warning names each place, what the drive costs, and how to move each off it", linuxOnly, () => {
@@ -95,26 +114,33 @@ test("the warning names each place, what the drive costs, and how to move each o
 const native = { skip: needsNativeAddon };
 
 test("a receipt's likely cause is named only for a project on a Windows drive, and without metadata as the private folder it can't make", linuxOnly, () => {
-  const atRoot = (line: string) => mountinfo.replace(" / / rw,relatime", " / /x rw,relatime").replace(`${line} rw,noatime`, "/ rw,noatime");
-  assert.equal(receiptDriveHint("/", {}, mountinfo), undefined);
-  assert.match(receiptDriveHint("/", { WSL_DISTRO_NAME: "Ubuntu" }, atRoot("/mnt/c"))!, /^The project is on a Windows drive \(C:\\ at \/\), mounted without metadata, where every folder shows every permission bit, so the folder a receipt is staged in can't be made private to you\. Clone the project into the Linux filesystem/);
-  assert.match(receiptDriveHint("/", {}, atRoot("/mnt/d"))!, /^The project is on a Windows drive \(D:\\ at \/\), where folders may not keep the Linux permissions/);
+  const root = temporary("windows-drive-");
+  assert.equal(receiptDriveHint(root, {}, mountinfo, () => 64), undefined);
+  assert.match(receiptDriveHint(root, { WSL_DISTRO_NAME: "Ubuntu" }, mountinfo, () => 83)!, /^The project is on a Windows drive \(C:\\ at \/mnt\/c\), mounted without metadata, where every folder shows every permission bit, so the folder a receipt is staged in can't be made private to you\. Clone the project into the Linux filesystem/);
+  assert.match(receiptDriveHint(root, {}, mountinfo, () => 84)!, /^The project is on a Windows drive \(D:\\ at \/mnt\/d\), where folders may not keep the Linux permissions/);
 });
 
-// On WSL, the real drive C: and a folder in the Linux filesystem: the drive is found and the Linux folder isn't.
-const drive = "/mnt/c/Users/disamhembere/AppData/Local/Temp";
-test("on this machine's real drive C:, a scratch folder is on a Windows drive and a Linux folder isn't", { skip: !existsSync(drive) || readMountinfo() === undefined }, async () => {
-  const scratch = join(drive, `pdd-kit-740-${process.pid}`);
-  await mkdir(scratch);
-  try {
-    const live = await readFile("/proc/self/mountinfo", "utf8");
-    const [found] = onWindowsDrives([{ what: "project", path: join(scratch, "not-made-yet") }], live);
-    assert.equal(found?.mountPoint, "/mnt/c");
-    assert.equal(found?.source, "C:\\");
-    assert.deepEqual(onWindowsDrives([{ what: "project", path: temporary("windows-drive-") }], live), []);
-  } finally {
-    await rm(scratch, { recursive: true, force: true });
-  }
+test("ready's warning explains a receipt it can't write only for a project on a drive mounted without metadata", () => {
+  const place = { real: "/mnt/c/me/trial", source: "C:\\", mountPoint: "/mnt/c", path: "/mnt/c/me/trial" };
+  assert.equal(explainsReceipts([{ ...place, what: "project", metadata: false }]), true);
+  assert.equal(explainsReceipts([{ ...place, what: "project", metadata: true }]), false, "with metadata, the warning names only the slowdown");
+  assert.equal(explainsReceipts([{ ...place, what: "tools", metadata: false }, { ...place, what: "temp", metadata: false }]), false, "a receipt is written in the project");
+  assert.match(windowsDriveWarning([{ ...place, what: "project", metadata: false }])!, /can't write the progress record's receipts/);
+  assert.doesNotMatch(windowsDriveWarning([{ ...place, what: "project", metadata: true }])!, /receipts/);
+});
+
+// On WSL, a new folder on a real Windows drive (support/windows-drive.ts), removed after the tests, and the drive it is on.
+const driveFolder = windowsDriveFolder();
+after(() => driveFolder === undefined ? undefined : rm(driveFolder, { recursive: true, force: true }));
+const onDriveOnly = { skip: driveFolder === undefined ? "no Windows drive under WSL takes a new folder here" : false };
+const driveOf = (live: string) => mountLines(live).find(line => line.id === mountIdOf(driveFolder!))!;
+
+test("on a real Windows drive, a folder is on the drive and a Linux folder isn't", onDriveOnly, async () => {
+  const live = await readFile("/proc/self/mountinfo", "utf8");
+  const [found] = onWindowsDrives([{ what: "project", path: join(driveFolder!, "not-made-yet") }], live);
+  assert.equal(found?.mountPoint, driveOf(live).mountPoint);
+  assert.match(found?.source ?? "", /^[A-Za-z]:\\$/);
+  assert.deepEqual(onWindowsDrives([{ what: "project", path: temporary("windows-drive-") }], live), []);
 });
 
 /** The registered LemmaScript backend with a ready check that passes at once. */
@@ -155,40 +181,73 @@ test("a ready check whose receipt can't be written still passes, and says the pr
   assert.match(refused.err, /^pdd-kit couldn't record this run for the progress record: .*\nlemmascript ready ran, and its output and exit code stand, but no receipt of this run was written, so the progress record can't count it\.\n$/);
 });
 
-test("on this machine's real drive C:, ready warns once, names the drive as the receipt's likely cause, and a Linux copy keeps its receipt", { skip: needsNativeAddon || !existsSync(drive) || readMountinfo() === undefined }, async () => {
-  const scratch = join(drive, `pdd-kit-740-${process.pid}`);
-  await keptProject(scratch);
-  try {
-    const onDrive = await ready(scratch);
-    assert.equal(onDrive.code, 0, onDrive.err);
-    assert.equal(onDrive.err.match(/is on a Windows drive/g)?.length, 1, onDrive.err);
-    assert.match(onDrive.err, /the project: .*pdd-kit-740-\d+ \(C:\\ at \/mnt\/c\)/);
-    const metadata = mountLines(await readFile("/proc/self/mountinfo", "utf8")).find(line => line.entry.mountPoint === "/mnt/c")!.entry.superOptions.split(/[,;]/).includes("metadata");
-    if (!metadata) {
-      assert.match(onDrive.err, /\/mnt\/c is mounted without metadata/);
-      assert.match(onDrive.err, /the folder made to stage it changed, so nothing was written to it/);
-      assert.match(onDrive.err, /no receipt of this run was written/);
-      assert.equal(await readReceipt(scratch, "lemmascript", "ready"), undefined);
-    }
-    assert.match(onDrive.err, /Clone the project into the Linux filesystem/);
-    const linux = temporary("windows-drive-linux-");
-    await keptProject(linux);
-    const inLinux = await ready(linux);
-    assert.equal(inLinux.err, "");
-    assert.equal((await readReceipt(linux, "lemmascript", "ready"))?.runs[0]?.exitCode, 0);
-  } finally {
-    await rm(scratch, { recursive: true, force: true });
+test("on a real Windows drive, ready warns once, names the drive as the receipt's likely cause, and a Linux copy keeps its receipt", { skip: needsNativeAddon || onDriveOnly.skip }, async () => {
+  const live = await readFile("/proc/self/mountinfo", "utf8");
+  const drive = driveOf(live);
+  const project = join(driveFolder!, "ready");
+  await keptProject(project);
+  const onDrive = await ready(project);
+  assert.equal(onDrive.code, 0, onDrive.err);
+  assert.equal(onDrive.err.match(/is on a Windows drive/g)?.length, 1, onDrive.err);
+  assert.ok(onDrive.err.includes(`  the project: ${existingRealPath(project)} (${drive.source} at ${drive.mountPoint})\n`), onDrive.err);
+  if (!drive.superOptions.split(/[,;]/).includes("metadata")) {
+    assert.ok(onDrive.err.includes(`${drive.mountPoint} is mounted without metadata`), onDrive.err);
+    assert.match(onDrive.err, /the folder made to stage it changed, so nothing was written to it/);
+    assert.match(onDrive.err, /no receipt of this run was written/);
+    assert.equal(await readReceipt(project, "lemmascript", "ready"), undefined);
   }
+  assert.match(onDrive.err, /Clone the project into the Linux filesystem/);
+  const linux = temporary("windows-drive-linux-");
+  await keptProject(linux);
+  const inLinux = await ready(linux);
+  assert.equal(inLinux.err, "");
+  assert.equal((await readReceipt(linux, "lemmascript", "ready"))?.runs[0]?.exitCode, 0);
 });
 
-test("on this machine's real drive C:, mutate warns about a --work there when it starts, and not about one in the Linux filesystem", { skip: !existsSync(drive) || readMountinfo() === undefined }, async () => {
+test("on a real Windows drive, ready warns about a Lake package's .lake linked there from a project in the Linux filesystem, and still keeps its receipt", { skip: needsNativeAddon || onDriveOnly.skip }, async () => {
+  const project = temporary("windows-drive-lake-");
+  await keptProject(project);
+  await mkdir(join(project, "packages", "core"), { recursive: true });
+  await writeFile(join(project, "packages", "core", "lakefile.lean"), "import Lake\n");
+  execFileSync("git", ["-C", project, "add", "packages/core/lakefile.lean"]);
+  const lake = join(driveFolder!, "lake");
+  await mkdir(lake);
+  await symlink(lake, join(project, "packages", "core", ".lake"));
+  const warned = await ready(project);
+  assert.equal(warned.code, 0, warned.err);
+  assert.ok(warned.err.includes(`  a Lake package's .lake: ${existingRealPath(lake)} (`), warned.err);
+  assert.doesNotMatch(warned.err, /the project:/);
+  assert.match(warned.err, /Keep each \.lake in the Linux filesystem with its package/);
+  assert.equal((await readReceipt(project, "lemmascript", "ready"))?.runs[0]?.exitCode, 0);
+});
+
+test("on a real Windows drive, mutate warns about a --work there when it starts, and not about one in the Linux filesystem", onDriveOnly, async () => {
   const root = temporary("windows-drive-mutate-");
   const mutate = (work: string) => spawnSync(process.execPath, [join(import.meta.dirname, "..", "bin", "pdd-kit.mjs"), "tool", "lemmascript", "mutate", "--kind", "spec", "--work", work, "--out", join(root, "report.json"), "missing.ts"], { cwd: root, encoding: "utf8" });
-  const onDrive = mutate(join(drive, `pdd-kit-740-work-${process.pid}`));
+  const work = join(driveFolder!, "work");
+  const onDrive = mutate(work);
   assert.equal(onDrive.status, 2, "the run itself still stops on the missing file");
-  assert.match(onDrive.stderr, /^pdd-kit: this folder is on a Windows drive, which WSL reaches through its 9P file server:\n  mutate's --work: \/mnt\/c\/.* \(C:\\ at \/mnt\/c\)\n[^]*Choose a --work in the Linux filesystem, such as ~\/mutate-work\.\nmissing\.ts can't be read/);
-  assert.equal(existsSync(join(drive, `pdd-kit-740-work-${process.pid}`)), false, "the warning makes nothing on the drive");
+  assert.match(onDrive.stderr, /^pdd-kit: this folder is on a Windows drive, which WSL reaches through its 9P file server:\n  mutate's --work: .* \([A-Za-z]:\\ at \/.*\)\n[^]*Choose a --work in the Linux filesystem, such as ~\/mutate-work\.\nmissing\.ts can't be read/);
+  assert.equal(existsSync(work), false, "the warning makes nothing on the drive");
   const inLinux = mutate(temporary("windows-drive-work-"));
   assert.equal(inLinux.status, 2);
   assert.doesNotMatch(inLinux.stderr, /Windows drive/);
+});
+
+/** Whether this machine lets an unprivileged process mount in a user and mount namespace of its own. */
+const namespaces = onDriveOnly.skip || spawnSync("unshare", ["-rm", "true"]).status === 0 ? false : "unshare -rm can't make a mount namespace here";
+
+test("on a real Windows drive bound over a folder that holds another mount, the path below is found on the drive, as the kernel says", { skip: onDriveOnly.skip || namespaces }, async () => {
+  // In a namespace of its own: a tmpfs at a/b, then the drive's folder bound over a, which hides a/b. mountinfo still
+  // lists a/b, the longest mount point above a/b/project, but the path is on the drive.
+  const root = temporary("windows-drive-overmount-");
+  await mkdir(join(root, "a", "b"), { recursive: true });
+  const over = existingRealPath(join(root, "a"))!;
+  await mkdir(join(driveFolder!, "b"), { recursive: true });
+  const script = 'import(process.argv[1]).then(m => process.stdout.write(JSON.stringify({ found: m.onWindowsDrives([{ what: "project", path: process.argv[2] }]).map(p => p.mountPoint), listed: m.mountLines(m.readMountinfo()).filter(l => l.mountPoint.startsWith(process.argv[3])).map(l => l.mountPoint) })))';
+  const ran = spawnSync("unshare", ["-rm", "sh", "-c", 'mount -t tmpfs hidden "$1/b" && mount --bind "$2" "$1" && exec "$3" -e "$4" "$5" "$1/b/project" "$1"', "sh", over, driveFolder!, process.execPath, script, pathToFileURL(join(import.meta.dirname, "..", "src", "windows-drive.ts")).href], { encoding: "utf8" });
+  assert.equal(ran.status, 0, ran.stderr);
+  const { found, listed } = JSON.parse(ran.stdout) as { found: string[]; listed: string[] };
+  assert.deepEqual(listed, [join(over, "b"), over], "mountinfo lists the hidden tmpfs and the drive bound over it");
+  assert.deepEqual(found, [over]);
 });

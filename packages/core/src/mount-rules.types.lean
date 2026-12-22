@@ -4,17 +4,7 @@
 import LemmaScript
 import LemmaScript.JSString
 
-structure MountEntry where
-  mountPoint : String
-  fsType : String
-  superOptions : String
-deriving Repr, Inhabited, DecidableEq
-
 namespace Pure
-
-def holds (mountPoint : String) (path : String) : Bool :=
-  let size := mountPoint.length
-  JSString.slice mountPoint 0 1 = "/" ∧ JSString.slice path 0 size = mountPoint ∧ (path.length = size ∨ JSString.slice mountPoint (size - 1) size = "/" ∨ JSString.slice path size (size + 1) = "/")
 
 def isOptionSeparator (c : String) : Bool :=
   c = "," ∨ c = ";"
