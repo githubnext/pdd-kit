@@ -1,4 +1,4 @@
-import { closeSync, existsSync, openSync, readFileSync, statSync } from "node:fs";
+import { closeSync, constants, existsSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
@@ -93,14 +93,21 @@ export function readMountinfo(platform: NodeJS.Platform = process.platform): str
 /**
  * The ID of the mount `path`, a path with no links, is on, as the kernel gives it for the folder opened (`mnt_id` in
  * `/proc/self/fdinfo`), or undefined when it can't be read. For a file, it opens the folder that holds it, so an open
- * never waits on a pipe; the open only reads, and creates nothing.
+ * never waits on a pipe; the open only reads a folder, and creates nothing.
  */
 export function mountIdOf(path: string): number | undefined {
+  // Only a folder opens, read-only and without waiting, so nothing is checked first that could change before the open.
+  const folderOnly = constants.O_RDONLY | constants.O_DIRECTORY | (constants.O_NONBLOCK ?? 0);
   let fd: number;
   try {
-    fd = openSync(statSync(path).isDirectory() ? path : dirname(path), "r");
-  } catch {
-    return undefined;
+    fd = openSync(path, folderOnly);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOTDIR") return undefined;
+    try {
+      fd = openSync(dirname(path), folderOnly);
+    } catch {
+      return undefined;
+    }
   }
   try {
     const id = /^mnt_id:\s*(\d+)$/m.exec(readFileSync(`/proc/self/fdinfo/${fd}`, "utf8"))?.[1];
@@ -145,7 +152,11 @@ export function checkPlaces(root: string | undefined, lakePackages: readonly str
 }
 
 /** The temporary folder a program started with `env` uses on Linux, as Node's `os.tmpdir()` reads it: TMPDIR, TMP, TEMP, else /tmp. */
-export const temporaryFolder = (env: NodeJS.ProcessEnv): string => (env.TMPDIR || env.TMP || env.TEMP || "/tmp").replace(/(.)\/+$/, "$1");
+export function temporaryFolder(env: NodeJS.ProcessEnv): string {
+  let folder = env.TMPDIR || env.TMP || env.TEMP || "/tmp";
+  while (folder.length > 1 && folder.endsWith("/")) folder = folder.slice(0, -1);
+  return folder;
+}
 
 /** The top of the git checkout `cwd` is in, found by its `.git`, without running git; undefined outside one. */
 export function checkoutOf(cwd: string): string | undefined {
