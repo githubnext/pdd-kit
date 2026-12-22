@@ -2,7 +2,7 @@
  * The parts of pdd-status-trial.ts --bench that read no project: the groups --only names, the median, the mount a path
  * is on, the machine the benchmark ran on, and the Markdown it prints.
  */
-import { readFileSync, realpathSync } from "node:fs";
+import { closeSync, constants, openSync, readFileSync, realpathSync } from "node:fs";
 import { arch, availableParallelism, cpus, freemem, platform, release, totalmem } from "node:os";
 import { resolve } from "node:path";
 
@@ -42,24 +42,43 @@ export function median(values: readonly number[]): number {
 export interface Mount { type: string; source: string; mountPoint: string; aname?: string }
 
 /**
- * The mount `real`, a path with no links, is on, as `mountinfo` (Linux's /proc/self/mountinfo) lists them: of the
- * mounts at the longest mount point above it, the last mounted, which hides the others. A 9P mount names what it
- * serves in its aname option: WSL's Windows drives are aname=drvfs.
+ * The mount whose ID, mountinfo's first field, is `mountId`, as `mountinfo` (Linux's /proc/self/mountinfo) lists it, or
+ * undefined when no line has that ID. A 9P mount names what it serves in its aname option: WSL's Windows drives are
+ * aname=drvfs.
  */
-export function mountFrom(mountinfo: string, real: string): Mount | undefined {
+export function mountFrom(mountinfo: string, mountId: number): Mount | undefined {
   const unescape = (text: string) => text.replace(/\\([0-7]{3})/g, (_, octal: string) => String.fromCharCode(parseInt(octal, 8)));
-  const within = (mountPoint: string) => real === mountPoint || real.startsWith(mountPoint.endsWith("/") ? mountPoint : `${mountPoint}/`);
-  let found: Mount | undefined;
   for (const line of mountinfo.split("\n")) {
     const [mounted = "", described] = line.split(" - ");
-    if (described === undefined) continue;
-    const mountPoint = unescape(mounted.split(" ")[4] ?? "");
+    const fields = mounted.split(" ");
+    if (described === undefined || fields[0] !== String(mountId)) continue;
     const [type = "", source = "", options = ""] = described.split(" ");
-    if (!within(mountPoint) || (found !== undefined && mountPoint.length < found.mountPoint.length)) continue;
     const aname = /(?:^|[,;])aname=([^,;]+)/.exec(options)?.[1];
-    found = { type, source: unescape(source), mountPoint, ...aname === undefined ? {} : { aname } };
+    return { type, source: unescape(source), mountPoint: unescape(fields[4] ?? ""), ...aname === undefined ? {} : { aname } };
   }
-  return found;
+  return undefined;
+}
+
+/**
+ * The ID of the mount the file or folder `path` is on, as Linux reports it for an open file (mnt_id in
+ * /proc/self/fdinfo), or undefined when it can't be opened or the kernel doesn't say. Asking the kernel, not matching
+ * mount points, gets it right when a later mount hides an earlier one below it: mountinfo still lists the hidden one.
+ */
+function mountIdOf(path: string): number | undefined {
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  } catch {
+    return undefined;
+  }
+  try {
+    const id = /^mnt_id:\s*(\d+)$/m.exec(readFileSync(`/proc/self/fdinfo/${fd}`, "utf8"))?.[1];
+    return id === undefined ? undefined : Number(id);
+  } catch {
+    return undefined;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 const output = (program: string, args: readonly string[]) => {
@@ -77,7 +96,10 @@ export function mountOf(path: string): Mount | undefined {
   } catch {
     real = resolve(path);
   }
-  if (platform() === "linux") return mountFrom(readFileSync("/proc/self/mountinfo", "utf8"), real);
+  if (platform() === "linux") {
+    const id = mountIdOf(real);
+    return id === undefined ? undefined : mountFrom(readFileSync("/proc/self/mountinfo", "utf8"), id);
+  }
   const mountPoint = output("df", ["-P", real])?.split("\n")[1]?.split(/\s+/).slice(5).join(" ");
   if (mountPoint === undefined) return undefined;
   for (const line of output("mount", [])?.split("\n") ?? []) {
