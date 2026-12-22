@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 import { lscPin } from "../../packages/core/src/backends/lemmascript/pins.ts";
+import { signalProcessGroup } from "../../packages/core/src/process-group.ts";
 import { isReleaseTag } from "../../packages/core/src/release-rules.ts";
 import { resolveProgram, spawnProgram, spawnProgramSync, thisNode, type ResolvedProgram } from "../../packages/core/src/program-launch.ts";
 import { sessionEnvironment } from "../../packages/core/src/session.ts";
@@ -708,7 +709,7 @@ let stopping = false;
 /** Sends `signal` to `child`'s process group, which it leads, or to `child` alone where it has none. */
 function signalGroup(child: ChildProcess, signal: NodeJS.Signals) {
   try {
-    if (process.platform !== "win32" && child.pid !== undefined) return void process.kill(-child.pid, signal);
+    if (process.platform !== "win32" && child.pid !== undefined) return signalProcessGroup(child.pid, signal);
   } catch {
     // The group has no process left but its leader's.
   }
@@ -720,7 +721,7 @@ async function untilGroupEnds(child: ChildProcess) {
   if (process.platform === "win32" || child.pid === undefined) return;
   const alive = (group: number) => {
     try {
-      process.kill(-group, 0);
+      signalProcessGroup(group, 0);
       return true;
     } catch {
       return false;
