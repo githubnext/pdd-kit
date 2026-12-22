@@ -218,14 +218,17 @@ def wordBeforeEnd (units : Array String) («end» : Offset) : Bool :=
 
 def readWord (units : Array String) («at» : Offset) (reader : Reader) : Reader :=
   let lastWord := wordBeforeEnd units reader.lastEnd
+  let wordStart := reader.wordStart
+  let lastEnd := reader.lastEnd
   if ¬(wordUnitAt units «at») ∨ lastWord ∧ reader.lastEnd = «at» then
     reader
   else
-    { lastEnd := reader.lastEnd, operand := reader.operand, operandBefore := reader.operandBefore, breakBefore := reader.breakBefore, wordStart := «at», property := reader.lastEnd > 0 ∧ unitIs units (reader.lastEnd - 1) ".", wordBefore := if lastWord then (String.intercalate "" (units.extract reader.wordStart reader.lastEnd).toList) else "", heads := reader.heads, objects := reader.objects, conditionals := reader.conditionals, conditionalColon := reader.conditionalColon, templates := reader.templates, templateHead := reader.templateHead }
+    { lastEnd := reader.lastEnd, operand := reader.operand, operandBefore := reader.operandBefore, breakBefore := reader.breakBefore, wordStart := «at», property := reader.lastEnd > 0 ∧ unitIs units (reader.lastEnd - 1) ".", wordBefore := if lastWord then (String.intercalate "" (units.extract wordStart lastEnd).toList) else "", heads := reader.heads, objects := reader.objects, conditionals := reader.conditionals, conditionalColon := reader.conditionalColon, templates := reader.templates, templateHead := reader.templateHead }
 
 def endsOperand (units : Array String) («at» : Offset) (reader : Reader) : Bool :=
+  let wordStart := reader.wordStart
   if wordUnitAt units «at» then
-    reader.property ∨ ¬(regexAfterWord ((String.intercalate "" (units.extract reader.wordStart («at» + 1)).toList)))
+    reader.property ∨ ¬(regexAfterWord ((String.intercalate "" (units.extract wordStart («at» + 1)).toList)))
   else
     if unitIs units «at» ")" then
       ¬((reader.heads).size > 0 ∧ reader.heads[(reader.heads).size - 1]!)
@@ -246,24 +249,27 @@ def endsOperand (units : Array String) («at» : Offset) (reader : Reader) : Boo
 
 def readParen (units : Array String) («at» : Offset) (reader : Reader) : Reader :=
   if unitIs units «at» ")" then
-    withBrackets reader (reader.heads.extract 0 ((reader.heads).size - 1)) reader.objects reader.conditionals reader.conditionalColon
+    withBrackets reader (if (reader.heads).size > 0 then reader.heads.extract 0 ((reader.heads).size - 1) else #[]) reader.objects reader.conditionals reader.conditionalColon
   else
     if ¬(unitIs units «at» "(") then
       reader
     else
-      let head := if wordBeforeEnd units reader.lastEnd ∧ ¬(reader.property) then (String.intercalate "" (units.extract reader.wordStart reader.lastEnd).toList) else ""
+      let wordStart := reader.wordStart
+      let lastEnd := reader.lastEnd
+      let head := if wordBeforeEnd units lastEnd ∧ ¬(reader.property) then (String.intercalate "" (units.extract wordStart lastEnd).toList) else ""
       let opens := head = "if" ∨ head = "while" ∨ head = "for" ∨ head = "with" ∨ head = "await" ∧ reader.wordBefore = "for"
       withBrackets reader (reader.heads ++ #[if opens then true else false]) reader.objects reader.conditionals reader.conditionalColon
 
 def readBrace (units : Array String) («at» : Offset) (reader : Reader) (breakSince : Bool) : Reader :=
   if unitIs units «at» "}" then
-    withBrackets reader reader.heads (reader.objects.extract 0 ((reader.objects).size - 1)) reader.conditionals reader.conditionalColon
+    withBrackets reader reader.heads (if (reader.objects).size > 0 then reader.objects.extract 0 ((reader.objects).size - 1) else #[]) reader.conditionals reader.conditionalColon
   else
     if ¬(unitIs units «at» "{") then
       reader
     else
       let lastEnd := reader.lastEnd
-      let brace := if wordBeforeEnd units lastEnd then (String.intercalate "" (units.extract reader.wordStart lastEnd).toList) else ""
+      let wordStart := reader.wordStart
+      let brace := if wordBeforeEnd units lastEnd then (String.intercalate "" (units.extract wordStart lastEnd).toList) else ""
       let arrow := lastEnd ≥ 2 ∧ unitIs units (lastEnd - 1) ">" ∧ unitIs units (lastEnd - 2) "="
       let label := lastEnd > 0 ∧ unitIs units (lastEnd - 1) ":" ∧ ¬(reader.conditionalColon) ∧ ¬((reader.objects).size > 0 ∧ reader.objects[(reader.objects).size - 1]!)
       let opener := lastEnd > 0 ∧ (unitIs units (lastEnd - 1) ";" ∨ unitIs units (lastEnd - 1) "{" ∨ unitIs units (lastEnd - 1) "}" ∨ unitIs units (lastEnd - 1) ")")
@@ -273,7 +279,7 @@ def readBrace (units : Array String) («at» : Offset) (reader : Reader) (breakS
 
 def readConditional (units : Array String) («at» : Offset) (reader : Reader) : Reader :=
   let waiting := if (reader.conditionals).size > 0 then reader.conditionals[(reader.conditionals).size - 1]! else 0
-  let rest := reader.conditionals.extract 0 ((reader.conditionals).size - 1)
+  let rest := if (reader.conditionals).size > 0 then reader.conditionals.extract 0 ((reader.conditionals).size - 1) else #[]
   if unitIs units «at» "?" ∧ ¬(unitIs units («at» + 1) "?") ∧ ¬(«at» > 0 ∧ unitIs units («at» - 1) "?") ∧ ¬(unitIs units («at» + 1) "." ∧ ¬(digitAt units («at» + 2))) then
     withBrackets reader reader.heads reader.objects (rest ++ #[waiting + 1]) reader.conditionalColon
   else

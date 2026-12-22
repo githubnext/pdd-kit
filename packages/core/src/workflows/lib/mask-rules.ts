@@ -613,11 +613,13 @@ function wordBeforeEnd(units: string[], end: Offset): boolean {
 /** The code unit at `at` starts a word when it is a word unit that doesn't go on the word before it: where it starts, whether a `.` before it makes it a property's name, and the word right before it. */
 function readWord(units: string[], at: Offset, reader: Reader): Reader {
   const lastWord = wordBeforeEnd(units, reader.lastEnd);
+  const wordStart = reader.wordStart;
+  const lastEnd = reader.lastEnd;
   if (!wordUnitAt(units, at) || (lastWord && reader.lastEnd === at)) return reader;
   return {
     lastEnd: reader.lastEnd, operand: reader.operand, operandBefore: reader.operandBefore, breakBefore: reader.breakBefore,
     wordStart: at, property: reader.lastEnd > 0 && unitIs(units, reader.lastEnd - 1, "."),
-    wordBefore: lastWord ? units.slice(reader.wordStart, reader.lastEnd).join("") : "", heads: reader.heads,
+    wordBefore: lastWord ? units.slice(wordStart, lastEnd).join("") : "", heads: reader.heads,
     objects: reader.objects, conditionals: reader.conditionals, conditionalColon: reader.conditionalColon,
     templates: reader.templates, templateHead: reader.templateHead,
   };
@@ -625,7 +627,8 @@ function readWord(units: string[], at: Offset, reader: Reader): Reader {
 
 /** Whether the code unit at `at` ends an operand, read after {@link readWord} and before its bracket's stack changes. */
 function endsOperand(units: string[], at: Offset, reader: Reader): boolean {
-  if (wordUnitAt(units, at)) return reader.property || !regexAfterWord(units.slice(reader.wordStart, at + 1).join(""));
+  const wordStart = reader.wordStart;
+  if (wordUnitAt(units, at)) return reader.property || !regexAfterWord(units.slice(wordStart, at + 1).join(""));
   if (unitIs(units, at, ")")) return !(reader.heads.length > 0 && reader.heads[reader.heads.length - 1]!);
   if (unitIs(units, at, "]")) return true;
   if (unitIs(units, at, "}")) return reader.objects.length > 0 && reader.objects[reader.objects.length - 1]!;
@@ -641,10 +644,12 @@ function endsOperand(units: string[], at: Offset, reader: Reader): boolean {
 /** A `(` pushes whether it opens a statement's head, and a `)` pops it. */
 function readParen(units: string[], at: Offset, reader: Reader): Reader {
   if (unitIs(units, at, ")")) {
-    return withBrackets(reader, reader.heads.slice(0, reader.heads.length - 1), reader.objects, reader.conditionals, reader.conditionalColon);
+    return withBrackets(reader, reader.heads.length > 0 ? reader.heads.slice(0, reader.heads.length - 1) : [], reader.objects, reader.conditionals, reader.conditionalColon);
   }
   if (!unitIs(units, at, "(")) return reader;
-  const head = wordBeforeEnd(units, reader.lastEnd) && !reader.property ? units.slice(reader.wordStart, reader.lastEnd).join("") : "";
+  const wordStart = reader.wordStart;
+  const lastEnd = reader.lastEnd;
+  const head = wordBeforeEnd(units, lastEnd) && !reader.property ? units.slice(wordStart, lastEnd).join("") : "";
   const opens = head === "if" || head === "while" || head === "for" || head === "with" || (head === "await" && reader.wordBefore === "for");
   return withBrackets(reader, [...reader.heads, opens ? true : false], reader.objects, reader.conditionals, reader.conditionalColon);
 }
@@ -652,11 +657,12 @@ function readParen(units: string[], at: Offset, reader: Reader): Reader {
 /** A `{` pushes whether it opens an object literal, and a `}` pops it; `breakSince` says whether a line ended since the last token. */
 function readBrace(units: string[], at: Offset, reader: Reader, breakSince: boolean): Reader {
   if (unitIs(units, at, "}")) {
-    return withBrackets(reader, reader.heads, reader.objects.slice(0, reader.objects.length - 1), reader.conditionals, reader.conditionalColon);
+    return withBrackets(reader, reader.heads, reader.objects.length > 0 ? reader.objects.slice(0, reader.objects.length - 1) : [], reader.conditionals, reader.conditionalColon);
   }
   if (!unitIs(units, at, "{")) return reader;
   const lastEnd = reader.lastEnd;
-  const brace = wordBeforeEnd(units, lastEnd) ? units.slice(reader.wordStart, lastEnd).join("") : "";
+  const wordStart = reader.wordStart;
+  const brace = wordBeforeEnd(units, lastEnd) ? units.slice(wordStart, lastEnd).join("") : "";
   const arrow = lastEnd >= 2 && unitIs(units, lastEnd - 1, ">") && unitIs(units, lastEnd - 2, "=");
   const label = lastEnd > 0 && unitIs(units, lastEnd - 1, ":") && !reader.conditionalColon && !(reader.objects.length > 0 && reader.objects[reader.objects.length - 1]!);
   const opener = lastEnd > 0 && (unitIs(units, lastEnd - 1, ";") || unitIs(units, lastEnd - 1, "{") || unitIs(units, lastEnd - 1, "}") || unitIs(units, lastEnd - 1, ")"));
@@ -673,7 +679,7 @@ function readBrace(units: string[], at: Offset, reader: Reader, breakSince: bool
  */
 function readConditional(units: string[], at: Offset, reader: Reader): Reader {
   const waiting = reader.conditionals.length > 0 ? reader.conditionals[reader.conditionals.length - 1]! : 0;
-  const rest = reader.conditionals.slice(0, reader.conditionals.length - 1);
+  const rest = reader.conditionals.length > 0 ? reader.conditionals.slice(0, reader.conditionals.length - 1) : [];
   if (unitIs(units, at, "?") && !unitIs(units, at + 1, "?") && !(at > 0 && unitIs(units, at - 1, "?"))
     && !(unitIs(units, at + 1, ".") && !digitAt(units, at + 2))) {
     return withBrackets(reader, reader.heads, reader.objects, [...rest, waiting + 1], reader.conditionalColon);
@@ -729,13 +735,13 @@ function readCodeUnit(units: string[], at: Offset, reader: Reader, language: str
 function readTemplate(units: string[], at: Offset, scan: Offset, reader: Reader, language: string, specEnd: Offset): Reader {
   const closing = unitIs(units, at, "}");
   const read = closing ? readCode(units, at, reader, language, at >= specEnd) : reader;
-  const closed = closing ? withTemplates(read, reader.templates.slice(0, reader.templates.length - 1), read.templateHead) : reader;
+  const closed = closing ? withTemplates(read, reader.templates.length > 0 ? reader.templates.slice(0, reader.templates.length - 1) : [], read.templateHead) : reader;
   if (pairAt(units, scan, "$", "{")) {
     const opened = readCode(units, scan + 1, closed, language, scan + 1 >= specEnd);
     return withTemplates(opened, [...closed.templates, 0], scan + 1 >= specEnd ? true : opened.templateHead);
   }
   const stop = templateStop(units, scan);
-  return readToken(units, closed, at, stop, true, stop - 1 >= specEnd);
+  return readToken(units, closed, at, stop, true, stop >= specEnd + 1);
 }
 
 /**
@@ -819,7 +825,8 @@ export function maskSpans(units: string[], language: string): MaskSpans {
       hiddenEnds.push(at + 1);
       at = at + 1;
     } else if (specLineAt(units, at, language)) {
-      const end = Math.trunc(lineEnd(units, at));
+      const specFound = Math.trunc(lineEnd(units, at));
+      const end = specFound >= 0 ? specFound : 0;
       specEnd = end;
       specStarts.push(at);
       specEnds.push(end);
@@ -827,23 +834,27 @@ export function maskSpans(units: string[], language: string): MaskSpans {
       hiddenEnds.push(at + 3);
       at = at + 3;
     } else if (lineCommentAt(units, at, language)) {
-      const lineStop = Math.trunc(lineEnd(units, at));
+      const lineFound = Math.trunc(lineEnd(units, at));
+      const lineStop = lineFound >= 0 ? lineFound : 0;
       hiddenStarts.push(at);
       hiddenEnds.push(lineStop);
       at = lineStop;
     } else if (blockOpenAt(units, at, language)) {
-      const blockStop = Math.trunc(blockEnd(units, at, language));
+      const blockFound = Math.trunc(blockEnd(units, at, language));
+      const blockStop = blockFound >= 0 ? blockFound : 0;
       hiddenStarts.push(at);
       hiddenEnds.push(blockStop);
       at = blockStop;
     } else if (tripleAt(units, at, language)) {
-      const tripleStop = Math.trunc(tripleEnd(units, at));
+      const tripleFound = Math.trunc(tripleEnd(units, at));
+      const tripleStop = tripleFound >= 0 ? tripleFound : 0;
       hiddenStarts.push(at);
       hiddenEnds.push(tripleStop);
       at = tripleStop;
     } else if (stringAt(units, at, language)) {
       const scan = Math.trunc(quoteEnd(units, at));
-      const stop = Math.trunc(scan < units.length ? scan + 1 : units.length);
+      const quoteFound = Math.trunc(scan < units.length ? scan + 1 : units.length);
+      const stop = quoteFound >= 0 ? quoteFound : 0;
       if (unitIs(units, at, "\"") && language === "csharp" && specAttributeBefore(units, at)) {
         specStarts.push(at);
         specEnds.push(stop);
@@ -859,14 +870,16 @@ export function maskSpans(units: string[], language: string): MaskSpans {
       }
     } else if (regexLanguage(language) && at >= specEnd && unitIs(units, at, "/") && !reader.operand
       && unitIs(units, Math.trunc(regexClose(units, at)), "/")) {
-      const stop = Math.trunc(flagsEnd(units, Math.trunc(regexClose(units, at)) + 1));
+      const regexFound = Math.trunc(flagsEnd(units, Math.trunc(regexClose(units, at)) + 1));
+      const regexStop = regexFound >= 0 ? regexFound : 0;
       hiddenStarts.push(at);
-      hiddenEnds.push(stop);
-      reader = readToken(units, reader, at, stop, true, true);
-      at = stop;
+      hiddenEnds.push(regexStop);
+      reader = readToken(units, reader, at, regexStop, true, true);
+      at = regexStop;
     } else if (templateAt(units, at, language, reader.templates)) {
       const templateScan = Math.trunc(templateEnd(units, at));
-      const templateStopAt = Math.trunc(templateStop(units, templateScan));
+      const templateFound = Math.trunc(templateStop(units, templateScan));
+      const templateStopAt = templateFound >= 0 ? templateFound : 0;
       hiddenStarts.push(at);
       hiddenEnds.push(templateStopAt);
       reader = readTemplate(units, at, templateScan, reader, language, specEnd);

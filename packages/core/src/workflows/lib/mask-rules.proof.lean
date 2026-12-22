@@ -542,6 +542,10 @@ namespace MaskSpansProof
 
 theorem nc (n : Nat) : @NatCast.natCast Int instNatCastInt n = @Nat.cast Int instNatCastInt n := rfl
 
+theorem clamp_ge (n : Nat) : (if n ≥ 0 then n else 0) = n := if_pos (Nat.zero_le n)
+
+theorem clamp_le (n : Nat) : (if 0 ≤ n then n else 0) = n := if_pos (Nat.zero_le n)
+
 theorem push_lt {α : Type} [Inhabited α] {a : Array α} (x : α) {k : Nat} (h : k < a.size) :
     (a.push x)[k]! = a[k]! := by
   simp [getElem!_def, Array.getElem?_push, h, Nat.ne_of_lt h]
@@ -1099,6 +1103,7 @@ set_option maxHeartbeats 0 in
 prove_correct maskSpans by
   velvet_vcgen [maskSpans] with expose_names
   all_goals subst_vars
+  all_goals try simp only [clamp_ge, clamp_le] at *
   all_goals try simp only [nc] at *
   all_goals try simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond_6
   -- No template starts at a `/`, so the template branch's path through a `/` that opens no regex is unreachable.
