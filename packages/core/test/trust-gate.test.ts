@@ -1777,6 +1777,36 @@ test("LemmaScript: every function has the theorem prove_correct states, an //@ e
   assert.match(untrusted.text, /^MISSING {4}\/\/@ extern roundUp .* {2}src\/price\.ts:6 {2}\(no "\/\/ TRUSTED: <why>"/m);
 });
 
+test("LemmaScript: an imported function's //@ requires, which lsc's Lean never checks where the file calls it, needs a TRUSTED comment at the import even when a checked file proves the function (#746)", { skip: needsTypeScript }, async t => {
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "", "tsconfig.json": sharedTsconfig,
+    "src/use.ts": "import { half } from \"./half\";\n\n//@ ensures \\result >= 0\nexport function use(x: number): number {\n  return half(x);\n}\n",
+    "src/use.def.lean": "", "src/use.proof.lean": "", "src/use.types.lean": "",
+    "src/half.ts": "//@ requires x >= 0\n//@ ensures \\result >= 0\nexport function half(x: number): number {\n  return x;\n}\n",
+    "src/half.def.lean": "", "src/half.proof.lean": "",
+  });
+  const params = [{ name: "x", tsType: "number", type: { kind: "int" } }];
+  const answers = {
+    extract: {
+      "use.ts": { functions: [fn("use")], externs: [{ ...extern("half", ["\\result >= 0"]), requires: ["x >= 0"], params }] },
+      "half.ts": { functions: [{ ...fn("half"), requires: ["x >= 0"], ensures: ["\\result >= 0"], params, tsParams: [{ kind: "simple", binds: ["x"] }] }], externs: [] },
+    },
+    audit: {
+      use: [...provedAudit("use", "use", ["propext", "half_spec"]), record("half_spec", "«use.types»", "axiom", { axioms: ["half_spec"] })],
+      half: provedAudit("half", "half"),
+    },
+  };
+  const gate = () => lemmascriptTrust({ files: ["src/use.ts", "src/half.ts"].map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", run: fakeRun(answers), typescript: typescript! });
+  const unchecked = await gate();
+  assert.equal(unchecked.ok, false, unchecked.text);
+  assert.match(unchecked.text, /^proven {5}half {2}imported from src\/half\.ts, which this gate checks too$/m, "the function itself is proved where it is defined");
+  assert.match(unchecked.text, /^MISSING {4}imported half, which src\/half\.ts proves \(lsc's opaque half, whose contract is the axiom half_spec; lsc \S+ never checks its requires \(x >= 0\) where this file calls it: .*\) {2}src\/use\.ts:1 /m);
+  await writeFile(join(root, "src/use.ts"), `// TRUSTED: use's callers pass x >= 0, which its own requires would say\n${await readFile(join(root, "src/use.ts"), "utf8")}`);
+  const carried = await gate();
+  assert.equal(carried.ok, true, carried.text);
+  assert.match(carried.text, /^justified {2}imported half, which src\/half\.ts proves .* {2}src\/use\.ts:2 {2}\/\/ TRUSTED: use's callers pass x >= 0/m);
+});
+
 test("LemmaScript: the gate runs every soundness check resolution runs, so a unit with module-scope state or an accessor doesn't count, though its proof builds", async t => {
   const root = await project(t, {
     "package.json": "{}\n", "lakefile.lean": "",

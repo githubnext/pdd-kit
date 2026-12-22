@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+// TRUSTED: negotiateVersion's requires (versions.length > 0): every call passes a literal list of one or three versions, and the proofs apply negotiateVersion_spec with that shown by decide
 import { insideFolder, negotiateVersion } from "./protocol-rules.ts";
 
 // pdd_spot: a client asking for a version the server speaks gets that version.

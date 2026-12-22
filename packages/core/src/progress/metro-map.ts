@@ -11,6 +11,8 @@
  */
 
 import { milestoneShortName, statusMarkOf } from "./marks.ts";
+// TRUSTED: trackLabelGap's requires (span >= 1): its one call, in rowCommands, is on the branch where span < 1 is false, which the //@ assert span >= 1 before it states, and the proof applies trackLabelGap_spec with that assert.
+// TRUSTED: trackLabelStart's requires (spare >= 0): its one call, in rowCommands, passes mapGap - 1 - shown, which the //@ assert before it states is at least 0, shown from trackLabelWidth_spec, and the proof applies trackLabelStart_spec with that assert.
 import { clearOfLeg, column, cutKeep, fitsWidth, labelRoom, narrowMap, perRowChoice, rowLength, runsLeft, sharedEnd, shownWidth, stationsPerRow, stubRoom, tagShowsCount, trackLabelGap, trackLabelStart, trackLabelWidth, turnAt, turnColumn } from "./metro-rules.ts";
 
 /**

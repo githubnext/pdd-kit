@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+// TRUSTED: breaksAt's requires (k >= 0): each SPOT passes a literal k of 0, 3 or 4, and the proofs apply breaksAt_spec with that shown by decide
 import { breaksAt, isArchiveUrl, isAsciiLetter, isInsidePath, isLowerHexDigit, isPinnedSha256, moveStep, takesArguments, unpacks, wayStep } from "./artifact-rules.ts";
 
 // pdd_spot: f is a lowercase hex digit.

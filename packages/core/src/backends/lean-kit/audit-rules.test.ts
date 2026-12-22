@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+// TRUSTED: isAuditRecord's requires (keys, shapes and texts of one length): every call passes three literal arrays of one length, and the proofs apply isAuditRecord_spec with that shown by simp
+// TRUSTED: isStatesPair's requires (keys, shapes and texts of one length): every call passes three literal arrays of one length, and the proofs apply isStatesPair_spec with that shown by simp
+// TRUSTED: auditLineKind's requires (keys, shapes and texts of one length, and pairKeys, pairShapes and pairTexts of one length): every call passes literal arrays of those lengths, and the proofs apply auditLineKind_spec with that shown by simp, or by grind
 import { auditLineKind, fieldFits, isAllowedAxiom, isAuditKind, isAuditRecord, isNativeAxiom, isStandardAxiom, isStatesPair, isUnmarked, passesGate, statedTheorem } from "./audit-rules.ts";
 
 // pdd_spot: propext is one of Lean's three standard axioms.

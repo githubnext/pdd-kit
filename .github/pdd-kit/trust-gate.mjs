@@ -14644,6 +14644,8 @@ const module_backends_lemmascript_trust = (() => {
  *   comment that sits on no `//@ extern`;
  * - such an import whose definition gives a parameter or the result another type than the importing file's opaque (a
  *   `//@ type` line, as `nat` for a `number`), whose axiom then holds for values the proof never covered;
+ * - an extern with a `//@ requires` that carries no TRUSTED comment, even one a checked file proves: lsc writes each call
+ *   as a plain Lean term, so the requires is only a hypothesis of `<f>_spec`, which no proof has to show a call meets;
  * - a node or a `//@` clause read of a file outside the faithful subset (faithful.ts), as report and CI's clause check
  *   read them, and a file whose clauses can't be read.
  *
@@ -15779,8 +15781,11 @@ async function lemmascriptTrust(options) {
         for (const extern of report.externs) {
             const at = placed.filter(site => site.name === extern.qualified).map(site => site.line);
             const contract = extern.requires.length || extern.ensures.length ? `whose contract is the axiom ${extern.flat}_spec` : "with no contract";
+            // lsc writes a call to an opaque as a plain Lean term, so its //@ requires is only a hypothesis of the axiom, which a
+            // proof never has to discharge where the file calls it: whatever the call passes, the proof holds of it.
+            const unchecked = extern.requires.length ? `; lsc ${lscPin.version} never checks its requires (${extern.requires.join("; ")}) where this file calls it: each call is a plain Lean term of the opaque, and the requires only a hypothesis of ${extern.flat}_spec, which no proof has to discharge` : "";
             if (at.length) {
-                sites.push({ label: `//@ extern ${extern.qualified} (lsc's opaque ${extern.flat}, ${contract}; ${assumesPure})`, source, anchors: at });
+                sites.push({ label: `//@ extern ${extern.qualified} (lsc's opaque ${extern.flat}, ${contract}; ${assumesPure}${unchecked})`, source, anchors: at });
                 continue;
             }
             // Not an //@ extern: a function imported from another file, which the code calls. It is proved only when the file
@@ -15867,9 +15872,12 @@ async function lemmascriptTrust(options) {
                 fail(`IMPORT     ${show(bound?.via ?? file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input)}${through}, but lsc's axiom ${extern.flat}_spec here states ${clauses(extern)}, and ${show(input)} proves ${clauses(own)}: lsc read the function from another import than the gate did, so the proof there doesn't cover the axiom here. Import the function under one name from one module everywhere the file reaches`);
             else if (mismatch.differs.length)
                 fail(`IMPORT     ${show(bound?.via ?? file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input)}${through}, ${mismatch.differs.join(", ")}: lsc's opaque ${extern.flat} here takes the types the call declares, and its axiom ${extern.flat}_spec holds for every value of them, so unless lsc shows they are the definition's, it can prove what the proof there never covered. ${mismatch.typed ? "Drop the //@ type line and state the bound as a //@ requires, or don't import the function" : "Declare the function's parameters and result alike in both files, with no destructured parameter and no alias lsc types otherwise, or don't import the function"}`);
-            else if (proved)
-                lines.push(`proven     ${extern.qualified}  imported from ${show(input)}${through}, which this gate checks too`);
             else {
+                if (proved)
+                    lines.push(`proven     ${extern.qualified}  imported from ${show(input)}${through}, which this gate checks too`);
+                // A proved import whose requires lsc never checks at the calls still carries that assumption (#746).
+                if (proved && !unchecked)
+                    continue;
                 // One import carries one assumption: a core's import of an unproved function, which its test's Lean declares too,
                 // is counted once for both files, so its one TRUSTED comment carries it.
                 // Counted once only for the same import line, extern, declaration and contract: two imports on one line, or two
@@ -15879,7 +15887,8 @@ async function lemmascriptTrust(options) {
                     continue;
                 if (carriedAt !== undefined)
                     carried.add(carriedAt);
-                sites.push({ label: `imported ${extern.qualified}${through}, ${which} (lsc's opaque ${extern.flat}, ${contract}; ${assumesPure})`, ...bound?.anchor === undefined ? {} : { source: bound.anchor.source }, anchors: binding === undefined ? [] : [binding.line] });
+                const label = proved ? `imported ${extern.qualified}${through}, which ${show(input)} proves (lsc's opaque ${extern.flat}, ${contract}${unchecked})` : `imported ${extern.qualified}${through}, ${which} (lsc's opaque ${extern.flat}, ${contract}; ${assumesPure}${unchecked})`;
+                sites.push({ label, ...bound?.anchor === undefined ? {} : { source: bound.anchor.source }, anchors: binding === undefined ? [] : [binding.line] });
             }
         }
     }

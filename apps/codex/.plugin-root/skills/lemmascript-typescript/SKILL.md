@@ -181,7 +181,9 @@ but Lean's three and the `<f>_spec` lsc writes for an extern, and none that is `
 extern `lsc` assumes is an `//@ extern` or an import carrying its own TRUSTED comment, unless it is imported from a file the
 gate also checks (a call into a file of the repository it doesn't check is refused whatever comment or `//@ extern` it
 has), in one project with it, which proves it there over the types the importing file's Lean gives it, under
-a contract that names only its parameters, with no TRUSTED comment anywhere else; and no file outside the tests imports a
+a contract that names only its parameters, with no TRUSTED comment anywhere else; an extern with a `//@ requires` carries
+its TRUSTED comment even then, saying why each call meets it, since `lsc` writes the call as a plain Lean term and never checks
+the requires there; and no file outside the tests imports a
 test file that holds a refuted SPOT, as TypeScript, the one `lsc` reads with, resolves the imports, re-exports,
 `import()`s and `require`s of every tracked script. The gate is justified only on evidence. Each function, each refuted
 SPOT and each file's audit is something it must check, and only Lean's own output covers one. A file it can't read, or

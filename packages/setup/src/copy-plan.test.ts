@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+// TRUSTED: recordEntries's requires (no two found entries share a name): every call, refuted ones too, passes a literal list whose names all differ, and the proof applies recordEntries_spec with that shown by decide in recordFound_distinct.
+// TRUSTED: planRemoval's requires (no two found entries share a name): every call, refuted ones too, passes a literal list whose names all differ, and the proof applies planRemoval_spec with that shown by decide in planFound_distinct.
 import { type Entry, planRemoval, type RemovalPlan, recordEntries, removable } from "./copy-plan.ts";
 
 // pdd_spot: the record lists a read file with its SHA-256 and a link with its target, and nothing else.
