@@ -11764,6 +11764,9 @@ const spawnRun = (argv, cwd, env) => new Promise(done => {
     const child = spawnProgram(file, argv.slice(1), { cwd, env: env ?? process.env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
+    // One decoder per stream, so a character split between two chunks stays whole.
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
     child.stdout.on("data", chunk => { stdout += String(chunk); });
     child.stderr.on("data", chunk => { stderr += String(chunk); });
     child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));
@@ -22371,6 +22374,9 @@ const run = (argv, cwd, env) => new Promise(done => {
     const child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
+    // One decoder per stream, so a character split between two chunks stays whole.
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
     child.stdout.on("data", chunk => { stdout += String(chunk); });
     child.stderr.on("data", chunk => { stderr += String(chunk); });
     child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));
@@ -22922,6 +22928,9 @@ const runIn = (argv, cwd, env = {}) => new Promise(done => {
     const child = spawnProgram(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
+    // One decoder per stream, so a character split between two chunks stays whole.
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
     child.stdout.on("data", chunk => { stdout += String(chunk); });
     child.stderr.on("data", chunk => { stderr += String(chunk); });
     child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));

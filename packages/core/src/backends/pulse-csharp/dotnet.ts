@@ -47,6 +47,9 @@ const run = (argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv): Prom
     const child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
+    // One decoder per stream, so a character split between two chunks stays whole.
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
     child.stdout.on("data", chunk => { stdout += String(chunk); });
     child.stderr.on("data", chunk => { stderr += String(chunk); });
     child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));
