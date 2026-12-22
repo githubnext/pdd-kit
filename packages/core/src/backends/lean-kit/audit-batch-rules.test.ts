@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+// TRUSTED: batchLineKind's requires (as many keys as shapes): each of its two calls passes two literal arrays of the same length, 2 and 1.
 import { batchCredited, batchLineKind, endStep, frameStep, knownRequest, sharesProcess } from "./audit-batch-rules.ts";
 
 // pdd_spot: A source file and its SPOT file, whose proofs one Lake package builds, are audited in one process.
