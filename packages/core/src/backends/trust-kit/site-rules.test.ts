@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+// TRUSTED: anchorIndex's requires (trusted.length >= 1): every call passes a literal array of one to three numbers, and the proofs apply anchorIndex_spec with that shown by decide
+// TRUSTED: siteStanding's requires (index >= 0): each SPOT passes a literal index of 0 or 1, and the proofs leave it to grind; the one other call, in a node test, passes only numbers its filter keeps as n >= 0
 import {
   anchorIndex, commentOnlyLine, isSpace, isTrustedText, quotedEnd, siteOrder, siteStanding, skipSpaces, spaceChars,
   spotAdjacentQuotes, spotBacktickSpansLines, spotBlankLine, spotBlockFromFileStart, spotBlockOverComments, spotCodeLine,

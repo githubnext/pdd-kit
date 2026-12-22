@@ -843,12 +843,13 @@ method spanPlain (text : String) (r : CRead) (p : Nat) (lineStart : Bool) (prev 
       let _t46 ← delimiterEndFrom text r contentsStart contentsStart
       let delimiterEnd := _t46
       let valid := JSString.slice text delimiterEnd (delimiterEnd + 1) = "("
-      let close := if valid then ")" ++ JSString.slice text contentsStart delimiterEnd ++ "\"" else "\""
+      let closeHead := if valid then ")" ++ JSString.slice text contentsStart delimiterEnd else ""
+      let close := closeHead ++ "\""
       let _t47 ← findText text close (if valid then delimiterEnd else contentsStart)
       let closing := _t47
       let rawEnd := if closing ≥ text.length then text.length else closing + close.length
       let _t48 ← splicesRun text r rawEnd
-      return { «end» := rawEnd + _t48, «from» := contentsStart, «to» := if closing ≥ text.length then text.length else rawEnd - 1, comment := false, lineComment := false, lineStart := false }
+      return { «end» := rawEnd + _t48, «from» := contentsStart, «to» := if closing ≥ text.length then text.length else closing + closeHead.length, comment := false, lineComment := false, lineStart := false }
     if kind = 5 then
       let _t49 ← logicalChar text r p
       let quote := _t49
@@ -971,13 +972,14 @@ method readCText (text : String) (r : CRead) returns (res : CMasks)
       invariant invariant_1: (p ≤ text.length : Prop)
       invariant invariant_2: (starts.size + (Pure.commentsFrom text r p tokenEnd next lineStart prev).size = (Pure.readComments text r).size : Prop)
       invariant invariant_3: (∀ i : Nat, i < starts.size → starts[i]! = (Pure.readComments text r)[i]! : Prop)
-      invariant invariant_4: (∀ i : Nat, i < (Pure.commentsFrom text r p tokenEnd next lineStart prev).size → (Pure.commentsFrom text r p tokenEnd next lineStart prev)[i]! = (Pure.readComments text r)[starts.size + i]! : Prop)
+      invariant invariant_4: (Pure.commentsFrom text r p tokenEnd next lineStart prev = (Pure.readComments text r).extract starts.size (Pure.readComments text r).size : Prop)
       invariant invariant_5: (codeDone ++ (String.intercalate "" codeParts.toList) ++ Pure.maskFrom text r false p tokenEnd next lineStart prev «from» «to» comment = Pure.readMask text r false : Prop)
       invariant invariant_6: (plainDone ++ (String.intercalate "" plainParts.toList) ++ Pure.maskFrom text r true p tokenEnd next lineStart prev «from» «to» comment = Pure.readMask text r true : Prop)
       invariant invariant_7: (∀ i : Nat, i < starts.size → starts[i]! < p : Prop)
       invariant invariant_8: (ends.size = starts.size : Prop)
       invariant invariant_9: (∀ i : Nat, i < ends.size → ends[i]! = Pure.lineEndFrom text r (Pure.readComments text r)[i]! (Pure.readComments text r)[i]! : Prop)
       invariant invariant_10: (∀ i : Nat, ∀ j : Nat, i < j → j < starts.size → starts[i]! < starts[j]! : Prop)
+      invariant invariant_11: (starts.size ≤ (Pure.readComments text r).size : Prop)
       decreasing text.length - p
     do
       let ch := JSString.slice text p (p + 1)

@@ -621,15 +621,38 @@ prove_correct spanAt by
 
 namespace CRules
 
+theorem extract_head (whole rest' : Array Nat) (k x : Nat) (h : #[x] ++ rest' = whole.extract k whole.size) :
+    k < whole.size ∧ whole[k]! = x ∧ rest' = whole.extract (k + 1) whole.size := by
+  have hs := congrArg Array.size h
+  simp only [Array.size_append, List.size_toArray, List.length_cons, List.length_nil, Array.size_extract, Nat.min_self] at hs
+  have hk : k < whole.size := by omega
+  refine ⟨hk, ?_, ?_⟩
+  · have h0 : (#[x] ++ rest')[0]! = (whole.extract k whole.size)[0]! := by rw [h]
+    rw [getElem!_pos (#[x] ++ rest') 0 (by simp), getElem!_pos (whole.extract k whole.size) 0 (by simp; omega)] at h0
+    rw [getElem!_pos whole k hk]
+    simp [Array.getElem_extract] at h0
+    exact h0.symm
+  · apply Array.ext
+    · simp only [Array.size_extract, Nat.min_self]; omega
+    · intro i h1 h2
+      have hi : (#[x] ++ rest')[i + 1]! = (whole.extract k whole.size)[i + 1]! := by rw [h]
+      rw [getElem!_pos (#[x] ++ rest') (i + 1) (by simp; omega), getElem!_pos (whole.extract k whole.size) (i + 1) (by simp; omega)] at hi
+      simp [Array.getElem_extract, Array.getElem_append_right] at hi ⊢
+      rw [hi]
+      congr 1
+      omega
+
 theorem starts_push (acc : Array Int) (rest rest' whole : Array Nat) (x : Nat) (h : rest = #[x] ++ rest')
     (h3 : acc.size + rest.size = whole.size)
     (h4 : ∀ i < acc.size, acc[i]! = ((whole[i]! : Nat) : Int))
-    (h5 : ∀ i < rest.size, rest[i]! = whole[acc.size + i]!) :
+    (h5 : rest = whole.extract acc.size whole.size) :
     (acc.push (x : Int)).size + rest'.size = whole.size ∧
     (∀ i < (acc.push (x : Int)).size, (acc.push (x : Int))[i]! = ((whole[i]! : Nat) : Int)) ∧
-    (∀ i < rest'.size, rest'[i]! = whole[(acc.push (x : Int)).size + i]!) := by
+    rest' = whole.extract (acc.push (x : Int)).size whole.size ∧
+    (acc.push (x : Int)).size ≤ whole.size := by
+  obtain ⟨hk, hx, hr⟩ := extract_head whole rest' acc.size x (h ▸ h5)
   subst h
-  refine ⟨?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_⟩
   · simp only [Array.size_append, List.size_toArray, List.length_cons, List.length_nil] at h3
     simp only [Array.size_push]; omega
   · intro i hi
@@ -639,15 +662,10 @@ theorem starts_push (acc : Array Int) (rest rest' whole : Array Nat) (x : Nat) (
       exact h4 i hlt
     · have hi' : i = acc.size := by omega
       subst hi'
-      have := h5 0 (by simp)
-      simp only [Nat.add_zero] at this
-      rw [← this]
+      rw [hx]
       simp
-  · intro i hi
-    have := h5 (i + 1) (by simp; omega)
-    rw [Array.size_push, show acc.size + 1 + i = acc.size + (i + 1) by omega, ← this]
-    rw [getElem!_pos _ (i + 1) (by simp; omega), getElem!_pos rest' i hi]
-    simp [Array.getElem_append_right]
+  · rw [Array.size_push]; exact hr
+  · simp only [Array.size_push]; omega
 
 theorem cspan_line_end (text : String) (r : CRead) (p : Nat) (ls : Bool) (pw : Nat)
     (h : (Pure.cSpan text r p ls pw).lineComment = true) :
@@ -732,6 +750,8 @@ prove_correct readCText by
   all_goals (try simp only [String.append_assoc] at *)
   all_goals (try simp only [NatCast.natCast, Int.ofNat_eq_natCast] at *)
   all_goals first
+    -- a step that records no comment keeps the count of those recorded
+    | (with_reducible exact invariant_11)
     -- the end: every character read
     | (have hend : text.length ≤ p := by omega
        have hc : Pure.commentsFrom text r p tokenEnd next lineStart prev = #[] := by
@@ -783,7 +803,8 @@ prove_correct readCText by
             first
               | exact hp.1
               | exact hp.2.1
-              | exact hp.2.2)
+              | exact hp.2.2.1
+              | exact hp.2.2.2)
          | (simp [if_cond_2] at hs
             first
               | (rw [← hs]; done)
@@ -798,10 +819,8 @@ prove_correct readCText by
               subst hi'
               have hlast : (ends.push (Pure.cSpan text r p lineStart prev).«end»)[ends.size]! = (Pure.cSpan text r p lineStart prev).«end» := by simp
               rw [hlast, CRules.cspan_line_end text r p lineStart prev if_cond_2, invariant_8]
-              have h0 := invariant_4 0 (by rw [hs]; simp)
-              rw [hs] at h0
-              simp at h0
-              rw [← h0]))
+              rw [hs] at invariant_4
+              rw [(CRules.extract_head _ _ _ _ invariant_4).2.1]))
 
 prove_correct agreeMask by
   velvet_vcgen [agreeMask] with (expose_names; try finish)

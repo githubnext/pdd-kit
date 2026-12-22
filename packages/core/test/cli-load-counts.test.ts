@@ -30,7 +30,7 @@ const ceilings = {
   "progress status-line claude, setup recorded": 69,
   "progress show": 42,
   "progress record": 42,
-  "plan check": 1006,
+  "plan check": 1007,
 };
 
 test("the load counter counts each file a process loads once, TypeScript included, and leaves its output alone", () => {

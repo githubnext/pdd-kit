@@ -26,9 +26,10 @@ export const trustGateEntry = "backends/trust-kit/main.js";
 /**
  * One module from the JavaScript the compiler emitted, keyed by path relative to src/ with `/`: the modules `entry`
  * imports, however deep, each wrapped in a function whose result holds its exports, after every module it imports, and
- * the entry's exports bound as `trustGateModule`, which the file exports, so it is a module of its own. It stops on an
- * import that is neither a Node module nor an emitted file, and on a name one scope of the result declares twice
- * (`refuseRedeclared`), and reads `\r\n` as `\n`, as a compiler on Windows writes it.
+ * the entry's exports bound as `trustGateModule`, which the file exports, so it is a module of its own. A JSON module
+ * imported `with { type: "json" }` is carried as its text, which must parse as JSON. It stops on an import that is
+ * neither a Node module nor an emitted file, and on a name one scope of the result declares twice (`refuseRedeclared`),
+ * and reads `\r\n` as `\n`, as a compiler on Windows writes it.
  */
 export function bundleEmitted(emitted: ReadonlyMap<string, string>, entry: string = trustGateEntry): string {
   const order: string[] = [];
@@ -46,7 +47,14 @@ export function bundleEmitted(emitted: ReadonlyMap<string, string>, entry: strin
     for (const line of text.replace(/\r\n/g, "\n").split("\n")) {
       const node = /^import \{ (.+) \} from "(node:[a-z_/]+)";$/.exec(line);
       const local = /^import \{ (.+) \} from "(\.{1,2}\/[^"]+\.m?js)";$/.exec(line);
-      if (node) for (const binding of node[1]!.split(", ")) nodeImports.set(node[2]!, (nodeImports.get(node[2]!) ?? new Set()).add(binding));
+      const json = /^import ([\w$]+) from "(\.{1,2}\/[^"]+\.json)" with \{ type: "json" \};$/.exec(line);
+      if (json) {
+        const target = posix.normalize(posix.join(posix.dirname(path), json[2]!));
+        const data = emitted.get(target);
+        if (data === undefined) throw new Error(`${printedPath(target)} wasn't emitted`);
+        JSON.parse(data);
+        lines.push(`const ${json[1]} = ${data.replace(/\r\n/g, "\n").trimEnd()};`);
+      } else if (node) for (const binding of node[1]!.split(", ")) nodeImports.set(node[2]!, (nodeImports.get(node[2]!) ?? new Set()).add(binding));
       else if (local) {
         const target = posix.normalize(posix.join(posix.dirname(path), local[2]!));
         visit(target);
@@ -108,7 +116,7 @@ export async function emittedTrustGateBody(): Promise<string> {
   try {
     await promisify(execFile)(process.execPath, [join(dirname(createRequire(import.meta.url).resolve("typescript/package.json")), "bin", "tsc"),
       "--ignoreConfig", "--allowJs", "--noEmit", "false", "--outDir", out, "--rootDir", join(repository, "src"), "--module", "nodenext", "--target", "es2022", "--types", "node", "--newLine", "lf",
-      "--allowImportingTsExtensions", "--rewriteRelativeImportExtensions", "--verbatimModuleSyntax", "--strict", "--noUncheckedIndexedAccess", "--skipLibCheck",
+      "--allowImportingTsExtensions", "--rewriteRelativeImportExtensions", "--resolveJsonModule", "--verbatimModuleSyntax", "--strict", "--noUncheckedIndexedAccess", "--skipLibCheck",
       join(repository, "src", ...trustGateEntry.replace(/\.js$/, ".ts").split("/")),
       join(repository, "src", "backends", "lemmascript", "array-receiver.mjs"),
     ], { cwd: repository });

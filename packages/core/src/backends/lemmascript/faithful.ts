@@ -33,16 +33,17 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { clauseEvidenceProblems, clauseProblems, faithfulAssumptions, faithfulProblems, type FaithfulAssumption, type FaithfulSubset } from "./faithful.mjs";
+import subset from "./faithful-subset.json" with { type: "json" };
 import { lscHome } from "./lsc-package.ts";
-import { lscPin, runLsc, type lscExtract } from "./lsc.ts";
+import type { LscReport } from "./lsc.ts";
 import type { LscRunner } from "./lsc-gen.ts";
 import { lscMorph, lscProgram, type Morph } from "./mutations.ts";
+import { lscPin } from "./pins.ts";
 
-/** faithful-subset.json, read once. */
-export const faithfulSubset: FaithfulSubset = JSON.parse(readFileSync(fileURLToPath(new URL("faithful-subset.json", import.meta.url)), "utf8")) as FaithfulSubset;
+/** faithful-subset.json, imported so the committed trust gate carries it. */
+export const faithfulSubset: FaithfulSubset = subset as FaithfulSubset;
 
 /**
  * lsc's program for `path` (`lscProgram`) as the faithful subset reads its types: with strictNullChecks on, whatever the
@@ -77,9 +78,9 @@ export function faithfulProblemsIn(file: string, folder = lscHome()): { line?: n
  * IR of it can't be read, so nothing was checked. `file` is a path from `root`, where lsc runs. `extracted` is what lsc
  * extract read from it, which the caller has already run, and every function and clause in it must be in the typed IR
  * too; without it, only the typed IR is read, as CI's clause check reads it. A file with no `//@` line has no clause to
- * read, and lsc isn't run for it. `lsc` runs the pinned lsc in `root`.
+ * read, and lsc isn't run for it. `lsc` runs the pinned lsc in `root`: `runLsc` (lsc.ts), or the trust gate's own runner.
  */
-export async function faithfulClauseProblemsIn(file: string, root: string, extracted: Awaited<ReturnType<typeof lscExtract>> | undefined, signal: AbortSignal, lsc: LscRunner = args => runLsc(args, root, signal)): Promise<{ line?: number; detail: string; unread?: true }[]> {
+export async function faithfulClauseProblemsIn(file: string, root: string, extracted: { report: LscReport } | { problem: string } | undefined, lsc: LscRunner): Promise<{ line?: number; detail: string; unread?: true }[]> {
   let source: string;
   try {
     source = readFileSync(resolve(root, file), "utf8");

@@ -128,10 +128,11 @@ def splicesFrom (text : String) (r : CRead) (p : Nat) (left : Nat) : Offset :=
     if left > 0 then
       1 + splicesFrom text r (p + 1) (left - 1)
     else
-      if spliceLength text r p = 0 then
+      let splice := spliceLength text r p
+      if splice = 0 then
         0
       else
-        1 + splicesFrom text r (p + 1) (spliceLength text r p - 1)
+        1 + splicesFrom text r (p + 1) (splice - 1)
 termination_by text.length - p
 
 def trigraphAt (text : String) (r : CRead) (p : Nat) : Bool :=
@@ -383,10 +384,11 @@ def plainSpan (text : String) (r : CRead) (p : Nat) (lineStart : Bool) (prev : P
               let contentsStart := rawQuoteAt text r p + 1
               let delimiterEnd := delimiterEndFrom text r contentsStart contentsStart
               let valid := JSString.slice text delimiterEnd (delimiterEnd + 1) = "("
-              let close := if valid then ")" ++ JSString.slice text contentsStart delimiterEnd ++ "\"" else "\""
+              let closeHead := if valid then ")" ++ JSString.slice text contentsStart delimiterEnd else ""
+              let close := closeHead ++ "\""
               let closing := findFrom text close (if valid then delimiterEnd else contentsStart)
               let rawEnd := if closing ≥ text.length then text.length else closing + close.length
-              { «end» := rawEnd + splicesFrom text r rawEnd 0, «from» := contentsStart, «to» := if closing ≥ text.length then text.length else rawEnd - 1, comment := false, lineComment := false, lineStart := false }
+              { «end» := rawEnd + splicesFrom text r rawEnd 0, «from» := contentsStart, «to» := if closing ≥ text.length then text.length else closing + closeHead.length, comment := false, lineComment := false, lineStart := false }
             else
               if kind = 5 then
                 let quote := logicalChar text r p
@@ -423,9 +425,9 @@ def cSpan (text : String) (r : CRead) (p : Nat) (lineStart : Bool) (prev : Prev)
   let p1 := logicalNext text r p
   if lineStart ∧ (c = "#" ∨ c = "%" ∧ logicalChar text r p1 = ":") then
     let name := if c = "#" then p1 else logicalNext text r p1
-    let directiveEnd_2 := directiveEndFrom text r name name name 0
-    let stopped := directiveEnd_2 < text.length ∧ logicalChar text r directiveEnd_2 ≠ "\n"
-    { «end» := if stopped then text.length else directiveEnd_2, «from» := p, «to» := if stopped then p else directiveEnd_2, comment := false, lineComment := false, lineStart := false }
+    let directiveEndAt := directiveEndFrom text r name name name 0
+    let stopped := directiveEndAt < text.length ∧ logicalChar text r directiveEndAt ≠ "\n"
+    { «end» := if stopped then text.length else directiveEndAt, «from» := p, «to» := if stopped then p else directiveEndAt, comment := false, lineComment := false, lineStart := false }
   else
     plainSpan text r p lineStart prev
 

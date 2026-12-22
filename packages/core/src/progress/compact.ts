@@ -10,6 +10,8 @@
  * The label is built here too, from the station's short name and the checklist's words, by pure functions the
  * drawing's own definition calls: a loop or a call into another file would keep lsc from writing it as one.
  */
+// TRUSTED: hookRows's requires (as many texts as counts): compactDrawing's call and its ensures pass redone and redoneTexts, which its own requires makes 8 long each, and its proof applies hookRows_spec with that shown by omega.
+// TRUSTED: stagesShown's requires (pitch >= 2, 0 <= runStage <= 2): compactDrawing's call and its ensures pass pitchFor(width), which pitchFor ensures is at least 2, and stageOf of the run's station, which stageOf ensures is 0, 1 or 2, and its proof applies stagesShown_spec with them shown by omega and stage_bounds.
 import { compactColumn, hookGlyph, hookRowCount, hookRows, lineGlyph, lineMarkOf, pitchFor, runStation, stageOf, stagesShown } from "./compact-rules.ts";
 import { milestoneShortName } from "./marks.ts";
 

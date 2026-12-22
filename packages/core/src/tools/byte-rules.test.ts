@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+// TRUSTED: byteWindow's requires (length >= 0): every call passes a literal length of 10n or 0n, and the proofs apply byteWindow_spec with that shown by decide
+// TRUSTED: byteSpan's requires (length >= 0): every call passes a literal length of 10n or 0n, and the proofs apply byteSpan_spec with that shown by decide
 import { blankedBytes, byteSpan, byteWindow, compareBytes, type ByteWindow } from "./byte-rules.ts";
 
 // pdd_spot: a window inside the file takes exactly the bytes it names.

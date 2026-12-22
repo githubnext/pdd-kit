@@ -240,21 +240,21 @@ export function spotKeepsOtherVariable(): boolean {
 //@ ensures \result === false
 export function spotDropsOverride(): boolean {
   const kept = keptVariables(["HOME", "LEAN_CC"]);
-  return kept[1]!;
+  return kept.length > 1 ? kept[1]! : true;
 }
 
 // pdd_spot: an inherited ELAN_TOOLCHAIN is dropped.
 //@ ensures \result === false
 export function spotDropsToolchainVariable(): boolean {
   const kept = keptVariables(["ELAN_TOOLCHAIN"]);
-  return kept[0]!;
+  return kept.length > 0 ? kept[0]! : true;
 }
 
 // pdd_spot: an inherited PATH is dropped, since the toolchain's own PATH replaces it.
 //@ ensures \result === false
 export function spotDropsPath(): boolean {
   const kept = keptVariables(["PATH"]);
-  return kept[0]!;
+  return kept.length > 0 ? kept[0]! : true;
 }
 
 // pdd_spot: a name that only starts with one Lake reads is kept.
@@ -297,7 +297,8 @@ export function spotOverrideLeanOff(): string {
 // pdd_spot: ELAN is empty, so Lake starts no elan.
 //@ ensures \result === ""
 export function spotElanEmpty(): string {
-  return pinnedSettings("PATH", "/usr/bin", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false)[6]!.value;
+  const settings = pinnedSettings("PATH", "/usr/bin", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false);
+  return settings.length > 6 ? settings[6]!.value : "none";
 }
 
 // pdd_spot: the first spelling of PATH is the one whose value PATH keeps.

@@ -20,7 +20,11 @@
  *   which proves it there (a function it defines: an extern there is an assumption, not a proof); and any TRUSTED
  *   comment that sits on no `//@ extern`;
  * - such an import whose definition gives a parameter or the result another type than the importing file's opaque (a
- *   `//@ type` line, as `nat` for a `number`), whose axiom then holds for values the proof never covered.
+ *   `//@ type` line, as `nat` for a `number`), whose axiom then holds for values the proof never covered;
+ * - an extern with a `//@ requires` that carries no TRUSTED comment, even one a checked file proves: lsc writes each call
+ *   as a plain Lean term, so the requires is only a hypothesis of `<f>_spec`, which no proof has to show a call meets;
+ * - a node or a `//@` clause read of a file outside the faithful subset (faithful.ts), as report and CI's clause check
+ *   read them, and a file whose clauses can't be read.
  *
  * The account is a ledger's (src/trust/ledger.ts): each file is a source; each function lsc extracts, each refuted SPOT
  * and Lean's audit of each file's modules is an obligation (`lemmascriptObligations`), whose evidence is Lean's own
@@ -44,7 +48,7 @@ import { blockTop, matchTrusted, readSourceText, writtenText, type Site, type So
 import { pinnedLeanEnvironment } from "../lean-kit/elan.ts";
 import { leanCommandsSource, leanHelpers, type LeanHelpers } from "../lean-kit/helpers.ts";
 import { readLeanCommands, type ByteRange, type LeanCommand, type LeanHeader } from "../../readers/lean-commands.ts";
-import { commandProgram, notOnPath, resolveProgram, spawnProgram } from "../../program-launch.ts";
+import { resolveProgram, runCommand, type CommandResult } from "../../program-launch.ts";
 import { leavesFolder } from "../../leaves-folder.ts";
 import { TrustLedger } from "../../trust/ledger.ts";
 import { realPathAsStored, shownPath } from "../../workflows/lib/repository-paths.ts";
@@ -55,25 +59,16 @@ import type { LscReport } from "./lsc.ts";
 import { lscReason } from "./lsc-gen.ts";
 import { lscHome, lscPackage } from "./lsc-package.ts";
 import { lscPin } from "./pins.ts";
+import { faithfulClauseProblemsIn, faithfulProblemsIn } from "./faithful.ts";
 import { soundnessProblems, type SoundnessLsc, type SoundnessProblem } from "./soundness.ts";
 import { printedTail } from "../../workflows/lib/printed-path.ts";
 
-export type RunResult = { code: number | null; stdout: string; stderr: string };
+export type RunResult = CommandResult;
 /** Runs `argv` in `cwd` and gives back how it ended and what it printed; a program that can't start ends with code null. */
 export type Run = (argv: readonly string[], cwd: string, env?: NodeJS.ProcessEnv) => Promise<RunResult>;
 
 /** Node's own process runner, as the committed trust gate has it. */
-export const spawnRun: Run = (argv, cwd, env) => new Promise(done => {
-  const file = commandProgram(argv[0]!, cwd, env ?? process.env);
-  if (file === undefined) return done({ code: null, stdout: "", stderr: notOnPath(argv[0]!) });
-  const child = spawnProgram(file, argv.slice(1), { cwd, env: env ?? process.env, stdio: ["ignore", "pipe", "pipe"] });
-  let stdout = "";
-  let stderr = "";
-  child.stdout.on("data", chunk => { stdout += String(chunk); });
-  child.stderr.on("data", chunk => { stderr += String(chunk); });
-  child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));
-  child.on("close", code => done({ code, stdout, stderr }));
-});
+export const spawnRun: Run = (argv, cwd, env) => runCommand(argv, cwd, env ?? process.env);
 
 /**
  * A function's or an extern's signature in lsc's report: its parameters, each with its name and the Lean type lsc gives
@@ -1055,6 +1050,17 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
         if (!seen.has(line)) { seen.add(line); fail(line); }
       }
     }
+    // The faithful subset (faithful.ts), on every file this gate credits, its code and its //@ clauses, as report and
+    // CI's clause check read them: a node or clause read outside it is one lsc's Lean computes otherwise than Node, so
+    // a proof can hold what the TypeScript falsifies. A file whose clauses can't be read is unchecked, never passed.
+    for (const file of files) {
+      const at = (line: number | undefined) => `${show(file)}${line === undefined ? "" : `:${line}`}`;
+      for (const problem of faithfulProblemsIn(file)) fail(`UNFAITHFUL ${at(problem.line)}  ${problem.detail}`);
+      for (const problem of await faithfulClauseProblemsIn(file, root, { report: reports.get(file)! }, asked.run)) {
+        if (problem.unread) lines.push(ledger.incomplete(`PROBLEM    ${at(problem.line)}  ${problem.detail}`));
+        else fail(`UNFAITHFUL ${at(problem.line)}  ${problem.detail}`);
+      }
+    }
   }
 
   /** The refuted SPOTs of each test file that holds one, which nothing outside the tests may import. */
@@ -1091,7 +1097,10 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     for (const extern of report.externs) {
       const at = placed.filter(site => site.name === extern.qualified).map(site => site.line);
       const contract = extern.requires.length || extern.ensures.length ? `whose contract is the axiom ${extern.flat}_spec` : "with no contract";
-      if (at.length) { sites.push({ label: `//@ extern ${extern.qualified} (lsc's opaque ${extern.flat}, ${contract}; ${assumesPure})`, source, anchors: at }); continue; }
+      // lsc writes a call to an opaque as a plain Lean term, so its //@ requires is only a hypothesis of the axiom, which a
+      // proof never has to discharge where the file calls it: whatever the call passes, the proof holds of it.
+      const unchecked = extern.requires.length ? `; lsc ${lscPin.version} never checks its requires (${extern.requires.join("; ")}) where this file calls it: each call is a plain Lean term of the opaque, and the requires only a hypothesis of ${extern.flat}_spec, which no proof has to discharge` : "";
+      if (at.length) { sites.push({ label: `//@ extern ${extern.qualified} (lsc's opaque ${extern.flat}, ${contract}; ${assumesPure}${unchecked})`, source, anchors: at }); continue; }
       // Not an //@ extern: a function imported from another file, which the code calls. It is proved only when the file
       // it comes from is one this gate checks and lsc reads the function there; otherwise lsc assumes it, an opaque
       // function (deterministic and pure) and any contract an axiom, and the import carries its TRUSTED comment.
@@ -1168,8 +1177,10 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       const clauses = (contract: { requires: string[]; ensures: string[] }) => [...contract.requires.map(clause => `requires ${clause}`), ...contract.ensures.map(clause => `ensures ${clause}`)].join("; ") || "no contract";
       if (!sameContract) fail(`IMPORT     ${show(bound?.via ?? file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input!)}${through}, but lsc's axiom ${extern.flat}_spec here states ${clauses(extern)}, and ${show(input!)} proves ${clauses(own!)}: lsc read the function from another import than the gate did, so the proof there doesn't cover the axiom here. Import the function under one name from one module everywhere the file reaches`);
       else if (mismatch.differs.length) fail(`IMPORT     ${show(bound?.via ?? file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input!)}${through}, ${mismatch.differs.join(", ")}: lsc's opaque ${extern.flat} here takes the types the call declares, and its axiom ${extern.flat}_spec holds for every value of them, so unless lsc shows they are the definition's, it can prove what the proof there never covered. ${mismatch.typed ? "Drop the //@ type line and state the bound as a //@ requires, or don't import the function" : "Declare the function's parameters and result alike in both files, with no destructured parameter and no alias lsc types otherwise, or don't import the function"}`);
-      else if (proved) lines.push(`proven     ${extern.qualified}  imported from ${show(input!)}${through}, which this gate checks too`);
       else {
+        if (proved) lines.push(`proven     ${extern.qualified}  imported from ${show(input!)}${through}, which this gate checks too`);
+        // A proved import whose requires lsc never checks at the calls still carries that assumption (#746).
+        if (proved && !unchecked) continue;
         // One import carries one assumption: a core's import of an unproved function, which its test's Lean declares too,
         // is counted once for both files, so its one TRUSTED comment carries it.
         // Counted once only for the same import line, extern, declaration and contract: two imports on one line, or two
@@ -1177,7 +1188,8 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
         const carriedAt = bound?.anchor === undefined ? undefined : JSON.stringify([bound.via, bound.anchor.line, extern.qualified, bound.from, bound.at, extern.requires, extern.ensures]);
         if (carriedAt !== undefined && carried.has(carriedAt)) continue;
         if (carriedAt !== undefined) carried.add(carriedAt);
-        sites.push({ label: `imported ${extern.qualified}${through}, ${which} (lsc's opaque ${extern.flat}, ${contract}; ${assumesPure})`, ...bound?.anchor === undefined ? {} : { source: bound.anchor.source }, anchors: binding === undefined ? [] : [binding.line] });
+        const label = proved ? `imported ${extern.qualified}${through}, which ${show(input!)} proves (lsc's opaque ${extern.flat}, ${contract}${unchecked})` : `imported ${extern.qualified}${through}, ${which} (lsc's opaque ${extern.flat}, ${contract}; ${assumesPure}${unchecked})`;
+        sites.push({ label, ...bound?.anchor === undefined ? {} : { source: bound.anchor.source }, anchors: binding === undefined ? [] : [binding.line] });
       }
     }
   }

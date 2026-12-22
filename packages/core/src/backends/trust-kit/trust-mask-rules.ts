@@ -194,8 +194,8 @@ export function spanRule(text: string, k: number, cLike: boolean, csharp: boolea
   const kind = tokenKindRule(text, k, cLike, csharp, lineStart);
   if (kind <= 1) return { end: k + 1, from: k, to: k, comment: false, lineComment: false, lineStart: true };
   if (kind === 2) {
-    const lineEnd = lineEndRule(text, cLike, k);
-    return { end: lineEnd, from: k, to: lineEnd, comment: true, lineComment: true, lineStart: text.slice(lineEnd - 1, lineEnd) === "\n" };
+    const lineEndAt = lineEndRule(text, cLike, k);
+    return { end: lineEndAt, from: k, to: lineEndAt, comment: true, lineComment: true, lineStart: text.slice(lineEndAt - 1, lineEndAt) === "\n" };
   }
   if (kind === 3) {
     const close = findRule(text, "*/", k + 2);
@@ -208,22 +208,22 @@ export function spanRule(text: string, k: number, cLike: boolean, csharp: boolea
   }
   if (kind === 5) {
     const quotes = quoteRunRule(text, k);
-    const close = quotesFromRule(text, quotes, k + quotes);
-    const raw = close >= 0 ? close + quotes : text.length;
-    return { end: raw, from: k + 1, to: raw - 1, comment: false, lineComment: false, lineStart: text.slice(raw - 1, raw) === "\n" };
+    const rawClose = quotesFromRule(text, quotes, k + quotes);
+    const raw = rawClose >= 0 ? rawClose + quotes : text.length;
+    return { end: raw, from: k + 1, to: raw > 0 ? raw - 1 : -1, comment: false, lineComment: false, lineStart: text.slice(raw - 1, raw) === "\n" };
   }
   if (kind === 6) {
     const quoteAt = text.slice(k + 1, k + 2) === "\"" ? k + 1 : k + 2;
     const verbatim = verbatimEndRule(text, quoteAt + 1);
-    return { end: verbatim, from: quoteAt + 1, to: verbatim - 1, comment: false, lineComment: false, lineStart: text.slice(verbatim - 1, verbatim) === "\n" };
+    return { end: verbatim, from: quoteAt + 1, to: verbatim > 0 ? verbatim - 1 : -1, comment: false, lineComment: false, lineStart: text.slice(verbatim - 1, verbatim) === "\n" };
   }
   if (kind === 7) {
     const quoted = closeQuoteRule(text, text.slice(k, k + 1), k + 1);
-    return { end: quoted, from: k + 1, to: quoted - 1, comment: false, lineComment: false, lineStart: text.slice(quoted - 1, quoted) === "\n" };
+    return { end: quoted, from: k + 1, to: quoted > 0 ? quoted - 1 : -1, comment: false, lineComment: false, lineStart: text.slice(quoted - 1, quoted) === "\n" };
   }
   if (kind === 8) {
     const literal = charLiteralRule(text, k);
-    return { end: k + literal, from: k + 1, to: k + literal - 1, comment: false, lineComment: false, lineStart: text.slice(k + literal - 1, k + literal) === "\n" };
+    return { end: k + literal, from: k + 1, to: k + literal > 0 ? k + literal - 1 : -1, comment: false, lineComment: false, lineStart: text.slice(k + literal - 1, k + literal) === "\n" };
   }
   return { end: k + 1, from: k, to: k, comment: false, lineComment: false, lineStart: false };
 }
@@ -420,22 +420,22 @@ export function token(text: string, k: number, cLike: boolean, csharp: boolean, 
   }
   if (kind === 5) {
     const quotes = quoteRun(text, k);
-    const close = findQuotes(text, quotes, k + quotes);
-    const raw = close >= 0 ? close + quotes : text.length;
-    return { end: raw, from: k + 1, to: raw - 1, comment: false, lineComment: false, lineStart: text.slice(raw - 1, raw) === "\n" };
+    const rawClose = findQuotes(text, quotes, k + quotes);
+    const raw = rawClose >= 0 ? rawClose + quotes : text.length;
+    return { end: raw, from: k + 1, to: raw > 0 ? raw - 1 : -1, comment: false, lineComment: false, lineStart: text.slice(raw - 1, raw) === "\n" };
   }
   if (kind === 6) {
     const quoteAt = text.slice(k + 1, k + 2) === "\"" ? k + 1 : k + 2;
     const verbatim = verbatimEnd(text, quoteAt);
-    return { end: verbatim, from: quoteAt + 1, to: verbatim - 1, comment: false, lineComment: false, lineStart: text.slice(verbatim - 1, verbatim) === "\n" };
+    return { end: verbatim, from: quoteAt + 1, to: verbatim > 0 ? verbatim - 1 : -1, comment: false, lineComment: false, lineStart: text.slice(verbatim - 1, verbatim) === "\n" };
   }
   if (kind === 7) {
     const quoted = quoteEnd(text, k, text.slice(k, k + 1));
-    return { end: quoted, from: k + 1, to: quoted - 1, comment: false, lineComment: false, lineStart: text.slice(quoted - 1, quoted) === "\n" };
+    return { end: quoted, from: k + 1, to: quoted > 0 ? quoted - 1 : -1, comment: false, lineComment: false, lineStart: text.slice(quoted - 1, quoted) === "\n" };
   }
   if (kind === 8) {
     const literal = charLiteralRule(text, k);
-    return { end: k + literal, from: k + 1, to: k + literal - 1, comment: false, lineComment: false, lineStart: text.slice(k + literal - 1, k + literal) === "\n" };
+    return { end: k + literal, from: k + 1, to: k + literal > 0 ? k + literal - 1 : -1, comment: false, lineComment: false, lineStart: text.slice(k + literal - 1, k + literal) === "\n" };
   }
   return { end: k + 1, from: k, to: k, comment: false, lineComment: false, lineStart: false };
 }
@@ -491,8 +491,9 @@ export function maskText(text: string, cLike: boolean, csharp: boolean): Masked 
     //@ invariant (plainDone + plainParts.join("")) + uncommentedRule(text, cLike, csharp, k, tokenEnd, lineStart, comment) === uncommentedRule(text, cLike, csharp, 0, 0, true, false)
     //@ invariant starts.length + lineCommentsRule(text, cLike, csharp, k, tokenEnd, lineStart).length === lineCommentsRule(text, cLike, csharp, 0, 0, true).length
     //@ invariant forall(c: nat, c < starts.length ==> starts[c] === lineCommentsRule(text, cLike, csharp, 0, 0, true)[c])
-    //@ invariant forall(c: nat, c < lineCommentsRule(text, cLike, csharp, k, tokenEnd, lineStart).length ==> lineCommentsRule(text, cLike, csharp, k, tokenEnd, lineStart)[c] === lineCommentsRule(text, cLike, csharp, 0, 0, true)[starts.length + c])
+    //@ invariant lineCommentsRule(text, cLike, csharp, 0, 0, true).slice(starts.length) === lineCommentsRule(text, cLike, csharp, k, tokenEnd, lineStart)
     //@ invariant forall(c: nat, c < starts.length ==> (ends[c] === lineEndRule(text, cLike, lineCommentsRule(text, cLike, csharp, 0, 0, true)[c]) && lines[c] === 1 + newlinesBefore(text, cLike, lineCommentsRule(text, cLike, csharp, 0, 0, true)[c])))
+    //@ invariant starts.length <= lineCommentsRule(text, cLike, csharp, 0, 0, true).length
     //@ decreases text.length - k
     if (k >= tokenEnd) {
       const t = token(text, k, cLike, csharp, lineStart);
@@ -834,7 +835,8 @@ export function attributeLineFlags(code: string): boolean[] {
     //@ invariant k <= code.length + 1
     //@ invariant only.length + attributeLinesRule(code, k, state, depth, sawCode, allInside).length === attributeLinesRule(code, 0, 0, 0, false, true).length
     //@ invariant forall(i: nat, i < only.length ==> only[i] === attributeLinesRule(code, 0, 0, 0, false, true)[i])
-    //@ invariant forall(i: nat, i < attributeLinesRule(code, k, state, depth, sawCode, allInside).length ==> attributeLinesRule(code, k, state, depth, sawCode, allInside)[i] === attributeLinesRule(code, 0, 0, 0, false, true)[only.length + i])
+    //@ invariant attributeLinesRule(code, 0, 0, 0, false, true).slice(only.length) === attributeLinesRule(code, k, state, depth, sawCode, allInside)
+    //@ invariant only.length <= attributeLinesRule(code, 0, 0, 0, false, true).length
     //@ decreases code.length + 1 - k
     const c = code.slice(k, k + 1);
     if (k === code.length) {

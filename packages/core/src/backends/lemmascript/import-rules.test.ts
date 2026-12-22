@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { insideFolder } from "../../mcp/protocol-rules.ts";
+// TRUSTED: hasNodeModulesSegment's requires (separator is "/" or "\\"): every call passes the literal "/" or "\\" as separator, and the proofs apply hasNodeModulesSegment_spec with that shown by rfl
+// TRUSTED: staysInRoot's requires (separator is "/" or "\\"): every call passes the literal "/" or "\\" as separator, and the proofs apply staysInRoot_spec with that shown by rfl
 import { chooseAlias, compiledSource, encloses, fillTarget, hasNodeModulesSegment, hasSuffix, isRelativeSpecifier, isTypeScriptPath, splitAtStar, staysInRoot } from "./import-rules.ts";
 
 // pdd_spot: a key with its one star at the end splits into the prefix before it and an empty suffix.

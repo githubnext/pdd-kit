@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+// TRUSTED: labelFor's requires (room >= 1, a plain name, at most four plain words): every call, refuted ones too, passes a literal room of 6 or more and literal plain names and words, and the proofs apply labelFor_spec with that shown by decide and plain_ok.
+// TRUSTED: compactDrawing's requires (eight statuses, counts, texts, word lists and flags; width >= 20; counts 0 to 99 with their digits; plain words led by the status word; nothing chosen when a station is selected): every call meets it except refuteWordsOfAnotherStatus, a refuted SPOT (pdd_refute words_of_another_status) that breaks words[k][0] === statusWord(statuses[k]) on purpose; no proof relies on it, and the proofs apply compactDrawing_spec with the rest shown by decide, counts_ok and words_ok.
 import { compactDrawing, statusWord, countAt, cutMark, digitChar, digitsOf, flagAt, hookRowAt, joinAll, labelFor, lineRun, pickWords, pieceAt, plainChar, statusAt, stringAt, tensOf, wordsIn } from "./compact.ts";
+// TRUSTED: hookRows's requires (as many texts as counts): every call, the refuted one too, passes two literal arrays of length 8, and the proof applies hookRows_spec with that shown by rfl.
+// TRUSTED: stagesShown's requires (pitch >= 2, 0 <= runStage <= 2): every call, the refuted one too, passes the literals (4, 40, 0), and the proof applies stagesShown_spec with that shown by decide.
 import { hookGlyph, hookRowCount, hookRows, isRunAt, lineGlyph, lineMarkOf, pitchFor, runStation, stageOf, stagesShown } from "./compact-rules.ts";
 import { milestoneShortName } from "./marks.ts";
 

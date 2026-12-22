@@ -160,21 +160,21 @@ method spotDropsOverride  returns (res : Bool)
   do
     let _t8 ← keptVariables #["HOME", "LEAN_CC"]
     let mut kept : Array Bool := _t8
-    return kept[1]!
+    return if kept.size > 1 then kept[1]! else true
 
 method spotDropsToolchainVariable  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
     let _t9 ← keptVariables #["ELAN_TOOLCHAIN"]
     let mut kept : Array Bool := _t9
-    return kept[0]!
+    return if kept.size > 0 then kept[0]! else true
 
 method spotDropsPath  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
     let _t10 ← keptVariables #["PATH"]
     let mut kept : Array Bool := _t10
-    return kept[0]!
+    return if kept.size > 0 then kept[0]! else true
 
 method spotKeepsLongerName  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)

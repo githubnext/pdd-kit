@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+// TRUSTED: copyAllowed's requires (pinShas as long as pinKeys; read, found and licensed as long as restoredKeys): every call passes literal arrays of those lengths except refuteShortFoundAccepted, a refuted SPOT that passes no found SHA-256 on purpose and that no proof relies on, and the proofs apply copyAllowed_spec with the lengths shown by decide
+// TRUSTED: packageAccepted's requires (pinShas as long as pinKeys): both calls pass two literal pins with two literal SHA-256s, and the proof applies packageAccepted_spec with that shown by decide
 import { copyAllowed, hasKey, packageAccepted } from "./nuget-rules.ts";
 
 // pdd_spot: two pinned packages, restored in another order, each with its pinned SHA-256 and a license, may be copied.

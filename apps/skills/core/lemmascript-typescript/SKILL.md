@@ -26,7 +26,7 @@ model if a state machine, else a trusted boundary with tests; the plan says why.
 
 Keep every part of a unit's files in the faithful subset: the TypeScript the pinned `lsc` translates to Lean that computes what
 `node` computes, each form backed by a test that runs both on the same inputs. `report` prints an `UNFAITHFUL` line for anything
-else, with the rewrite that brings it in, such as a guard that shows an index is in range before an element read. An `ASSUMES`
+else, and the trust gate refuses it, with the rewrite that brings it in, such as a guard that shows an index is in range before an element read. An `ASSUMES`
 line names the `//@ requires`, `//@ invariant` or callee's `//@ ensures` lines a node's faithful verdict rests on: the node is faithful if the
 unit's proofs show they hold. The
 `//@` clauses count too, as `lsc` parses them: in a clause, put the bound before an element read (`i < xs.length ==> xs[i] === …`), and
@@ -171,8 +171,8 @@ annotations, the hand-written Lean's markers, and `NO PROOF` for each function w
 
 The prove command and CI end with the trust gate: `pdd-kit tool lemmascript trust` in prove, and in CI the committed
 `.github/pdd-kit/trust-gate.mjs` with `PddKitAudit.lean` beside it, which `pdd-kit tool lemmascript trust-gate` writes. It
-fails on every construct the backend's soundness checks refuse, with an `UNSOUND` line for each, since a unit can change after
-the backend took it. It fails, too, unless every function `lsc extract` reads has a theorem `<f>.spec` stating its generated `<f>.spec_triple`, the one
+fails on every construct the backend's soundness checks refuse, with an `UNSOUND` line for each, and on every node or `//@`
+clause read outside the faithful subset, with an `UNFAITHFUL` line for each, since a unit can change after the backend took it. It fails, too, unless every function `lsc extract` reads has a theorem `<f>.spec` stating its generated `<f>.spec_triple`, the one
 `prove_correct <f>` proves; there is no `//@ skip` but a refuted SPOT's, no refuted SPOT that Lean proves with its
 `//@ skip` off, and no `//@ verify` that leaves a function out; `lake build` of the files' modules, which the gate
 runs first, so it never audits what an earlier build left, passes with no `sorry`; Lean's audit of the modules finds no
@@ -181,7 +181,9 @@ but Lean's three and the `<f>_spec` lsc writes for an extern, and none that is `
 extern `lsc` assumes is an `//@ extern` or an import carrying its own TRUSTED comment, unless it is imported from a file the
 gate also checks (a call into a file of the repository it doesn't check is refused whatever comment or `//@ extern` it
 has), in one project with it, which proves it there over the types the importing file's Lean gives it, under
-a contract that names only its parameters, with no TRUSTED comment anywhere else; and no file outside the tests imports a
+a contract that names only its parameters, with no TRUSTED comment anywhere else; an extern with a `//@ requires` carries
+its TRUSTED comment even then, saying why each call meets it, since `lsc` writes the call as a plain Lean term and never checks
+the requires there; and no file outside the tests imports a
 test file that holds a refuted SPOT, as TypeScript, the one `lsc` reads with, resolves the imports, re-exports,
 `import()`s and `require`s of every tracked script. The gate is justified only on evidence. Each function, each refuted
 SPOT and each file's audit is something it must check, and only Lean's own output covers one. A file it can't read, or

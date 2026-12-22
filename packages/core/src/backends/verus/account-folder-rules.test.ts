@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+// TRUSTED: folderVerdict's requires (mode >= 0): every call passes a literal mode from 0 to 1472, and the proofs leave it to grind
+// TRUSTED: chainOf's requires (folders and starts of one length, and starts[0] when there is one): every call passes two or four literal folders with as many literal starts, the first true, and the proofs apply chainOf_spec with that shown by rfl
 import { chainOf, folderVerdict, isMine } from "./account-folder-rules.ts";
 
 // Modes in decimal: 448 is 0o700, 488 0o750, 493 0o755, 495 0o757, 504 0o770, 1023 0o1777, 1472 0o2700.

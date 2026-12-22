@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+// TRUSTED: foldersBetween's requires (a one-character separator, path is data + separator + some rest, path not empty): every call, refuted ones too, passes literals that meet it, and the proofs apply foldersBetween_spec with each shown by decide, naming the rest.
 import { foldersBetween, isIdChar, isMarkFor, isMarkId, isNameChar, isPlainName, markLine, safeFolder } from "./removal-rules.ts";
 
 // pdd_spot: the home folder itself is never removed.

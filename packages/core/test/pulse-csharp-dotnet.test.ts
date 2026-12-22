@@ -1089,3 +1089,25 @@ test("on macOS, pal-csharp's F* builds with Homebrew's GNU make and tools first 
   assert.match(noBrew.stderr, /F\*'s build on macOS needs GNU make 4\.2 or later \(macOS's own make 3\.81 stops it\) and GNU's bash, getopt, coreutils and sed, from Homebrew, and there is no brew on PATH, so pal-csharp was not installed\. Install Homebrew \(brew\.sh\), run: brew install bash gnu-getopt coreutils gnu-sed make, then run setup again\./);
   assert.ok(!(await noBrew.log).includes("make -C"), "F*'s build never ran");
 });
+
+/** A folder holding a stand-in `dotnet` that runs the shell `lines`, which print a character's two bytes apart. */
+async function splitStandIn(t: { after(fn: () => Promise<void>): void }, lines: string) {
+  const root = temporary("pdd-kit-dotnet-split-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bin = join(root, "bin");
+  await mkdir(bin);
+  await writeFile(join(bin, "dotnet"), `#!/bin/sh\n${lines}\n`);
+  await chmod(join(bin, "dotnet"), 0o755);
+  return { root, bin };
+}
+
+test("projectSdk keeps a character split between two chunks of dotnet's output whole", { skip: skipOnWindows }, async t => {
+  const { root, bin } = await splitStandIn(t, "printf '10.0.405-\\303'; /bin/sleep 0.2; printf '\\251'");
+  assert.equal(await projectSdk(join(bin, "dotnet"), root), "10.0.405-é");
+});
+
+test("CI's file list keeps a file name split between two chunks of dotnet's output whole", { skip: skipOnWindows }, async t => {
+  const json = '{"Items":{"Reference":[{"Identity":"Pal.Annotations"}],"Compile":[{"FullPath":"/src/Caf';
+  const { root, bin } = await splitStandIn(t, `printf '%s\\303' '${json}'; /bin/sleep 0.2; printf '\\251.cs"}]}}'`);
+  assert.deepEqual(await withStandIn(bin, {}, () => csharpProjectFiles("Unit.csproj", root)), ["/src/Café.cs"]);
+});

@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+// TRUSTED: readFrom's requires (0 <= s < from.length, row as long as from): every call passes s 0 or 1 with a literal row of three, over the literal start [0, -1, -1] or the result of the inner readFrom, three long by its ensures, and the proofs apply readFrom_spec with that shown by decide, or by simp from the inner call's length
+// TRUSTED: cutsOf's requires (from is n + 1 long, starts at 0, reaches n, each reached boundary from an earlier reached one): every call passes the literals [0, 0, 1] with 2 or [0] with 0, which meet it, and the proofs apply cutsOf_spec with that shown by decide, and omega
+// TRUSTED: bestIndex's requires (shared as long as pool, each pool at least 1 and each shared at least 0): every call passes two literal arrays of one length that meet it, and the proofs apply bestIndex_spec with that shown by decide, and by simp for the empty pair
 import { bestIndex, commentCut, cutsOf, isSpaceIn, isWordChar, readFrom, type Cut } from "./promise-rules.ts";
 
 // pdd_spot: two lines that read as one sentence together are read as that one sentence, though each reads as a sentence on its own.

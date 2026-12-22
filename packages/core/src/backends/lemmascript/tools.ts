@@ -192,7 +192,7 @@ async function reportFile(file: string, shown: string, unit: readonly string[], 
   lines.push(`ASSUMES ${plainDataAssumption}.`);
   for (const problem of await closureProblems(file, signal, { root: cwd, unit })) lines.push(problem.kind === "unreadable" ? `CLOSURE ${shown}: ${problem.detail}` : `${problem.kind === "closure" ? "CLOSURE" : problem.kind === "scope" ? "SCOPE" : "MODULE STATE"} ${shown}:${problem.line}: ${problem.detail}`);
   for (const problem of faithfulProblemsIn(file)) lines.push(`UNFAITHFUL ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
-  for (const problem of await faithfulClauseProblemsIn(file, cwd, extracted, signal, lsc)) lines.push(`UNFAITHFUL ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
+  for (const problem of await faithfulClauseProblemsIn(file, cwd, extracted, lsc)) lines.push(`UNFAITHFUL ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
   for (const assumption of faithfulAssumptionsIn(file)) lines.push(`ASSUMES ${shown}:${assumption.line}: ${assumption.detail}`);
   // A call to a function lsc leaves out of a file of the unit is refused.
   for (const problem of changeProblems(file, translated, new Set("problem" in extracted ? [] : extracted.report.externs.map(entry => entry.qualified)), undefined, cwd)) lines.push(`MUTATION ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);

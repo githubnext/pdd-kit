@@ -560,9 +560,9 @@ theorem span_kind4 (h : Pure.tokenKindRule text k cL cs ls = 4) :
 theorem span_kind5 (h : Pure.tokenKindRule text k cL cs ls = 5) :
     Pure.spanRule text k cL cs ls =
       let quotes := Pure.quoteRunRule text k
-      let close := Pure.quotesFromRule text quotes (k + quotes)
-      let raw : Int := if close ≥ 0 then close + quotes else text.length
-      { «end» := raw, «from» := k + 1, «to» := raw - 1, comment := false, lineComment := false,
+      let rawClose := Pure.quotesFromRule text quotes (k + quotes)
+      let raw : Int := if rawClose ≥ 0 then rawClose + quotes else text.length
+      { «end» := raw, «from» := k + 1, «to» := if raw > 0 then raw - 1 else -1, comment := false, lineComment := false,
         lineStart := decide (JSString.slice text (raw - 1) raw = "\n") } := by
   unfold Pure.spanRule; simp [h]
 
@@ -570,21 +570,24 @@ theorem span_kind6 (h : Pure.tokenKindRule text k cL cs ls = 6) :
     Pure.spanRule text k cL cs ls =
       let quoteAt : Nat := if JSString.slice text (k + 1) (k + 2) = "\"" then k + 1 else k + 2
       let verbatim := Pure.verbatimEndRule text (quoteAt + 1)
-      { «end» := verbatim, «from» := quoteAt + 1, «to» := ↑verbatim - 1, comment := false, lineComment := false,
+      { «end» := verbatim, «from» := quoteAt + 1, «to» := if verbatim > 0 then ↑verbatim - 1 else -1, comment := false,
+        lineComment := false,
         lineStart := decide (JSString.slice text (↑verbatim - 1) verbatim = "\n") } := by
   unfold Pure.spanRule; simp [h]
 
 theorem span_kind7 (h : Pure.tokenKindRule text k cL cs ls = 7) :
     Pure.spanRule text k cL cs ls =
       let quoted := Pure.closeQuoteRule text (JSString.slice text k (k + 1)) (k + 1)
-      { «end» := quoted, «from» := k + 1, «to» := ↑quoted - 1, comment := false, lineComment := false,
+      { «end» := quoted, «from» := k + 1, «to» := if quoted > 0 then ↑quoted - 1 else -1, comment := false,
+        lineComment := false,
         lineStart := decide (JSString.slice text (↑quoted - 1) quoted = "\n") } := by
   unfold Pure.spanRule; simp [h]
 
 theorem span_kind8 (h : Pure.tokenKindRule text k cL cs ls = 8) :
     Pure.spanRule text k cL cs ls =
       let literal := Pure.charLiteralRule text k
-      { «end» := k + literal, «from» := k + 1, «to» := ↑k + ↑literal - 1, comment := false, lineComment := false,
+      { «end» := k + literal, «from» := k + 1, «to» := if k + literal > 0 then ↑k + ↑literal - 1 else -1, comment := false,
+        lineComment := false,
         lineStart := decide (JSString.slice text (↑k + ↑literal - 1) (k + literal) = "\n") } := by
   unfold Pure.spanRule; simp [h]
 
@@ -692,11 +695,61 @@ theorem flags_push_prefix (acc rest whole : Array Bool) (x : Bool) (h0 : 0 < res
     rw [← this]
     simp
 
-/-- A rule step that adds no flag keeps the accumulator's invariants as they are. -/
-theorem flags_skip (acc rest rest' whole : Array Bool) (h : rest = rest')
+/-- An accumulator's rest, read as the whole past the accumulator's size, holds the whole's elements past it. -/
+theorem of_extract {α : Type} [Inhabited α] (n : Nat) (whole rest : Array α) (h : whole.extract n whole.size = rest) :
+    ∀ i < rest.size, rest[i]! = whole[n + i]! := by
+  intro i hi
+  subst h
+  simp only [Array.size_extract] at hi
+  rw [getElem!_pos (whole.extract n whole.size) i (by simp; omega), getElem!_pos whole (n + i) (by omega)]
+  simp [Array.getElem_extract]
+
+/-- A rest as long as the whole past the accumulator, element by element the whole's, is the whole past it. -/
+theorem to_extract {α : Type} [Inhabited α] (n : Nat) (whole rest : Array α) (h3 : n + rest.size = whole.size)
+    (h5 : ∀ i < rest.size, rest[i]! = whole[n + i]!) : whole.extract n whole.size = rest := by
+  apply Array.ext
+  · simp; omega
+  · intro i h1 h2
+    have := h5 i h2
+    rw [getElem!_pos rest i h2, getElem!_pos whole (n + i) (by omega)] at this
+    simp [Array.getElem_extract, this]
+
+/-- Up to the code's end, the attribute-line rule has a line left. -/
+theorem attr_nonempty_from (code : String) : ∀ n k : Nat, code.length - k = n → ∀ (st d : Int) (sc ai : Bool),
+    k ≤ code.length → 0 < (Pure.attributeLinesRule code k st d sc ai).size := by
+  intro n
+  induction n with
+  | zero =>
+    intro k hn st d sc ai h
+    rw [Pure.attributeLinesRule]
+    simp only [show ¬ k > code.length by omega, show k = code.length by omega, ↓reduceIte]
+    simp
+  | succ n ih =>
+    intro k hn st d sc ai h
+    rw [Pure.attributeLinesRule]
+    simp only [show ¬ k > code.length by omega, show ¬ k = code.length by omega, ↓reduceIte]
+    split_ifs <;> first | exact ih (k + 1) (by omega) _ _ _ _ (by omega) | simp
+
+theorem attr_nonempty (code : String) (k : Nat) (st d : Int) (sc ai : Bool) (h : k ≤ code.length) :
+    0 < (Pure.attributeLinesRule code k st d sc ai).size :=
+  attr_nonempty_from code _ k rfl st d sc ai h
+
+/-- `flags_push` with the rest held as the whole past the accumulator. -/
+theorem flags_push_rest (acc rest rest' whole : Array Bool) (x : Bool) (h : rest = #[x] ++ rest')
     (h3 : acc.size + rest.size = whole.size)
-    (h5 : ∀ i < rest.size, rest[i]! = whole[acc.size + i]!) :
-    acc.size + rest'.size = whole.size ∧ (∀ i < rest'.size, rest'[i]! = whole[acc.size + i]!) := by
+    (h4 : ∀ i < acc.size, acc[i]! = whole[i]!)
+    (h5 : whole.extract acc.size whole.size = rest) :
+    (acc.push x).size + rest'.size = whole.size ∧
+    (∀ i < (acc.push x).size, (acc.push x)[i]! = whole[i]!) ∧
+    whole.extract (acc.push x).size whole.size = rest' := by
+  obtain ⟨a, b, c⟩ := flags_push acc rest rest' whole x h h3 h4 (of_extract _ _ _ h5)
+  exact ⟨a, b, to_extract _ _ _ a c⟩
+
+/-- A rule step that adds no flag keeps the accumulator's invariants as they are. -/
+theorem flags_skip_rest (acc rest rest' whole : Array Bool) (h : rest = rest')
+    (h3 : acc.size + rest.size = whole.size)
+    (h5 : whole.extract acc.size whole.size = rest) :
+    acc.size + rest'.size = whole.size ∧ whole.extract acc.size whole.size = rest' := by
   subst h; exact ⟨h3, h5⟩
 
 /-- Joining strings with nothing between them is concatenating them. -/

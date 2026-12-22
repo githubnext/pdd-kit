@@ -229,7 +229,7 @@ def bracketDepth (code : String) («from» : Nat) («to» : Nat) : Int :=
     0
   else
     let c := JSString.slice code («to» - 1) «to»
-    bracketDepth code «from» («to» - 1) + (if opensBracket c then 1 else if closesBracket c then 0 - 1 else 0)
+    bracketDepth code «from» («to» - 1) + (if opensBracket c then 1 else if closesBracket c then -1 else 0)
 termination_by «to»
 
 def closeRule (code : String) («open» : Nat) («at» : Nat) : Offset :=

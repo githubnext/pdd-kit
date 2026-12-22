@@ -901,9 +901,8 @@ function spanEndAt(chars, at) {
         return { end: lineCommentEnd(chars, at), comment: true, lineComment: true };
     if (c === "/" && next === "*")
         return { end: blockCommentEnd(chars, at), comment: true, lineComment: false };
-    // Note: the character before is read before the test, so lsc's Lean calls isAsciiWordChar on both sides of the && as the proof reads it.
-    const wordCharBefore = isAsciiWordChar(charAt(chars, at - 1));
-    if ((c === "r" || c === "b" || c === "c") && !(at > 0 && wordCharBefore)) {
+    const wordCharBefore = at > 0 && isAsciiWordChar(charAt(chars, at - 1));
+    if ((c === "r" || c === "b" || c === "c") && !wordCharBefore) {
         const raw = rawStringEnd(chars, at);
         if (raw > 0)
             return { end: raw, comment: false, lineComment: false };
@@ -977,7 +976,7 @@ function bracketDepth(code, from, to) {
     if (to <= from)
         return 0;
     const c = code.slice(to - 1, to);
-    return bracketDepth(code, from, to - 1) + (opensBracket(c) ? 1 : closesBracket(c) ? 0 - 1 : 0);
+    return bracketDepth(code, from, to - 1) + (opensBracket(c) ? 1 : closesBracket(c) ? -1 : 0);
 }
 /** A rule: just past the first closing bracket from `at` on at which the brackets of `code` from `open` balance, or the code's end. */
 function closeRule(code, open, at) {
