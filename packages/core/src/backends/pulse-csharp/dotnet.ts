@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import { commandProgram, notOnPath, spawnProgram } from "../../program-launch.ts";
+import { runCommand } from "../../program-launch.ts";
 import { readDotnetSdks } from "../../readers/dotnet-sdks.ts";
 import { realPathAsStored } from "../../workflows/lib/repository-paths.ts";
 import { programOnPath } from "../path-program.ts";
@@ -40,21 +40,6 @@ function realTemporaryFolder(env: NodeJS.ProcessEnv): string | undefined {
     }
 }
 
-type Ran = { code: number | null; stdout: string; stderr: string };
-const run = (argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv): Promise<Ran> => new Promise(done => {
-    const file = commandProgram(argv[0]!, cwd, env);
-    if (file === undefined) return done({ code: null, stdout: "", stderr: notOnPath(argv[0]!) });
-    const child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    // One decoder per stream, so a character split between two chunks stays whole.
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", chunk => { stdout += String(chunk); });
-    child.stderr.on("data", chunk => { stderr += String(chunk); });
-    child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));
-    child.on("close", code => done({ code, stdout, stderr }));
-});
 
 /**
  * The dotnet on PATH, from its absolute folders only, so a folder a command runs in can't put a dotnet of its own in its
@@ -74,7 +59,7 @@ async function pinnedDotnet(env: NodeJS.ProcessEnv, cwd: string): Promise<string
     const pinned = join(dotnetSdkHome(env), process.platform === "win32" ? "dotnet.exe" : "dotnet");
     // A folder an install left unfinished can list the SDK all the same: only one it finished counts (see setup.ts).
     if (!existsSync(pinned) || !existsSync(join(dotnetSdkHome(env), sdkInstalledMark))) return undefined;
-    const listed = await run([pinned, "--list-sdks"], cwd, { ...env, ...dotnetEnv(pinned, env), LC_ALL: "C" });
+    const listed = await runCommand([pinned, "--list-sdks"], cwd, { ...env, ...dotnetEnv(pinned, env), LC_ALL: "C" });
     if (listed.code !== 0) return undefined;
     const sdks = readDotnetSdks(listed.stdout);
     return !sdks.unread.length && sdks.records.includes(palcsSdkPin.version) ? pinned : undefined;
@@ -109,7 +94,7 @@ export function dotnetSdk(env: NodeJS.ProcessEnv = process.env): Promise<string>
         try {
             const program = await pinnedDotnet(env, scratch) ?? dotnetProgram(env);
             await writeFile(join(scratch, "global.json"), sdkGlobalJson);
-            const version = await run([program, "--version"], scratch, { ...env, ...dotnetEnv(program, env) });
+            const version = await runCommand([program, "--version"], scratch, { ...env, ...dotnetEnv(program, env) });
             const reported = version.stdout.trim();
             if (version.code === 0 && reported === palcsSdkPin.version) return program;
             const said = version.code === 0 ? `runs SDK ${printedTail(reported) || "(nothing)"}` : `can't run it: ${printedTail((version.stdout + version.stderr).trim().split("\n").slice(-2).join(" "))}`;
@@ -125,6 +110,6 @@ export function dotnetSdk(env: NodeJS.ProcessEnv = process.env): Promise<string>
 
 /** The SDK `dotnet --version` reports in `folder`, as the project there selects it by its own global.json; for the record. */
 export async function projectSdk(program: string, folder: string, env: NodeJS.ProcessEnv = process.env): Promise<string> {
-    const version = await run([program, "--version"], folder, env);
+    const version = await runCommand([program, "--version"], folder, env);
     return version.code === 0 && version.stdout.trim() ? printedTail(version.stdout.trim()) : `unknown (dotnet --version exited ${version.code ?? "without starting"})`;
 }

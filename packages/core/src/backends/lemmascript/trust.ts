@@ -43,7 +43,7 @@ import { blockTop, matchTrusted, readSourceText, writtenText, type Site, type So
 import { pinnedLeanEnvironment } from "../lean-kit/elan.ts";
 import { leanCommandsSource, leanHelpers, type LeanHelpers } from "../lean-kit/helpers.ts";
 import { readLeanCommands, type ByteRange, type LeanCommand, type LeanHeader } from "../../readers/lean-commands.ts";
-import { commandProgram, notOnPath, resolveProgram, spawnProgram } from "../../program-launch.ts";
+import { resolveProgram, runCommand, type CommandResult } from "../../program-launch.ts";
 import { leavesFolder } from "../../leaves-folder.ts";
 import { TrustLedger } from "../../trust/ledger.ts";
 import { realPathAsStored, shownPath } from "../../workflows/lib/repository-paths.ts";
@@ -57,25 +57,12 @@ import { lscPin } from "./pins.ts";
 import { soundnessProblems, type SoundnessLsc, type SoundnessProblem } from "./soundness.ts";
 import { printedTail } from "../../workflows/lib/printed-path.ts";
 
-export type RunResult = { code: number | null; stdout: string; stderr: string };
+export type RunResult = CommandResult;
 /** Runs `argv` in `cwd` and gives back how it ended and what it printed; a program that can't start ends with code null. */
 export type Run = (argv: readonly string[], cwd: string, env?: NodeJS.ProcessEnv) => Promise<RunResult>;
 
 /** Node's own process runner, as the committed trust gate has it. */
-export const spawnRun: Run = (argv, cwd, env) => new Promise(done => {
-  const file = commandProgram(argv[0]!, cwd, env ?? process.env);
-  if (file === undefined) return done({ code: null, stdout: "", stderr: notOnPath(argv[0]!) });
-  const child = spawnProgram(file, argv.slice(1), { cwd, env: env ?? process.env, stdio: ["ignore", "pipe", "pipe"] });
-  let stdout = "";
-  let stderr = "";
-  // One decoder per stream, so a character split between two chunks stays whole.
-  child.stdout.setEncoding("utf8");
-  child.stderr.setEncoding("utf8");
-  child.stdout.on("data", chunk => { stdout += String(chunk); });
-  child.stderr.on("data", chunk => { stderr += String(chunk); });
-  child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));
-  child.on("close", code => done({ code, stdout, stderr }));
-});
+export const spawnRun: Run = (argv, cwd, env) => runCommand(argv, cwd, env ?? process.env);
 
 /**
  * A function's or an extern's signature in lsc's report: its parameters, each with its name and the Lean type lsc gives

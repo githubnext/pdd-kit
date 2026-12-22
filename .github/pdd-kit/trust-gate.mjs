@@ -6398,7 +6398,23 @@ function execProgramSync(program, args, options = {}) {
     const started = prepared(program, args, options);
     return execFileSync(started.file, started.args, started.options);
 }
-return { launchArgs, notOnPath, childEnv, searchPathOnly, resolveProgram, commandProgram, programAt, thisNode, programEnvironment, invocation, spawnProgram, spawnProgramSync, execProgram, execProgramSync };
+/**
+ * Runs `argv[0]`, found as {@link commandProgram} finds it, with the rest of `argv` in `cwd`, and collects what it prints.
+ * Each stream decodes as one UTF-8 text, so a character split between two chunks stays whole.
+ */
+const runCommand = (argv, cwd, env) => new Promise(done => {
+    const file = commandProgram(argv[0], cwd, env);
+    if (file === undefined)
+        return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
+    const child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
+    child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
+    child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));
+    child.on("close", code => done({ code, stdout, stderr }));
+});
+return { launchArgs, notOnPath, childEnv, searchPathOnly, resolveProgram, commandProgram, programAt, thisNode, programEnvironment, invocation, spawnProgram, spawnProgramSync, execProgram, execProgramSync, runCommand };
 })();
 
 // mcp/protocol-rules.ts
@@ -11744,7 +11760,7 @@ const { blockTop, matchTrusted, readSourceText, writtenText } = module_backends_
 const { pinnedLeanEnvironment } = module_backends_lean_kit_elan;
 const { leanCommandsSource, leanHelpers } = module_backends_lean_kit_helpers;
 const { readLeanCommands } = module_readers_lean_commands;
-const { commandProgram, notOnPath, resolveProgram, spawnProgram } = module_program_launch;
+const { resolveProgram, runCommand } = module_program_launch;
 const { leavesFolder } = module_leaves_folder;
 const { TrustLedger } = module_trust_ledger;
 const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
@@ -11757,21 +11773,7 @@ const { lscPin } = module_backends_lemmascript_pins;
 const { soundnessProblems } = module_backends_lemmascript_soundness;
 const { printedTail } = module_workflows_lib_printed_path;
 /** Node's own process runner, as the committed trust gate has it. */
-const spawnRun = (argv, cwd, env) => new Promise(done => {
-    const file = commandProgram(argv[0], cwd, env ?? process.env);
-    if (file === undefined)
-        return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
-    const child = spawnProgram(file, argv.slice(1), { cwd, env: env ?? process.env, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    // One decoder per stream, so a character split between two chunks stays whole.
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", chunk => { stdout += String(chunk); });
-    child.stderr.on("data", chunk => { stderr += String(chunk); });
-    child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));
-    child.on("close", code => done({ code, stdout, stderr }));
-});
+const spawnRun = (argv, cwd, env) => runCommand(argv, cwd, env ?? process.env);
 /**
  * What lsc assumes of every extern beside its contract: it writes the extern as an opaque Lean function of its
  * arguments, which gives the same result for the same arguments and leaves them, and any other state, as they were.
@@ -22332,7 +22334,7 @@ return { palcsPin, palcsFStar, palcsFStarBuild, dotnetRuntimePin, palcsSdkPin, s
 
 // backends/pulse-csharp/dotnet.ts
 const module_backends_pulse_csharp_dotnet = (() => {
-const { commandProgram, notOnPath, spawnProgram } = module_program_launch;
+const { runCommand } = module_program_launch;
 const { readDotnetSdks } = module_readers_dotnet_sdks;
 const { realPathAsStored } = module_workflows_lib_repository_paths;
 const { programOnPath } = module_backends_path_program;
@@ -22367,21 +22369,6 @@ function realTemporaryFolder(env) {
         return undefined;
     }
 }
-const run = (argv, cwd, env) => new Promise(done => {
-    const file = commandProgram(argv[0], cwd, env);
-    if (file === undefined)
-        return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
-    const child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    // One decoder per stream, so a character split between two chunks stays whole.
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", chunk => { stdout += String(chunk); });
-    child.stderr.on("data", chunk => { stderr += String(chunk); });
-    child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));
-    child.on("close", code => done({ code, stdout, stderr }));
-});
 /**
  * The dotnet on PATH, from its absolute folders only, so a folder a command runs in can't put a dotnet of its own in its
  * place. It runs the user's own project, which selects its own SDK by its global.json. Throws when there is none.
@@ -22401,7 +22388,7 @@ async function pinnedDotnet(env, cwd) {
     // A folder an install left unfinished can list the SDK all the same: only one it finished counts (see setup.ts).
     if (!existsSync(pinned) || !existsSync(join(dotnetSdkHome(env), sdkInstalledMark)))
         return undefined;
-    const listed = await run([pinned, "--list-sdks"], cwd, { ...env, ...dotnetEnv(pinned, env), LC_ALL: "C" });
+    const listed = await runCommand([pinned, "--list-sdks"], cwd, { ...env, ...dotnetEnv(pinned, env), LC_ALL: "C" });
     if (listed.code !== 0)
         return undefined;
     const sdks = readDotnetSdks(listed.stdout);
@@ -22435,7 +22422,7 @@ function dotnetSdk(env = process.env) {
         try {
             const program = await pinnedDotnet(env, scratch) ?? dotnetProgram(env);
             await writeFile(join(scratch, "global.json"), sdkGlobalJson);
-            const version = await run([program, "--version"], scratch, { ...env, ...dotnetEnv(program, env) });
+            const version = await runCommand([program, "--version"], scratch, { ...env, ...dotnetEnv(program, env) });
             const reported = version.stdout.trim();
             if (version.code === 0 && reported === palcsSdkPin.version)
                 return program;
@@ -22452,7 +22439,7 @@ function dotnetSdk(env = process.env) {
 }
 /** The SDK `dotnet --version` reports in `folder`, as the project there selects it by its own global.json; for the record. */
 async function projectSdk(program, folder, env = process.env) {
-    const version = await run([program, "--version"], folder, env);
+    const version = await runCommand([program, "--version"], folder, env);
     return version.code === 0 && version.stdout.trim() ? printedTail(version.stdout.trim()) : `unknown (dotnet --version exited ${version.code ?? "without starting"})`;
 }
 return { sdkInstallHint, dotnetSdkHome, dotnetEnv, dotnetProgram, pinnedDotnetProgram, dotnetSdk, projectSdk };
@@ -22499,7 +22486,7 @@ const { pathFrom, repositoryPath, shownPath } = module_workflows_lib_repository_
 const { escapeReport, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
 const { readFStarOutput } = module_readers_fstar;
 const { readSourceRanges } = module_readers_palcs_ranges;
-const { commandProgram, notOnPath, spawnProgram } = module_program_launch;
+const { runCommand } = module_program_launch;
 const { TrustLedger } = module_trust_ledger;
 const { matchTrusted, readSourceText } = module_backends_trust_kit_sites;
 const { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } = module_backends_pulse_csharp_dotnet;
@@ -22920,22 +22907,7 @@ foreach (var (palTree, buildTree) in pairs)
 }
 `;
 const escapeXml = (text) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;");
-const runIn = (argv, cwd, env = {}) => new Promise(done => {
-    const childEnvironment = { ...process.env, ...env };
-    const file = commandProgram(argv[0], cwd, childEnvironment);
-    if (file === undefined)
-        return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
-    const child = spawnProgram(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    // One decoder per stream, so a character split between two chunks stays whole.
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", chunk => { stdout += String(chunk); });
-    child.stderr.on("data", chunk => { stderr += String(chunk); });
-    child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));
-    child.on("close", code => done({ code, stdout, stderr }));
-});
+const runIn = (argv, cwd, env = {}) => runCommand(argv, cwd, { ...process.env, ...env });
 /** The project that compiles `file`: the one .csproj in the nearest folder above it that has one, up to `root`; or why there is none. */
 async function projectOf(file, root) {
     for (let dir = dirname(file);; dir = dirname(dir)) {
