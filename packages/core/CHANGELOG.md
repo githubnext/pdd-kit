@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [0.0.17] - 2026-12-22
+
+### Added
+
+- Under WSL, `pdd-kit tool <backend> ready` warns once when the project, a Lake package's `.lake`, pdd-kit's tools folder or `TMPDIR` is on a Windows drive (drvfs, or 9P serving drvfs), and `mutate` warns about a `--work` there when it starts. Proof checks there run about five times slower. The warning names each folder and the fix: clone the project into the Linux filesystem, such as `~/project`, and open it from Windows as `\\wsl$\<distribution>\home\<you>\project`. ([#740](https://github.com/githubnext/pdd-kit/issues/740))
+
+### Changed
+
+- `pdd-kit tool <backend> mutate` prints what it spent before its first mutant, the unmutated check's share of it and how many outcomes its cache holds, before any mutant runs, and again on the summary's `Fixed costs:` line. `--budget` now counts from the first mutant, so a budget shorter than the unmutated check still runs mutants. Each mutant's outcome is the same as before. `--help` explains what more `--jobs` cost and when they help, and the spec-quality guide records one measurement of it. ([#742](https://github.com/githubnext/pdd-kit/issues/742))
+- On Linux x64, LemmaScript's proof check, mutation's refuted-SPOT step and `report --axioms` run Lean's audit and command reader as native programs. They are about twice as fast and print exactly what `lean --run` prints. `pdd-kit tool lemmascript install` builds them once per pinned Lean, in `<tools>/lean-helpers/`, which uses about 450 MB. pdd-kit runs a build only when its SHA-256 matches the one pdd-kit pins. Otherwise, as on other platforms, both programs run through Lean's interpreter. `pdd-kit tool lemmascript trust` and the committed trust gate say on stderr which way each program ran. Run `pdd-kit tool lemmascript install` once to build them.
+  ([#743](https://github.com/githubnext/pdd-kit/issues/743))
+- An agent's progress hook and status line, and the other `pdd-kit tool progress` commands, no longer load every proof backend: each starts in about a quarter of a second instead of nearly one, with the same output. ([#741](https://github.com/githubnext/pdd-kit/issues/741))
+- When a gate's receipt can't be written, pdd-kit says that the run's output and exit code stand but the progress record can't count it toward `proved`. For a project on a Windows drive mounted without `metadata`, it names the drive as the cause: no folder there can be made private, which a receipt needs. ([#740](https://github.com/githubnext/pdd-kit/issues/740))
+
 ## [0.0.16] - 2026-12-21
 
 ### Fixed

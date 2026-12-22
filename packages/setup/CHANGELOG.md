@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.0.17] - 2026-12-22
+
+### Added
+
+- Under WSL, `pdd-kit setup` warns once when pdd-kit's tools folder, `TMPDIR` or the checkout it runs in is on a Windows drive, where proof checks run about five times slower, and names how to move each into the Linux filesystem. ([#740](https://github.com/githubnext/pdd-kit/issues/740))
+
 ## [0.0.14] - 2026-12-20
 
 ### Changed

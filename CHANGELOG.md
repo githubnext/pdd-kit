@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.0.17] - 2026-12-22
+
+Your agent waits less for PDD Kit, and LemmaScript proof checks run about a quarter faster on Linux x64.
+
+- **Faster agent hooks.** Progress hooks, status lines and `pdd-kit tool progress` start about three times faster. In Gemini CLI and Copilot CLI, the hook runs after every tool call. ([#741](https://github.com/githubnext/pdd-kit/issues/741), [#753](https://github.com/githubnext/pdd-kit/pull/753))
+- **Faster LemmaScript checks.** On Linux x64, Lean's audit runs as a compiled program that PDD Kit starts only when it matches a pinned SHA-256. Run `pdd-kit tool lemmascript install` once to build it. It uses about 450 MB. Other platforms work as before. ([#743](https://github.com/githubnext/pdd-kit/issues/743), [#754](https://github.com/githubnext/pdd-kit/pull/754))
+- **Clearer mutation runs.** `mutate` shows how long the unmutated check took before the first mutant, and `--budget` counts only the time after that. ([#742](https://github.com/githubnext/pdd-kit/issues/742), [#755](https://github.com/githubnext/pdd-kit/pull/755))
+- **Windows drive warning.** Under WSL, `setup`, `ready` and `mutate` tell you when a folder is on a Windows drive, where proof checks run about five times slower, and how to move it. ([#740](https://github.com/githubnext/pdd-kit/issues/740), [#756](https://github.com/githubnext/pdd-kit/pull/756))
+- **Atomic 0.12.12.** The Atomic extension targets the current Atomic release. ([#749](https://github.com/githubnext/pdd-kit/issues/749), [#750](https://github.com/githubnext/pdd-kit/pull/750))
+
 ## [0.0.16] - 2026-12-21
 
 You can verify numeric array reads such as `xs[i]` in ES2022 projects with `@types/node@20` without excluding Node types from `tsconfig.json`.
