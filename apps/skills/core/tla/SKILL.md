@@ -141,8 +141,9 @@ As a verifier or an adversary, before you accept a TLC pass:
    `pdd-kit tool tla mutate` do it at scale: `--kind spec` on `<Module>Spec.tla` with the SPOTs' and `MC<Module>.cfg`'s
    TLC runs as the check, and `--kind model` on `<Module>.tla` with the trace replay as the check, naming every file
    each check reads with `--input`. Each mutant that survives is a behavior nothing pins. While you fix survivors,
-   rerun with `--sample <n>` or `--budget <seconds>`, which stop at the first survivor; `pdd-kit tool tla spec-quality`
-   judges only a full run, so run the full set once, without either, before it.
+   rerun with `--sample <n>` or `--budget <seconds>`, which stop at the first survivor. `pdd-kit tool tla spec-quality`
+   judges only a full run, so after your last fix run the full set, without either, directly: every run first checks the
+   unmutated files, which `mutate` times before any mutant, so a partial run just before the full one pays for that twice.
 5. Check that every action can happen: add an invariant `~ENABLED A` for each action `A` in a scratch configuration and
    expect TLC to violate it.
 6. Grow the constants one step past the published ones (three processes where it says two, one more message) and run

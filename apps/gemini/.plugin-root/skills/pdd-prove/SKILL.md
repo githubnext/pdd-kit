@@ -114,8 +114,9 @@ counterexample, with the command, exit code and output, or says it couldn't brea
 tried. One check is always theirs: is each entrypoint the host registers itself specified and
 proven, with each call it makes outside verification a trusted piece
 the plan states? Mutation-test the code with the backend's `mutate` tool too: a mutant that survives
-is behavior nothing pins. Iterate with `mutate --sample <n>`, which stops at the first survivor, and run the full set
-once before `spec-quality`, which reads only a full run. A unit whose only code is the exact text of its strings has no
+is behavior nothing pins. Iterate with `mutate --sample <n>`, which stops at the first survivor. After your last fix,
+run the full set directly, without a sample first: `spec-quality` reads only a full run, and every run first checks the
+unmutated files again, which `mutate` times before any mutant. A unit whose only code is the exact text of its strings has no
 site to mutate, since `mutate` changes no string's text but a spec's, and `spec-quality` refuses its code run. Then the
 adversaries write code mutants by hand, each changing the text to other valid text, and each must be killed. Report the
 refusal with those mutants.
@@ -137,6 +138,11 @@ Stop after ten rounds and report what remains.
 
 Review passes when both adversaries fail to break it in the same round, each citing its own successful
 checker command, exit code and output.
+
+Finish every edit to the source, tests, proofs and research pages, the round's verdicts included, before
+the final proof check. Its receipt covers every file git doesn't ignore except `.pdd-kit/` and the Markdown
+plans under `plans/`, so an edit to any other file after it makes the receipt stale and costs another full
+proof check.
 
 For registered backends, run `pdd-kit tool progress record <key> proved` from `prove.attack` only
 after both reviews pass and current passing receipts cover every file the plan's formal specs link.
