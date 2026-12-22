@@ -51,13 +51,14 @@ export function mountLines(mountinfo: string): MountLine[] {
 
 /**
  * `path` with every link followed, read from its nearest folder that exists, which is on the mount anything made at
- * `path` will be on. The path is read as the kernel reads it, each link followed before the `..` after it.
+ * `path` will be on. The path is read as the kernel reads it, each link followed before the `..` after it, and only by
+ * the system's own lookup: for a path that doesn't exist yet, Node's own reading can follow such a link for ever.
  */
 export function existingRealPath(path: string): string | undefined {
   let at = isAbsolute(path) ? path : `${process.cwd()}/${path}`;
   for (;;) {
     try {
-      return realPathAsStored(at);
+      return realPathAsStored(at, true);
     } catch {
       const up = dirname(at);
       if (up === at) return undefined;

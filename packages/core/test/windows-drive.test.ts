@@ -2,7 +2,7 @@ import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -11,6 +11,7 @@ import { after, test } from "node:test";
 import { registry } from "../src/backends/registry.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import type { ProofBackend } from "../src/backends/types.ts";
+import { spawnProgramSync, thisNode } from "../src/program-launch.ts";
 import { readReceipt } from "../src/progress/receipts.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 import { windowsDriveFolder } from "./support/windows-drive.ts";
@@ -271,4 +272,22 @@ test("on a real Windows drive bound over a folder that holds another mount, the 
   const { found, listed } = JSON.parse(ran.stdout) as { found: string[]; listed: string[] };
   assert.deepEqual(listed, [join(over, "b"), over], "mountinfo lists the hidden tmpfs and the drive bound over it");
   assert.deepEqual(found, [over]);
+});
+
+test("a folder that doesn't exist yet, below a link through another link and .., is found where the kernel puts it, without waiting", { skip: process.platform === "win32" ? "Windows resolves .. before it follows a link" : false }, () => {
+  const folder = temporary("pdd-kit-drive-links-");
+  try {
+    mkdirSync(join(folder, "real", "inner"), { recursive: true });
+    mkdirSync(join(folder, "real", "entry"));
+    symlinkSync("real/inner", join(folder, "pivot"));
+    symlinkSync("pivot/../entry", join(folder, "entry"));
+    // In a process of its own, which a time limit stops: a lookup that never ends would hold this one.
+    const read = `const { existingRealPath } = await import(${JSON.stringify(pathToFileURL(join(import.meta.dirname, "..", "src", "windows-drive.ts")).href)});
+process.stdout.write(existingRealPath(process.argv[1]));`;
+    const ran = spawnProgramSync(thisNode, ["--import", pathToFileURL(join(import.meta.dirname, "..", "bin", "load-typescript.mjs")).href, "--input-type=module", "-e", read, join(folder, "entry", "future")], { encoding: "utf8", timeout: 20_000 });
+    assert.equal(ran.status, 0, ran.stderr || "it was stopped");
+    assert.equal(ran.stdout, join(realpathSync(folder), "real", "entry"));
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
