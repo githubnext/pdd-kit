@@ -1,6 +1,6 @@
-import { closeSync, constants, existsSync, openSync, readFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { closeSync, existsSync, openSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 import { hasOption, isWindowsDrive } from "./mount-rules.ts";
 import { toolsHome } from "./backends/tools-home.ts";
@@ -49,9 +49,12 @@ export function mountLines(mountinfo: string): MountLine[] {
   return lines;
 }
 
-/** `path` with every link followed, read from its nearest folder that exists, which is on the mount anything made at `path` will be on. */
+/**
+ * `path` with every link followed, read from its nearest folder that exists, which is on the mount anything made at
+ * `path` will be on. The path is read as the kernel reads it, each link followed before the `..` after it.
+ */
 export function existingRealPath(path: string): string | undefined {
-  let at = resolve(path);
+  let at = isAbsolute(path) ? path : `${process.cwd()}/${path}`;
   for (;;) {
     try {
       return realPathAsStored(at);
@@ -88,13 +91,14 @@ export function readMountinfo(platform: NodeJS.Platform = process.platform): str
 }
 
 /**
- * The ID of the mount `path` is on, as the kernel gives it for the path opened (`mnt_id` in `/proc/self/fdinfo`), or
- * undefined when it can't be read. The open reads nothing and waits on no pipe.
+ * The ID of the mount `path`, a path with no links, is on, as the kernel gives it for the folder opened (`mnt_id` in
+ * `/proc/self/fdinfo`), or undefined when it can't be read. For a file, it opens the folder that holds it, so an open
+ * never waits on a pipe; the open only reads, and creates nothing.
  */
 export function mountIdOf(path: string): number | undefined {
   let fd: number;
   try {
-    fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    fd = openSync(statSync(path).isDirectory() ? path : dirname(path), "r");
   } catch {
     return undefined;
   }
@@ -136,9 +140,12 @@ export function checkPlaces(root: string | undefined, lakePackages: readonly str
   return [
     ...root === undefined ? [] : [{ what: "project", path: root }, ...lakePackages.map((folder): Place => ({ what: "lake", path: join(root, folder, ".lake") }))] satisfies Place[],
     { what: "tools", path: toolsHome(env) },
-    { what: "temp", path: tmpdir() },
+    { what: "temp", path: temporaryFolder(env) },
   ];
 }
+
+/** The temporary folder a program started with `env` uses on Linux, as Node's `os.tmpdir()` reads it: TMPDIR, TMP, TEMP, else /tmp. */
+export const temporaryFolder = (env: NodeJS.ProcessEnv): string => (env.TMPDIR || env.TMP || env.TEMP || "/tmp").replace(/(.)\/+$/, "$1");
 
 /** The top of the git checkout `cwd` is in, found by its `.git`, without running git; undefined outside one. */
 export function checkoutOf(cwd: string): string | undefined {

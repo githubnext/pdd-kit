@@ -2,7 +2,7 @@ import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -14,7 +14,7 @@ import type { ProofBackend } from "../src/backends/types.ts";
 import { readReceipt } from "../src/progress/receipts.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 import { windowsDriveFolder } from "./support/windows-drive.ts";
-import { existingRealPath, explainsReceipts, mountIdOf, mountLines, onWindowsDrives, readMountinfo, receiptDriveHint, unescapeField, windowsDriveWarning } from "../src/windows-drive.ts";
+import { checkPlaces, existingRealPath, explainsReceipts, mountIdOf, mountLines, onWindowsDrives, readMountinfo, receiptDriveHint, temporaryFolder, unescapeField, windowsDriveWarning } from "../src/windows-drive.ts";
 
 // Lines of /proc/self/mountinfo as WSL 2 writes them: the Linux disk, with optional fields before the separator, a tmpfs,
 // WSL's own 9P drivers, drive C: (9P serving drvfs) without metadata as this machine mounts it, drive D: with metadata,
@@ -44,6 +44,25 @@ test("mountinfo's fields are read past the optional ones, with their octal escap
 test("a folder that doesn't exist yet is on the mount of the nearest folder above it that does", () => {
   const root = temporary("windows-drive-");
   assert.equal(existingRealPath(join(root, "not", "made", "yet")), existingRealPath(root));
+});
+
+test("a path is read as the kernel reads it: a link is followed before the .. after it", linuxOnly, async () => {
+  const root = temporary("windows-drive-");
+  await mkdir(join(root, "far", "inner"), { recursive: true });
+  await mkdir(join(root, "far", "tmp"));
+  await mkdir(join(root, "tmp"));
+  await symlink(join(root, "far", "inner"), join(root, "link"));
+  assert.equal(existingRealPath(`${root}/link/../tmp`), existingRealPath(join(root, "far", "tmp")));
+  assert.equal(existingRealPath(`${root}/link/../tmp/not-made-yet`), existingRealPath(join(root, "far", "tmp")));
+});
+
+test("the temporary folder is the one the environment given names, as Node reads it: TMPDIR, TMP, TEMP, else /tmp", () => {
+  assert.equal(temporaryFolder({ TMPDIR: "/mnt/c/Temp/", TMP: "/a", TEMP: "/b" }), "/mnt/c/Temp");
+  assert.equal(temporaryFolder({ TMP: "/a", TEMP: "/b" }), "/a");
+  assert.equal(temporaryFolder({ TEMP: "/b" }), "/b");
+  assert.equal(temporaryFolder({}), "/tmp");
+  assert.equal(temporaryFolder({ TMPDIR: "/" }), "/");
+  assert.deepEqual(checkPlaces(undefined, ["."], { TMPDIR: "/mnt/c/Temp", PDD_KIT_TOOLS_HOME: "/opt/tools" }).map(place => place.path), ["/opt/tools", "/mnt/c/Temp"]);
 });
 
 test("a place is on the mount whose line has the ID the kernel gives it, with or without metadata, and on none when that can't be read", linuxOnly, () => {
@@ -87,6 +106,8 @@ test("the kernel's mount ID of a real folder is the ID of its line in mountinfo"
   const id = mountIdOf(root);
   assert.ok(id !== undefined && mountLines(live).some(line => line.id === id), `${id}`);
   assert.equal(mountIdOf(join(root, "not-there")), undefined);
+  writeFileSync(join(root, "file"), "");
+  assert.equal(mountIdOf(join(root, "file")), id, "a file is on the mount of the folder that holds it");
 });
 
 test("the warning names each place, what the drive costs, and how to move each off it", linuxOnly, () => {

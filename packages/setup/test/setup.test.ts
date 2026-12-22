@@ -933,8 +933,12 @@ test("renews nothing when the command setup saved changed since, and keeps the s
 // On WSL, a new folder on a real Windows drive stands in for a tools folder someone put on one.
 const windowsFolder = windowsDriveFolder();
 after(() => windowsFolder === undefined ? undefined : rmSync(windowsFolder, { recursive: true, force: true }));
-test("setup warns once when pdd-kit's tools folder is on a Windows drive, and not when it is in the Linux filesystem", { skip: skip || (windowsFolder === undefined ? "no Windows drive under WSL takes a new folder here" : false) }, async () => {
+test("setup warns once when pdd-kit's tools folder is on a Windows drive, and not when it is in the Linux filesystem", { skip: skip || (windowsFolder === undefined ? "no Windows drive under WSL takes a new folder here" : false) }, async t => {
   const w = world(["atomic"]);
+  // From the world's home, so the checkout the tests run in, wherever it is, isn't what's checked.
+  const before = process.cwd();
+  process.chdir(w.env.HOME!);
+  t.after(() => process.chdir(before));
   const quiet = await w.setup("--dry-run");
   assert.doesNotMatch(quiet.out, /Windows drive/);
   w.env.PDD_KIT_TOOLS_HOME = join(windowsFolder!, "tools");

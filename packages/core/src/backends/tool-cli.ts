@@ -23,7 +23,7 @@ import { trustGateFolderOf } from "./trust-kit/file.ts";
 import { recordGateSteps, type GateRun } from "../progress/record-steps.ts";
 import { backendTitles } from "../progress/view.ts";
 import { runProcess } from "../workflows/lib/processes.ts";
-import { readNulList } from "../readers/git-list.ts";
+import { completeGitList } from "../readers/git-list.ts";
 
 type Io = { out(text: string): void; err(text: string): void };
 
@@ -288,11 +288,15 @@ function planKeyOf(path: string | undefined): string | undefined {
  * check finds them to build; the project itself when git can't list them.
  */
 async function lakePackages(root: string, signal: AbortSignal): Promise<string[]> {
-  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name))), LC_ALL: "C" };
-  const listed = await runProcess(["git", "-c", "core.fsmonitor=false", "ls-files", "-z", "--", "lakefile.lean", "*/lakefile.lean", "lakefile.toml", "*/lakefile.toml"], { cwd: root, env, signal, timeoutMs: 60_000 });
-  const files = listed.exit_code === 0 ? readNulList(listed.stdout) : undefined;
-  if (files === undefined || files.unread.length > 0) return ["."];
-  return [...new Set(files.records.map(file => posix.dirname(file)))];
+  const listed = await runProcess(["git", "-c", "core.fsmonitor=false", "ls-files", "-z", "--", "lakefile.lean", "*/lakefile.lean", "lakefile.toml", "*/lakefile.toml"], {
+    cwd: root, signal, timeoutMs: 60_000, env: { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name))), LC_ALL: "C" },
+  });
+  if (listed.exit_code !== 0) return ["."];
+  try {
+    return [...new Set(completeGitList(listed.stdout).map(file => posix.dirname(file)))];
+  } catch {
+    return ["."];
+  }
 }
 
 /** `pdd-kit tool <backend> ready`: runs the backend's ready check in the project, prints what it printed, and leaves its receipt. */
