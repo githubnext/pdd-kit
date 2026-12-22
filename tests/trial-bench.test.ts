@@ -169,6 +169,57 @@ process.on("SIGTERM", () => setTimeout(() => {
   }
 });
 
+test("a benchmark stopped during the API's trust account waits for every process the account started, then removes its copy", { skip: process.platform === "win32" ? "Windows has no SIGTERM to send" : false }, async t => {
+  const folder = temporary("pdd-kit-bench-api-stopped-");
+  let tool: number | undefined;
+  try {
+    const project = join(folder, "trial");
+    mkdirSync(project);
+    fakeTrial(project);
+    // A stand-in checkout: its pdd-kit ends at once, and its trust gate starts a tool that runs until a signal stops
+    // it, then takes a moment to end and says whether the copy was still there. The API helper itself has no handler.
+    const core = join(folder, "checkout", "packages", "core");
+    const started = join(folder, "started");
+    const ended = join(folder, "ended");
+    const write = (path: string, text: string) => {
+      mkdirSync(join(path, ".."), { recursive: true });
+      writeFileSync(path, text);
+    };
+    write(join(core, "bin", "pdd-kit.mjs"), "process.exit(0);\n");
+    write(join(core, "bin", "load-typescript.mjs"), "export {};\n");
+    write(join(core, "src", "program-launch.ts"), "export const searchPathOnly = () => undefined;\n");
+    write(join(core, "src", "backends", "lean-kit", "audit.ts"), "export const leanAuditProgram = \"\";\n");
+    write(join(folder, "tool.mjs"), `import { existsSync, writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(started)}, String(process.pid));
+setInterval(() => undefined, 1000);
+process.on("SIGTERM", () => setTimeout(() => {
+  writeFileSync(${JSON.stringify(ended)}, existsSync(process.cwd()) ? "the copy was there" : "the copy was gone");
+  process.exit(0);
+}, 200));
+`);
+    write(join(core, "src", "backends", "trust-kit", "main.ts"), `import { spawn } from "node:child_process";
+export async function trustGate(): Promise<{ text: string; exitCode: number }> {
+  spawn(process.execPath, [${JSON.stringify(join(folder, "tool.mjs"))}], { stdio: "ignore" });
+  return new Promise(() => undefined);
+}
+`);
+    const child = spawnProgram(thisNode, [join(import.meta.dirname, "support", "pdd-status-trial.ts"), project, "--bench", "--only", "trust", "--pdd-kit", join(core, "bin", "pdd-kit.mjs")], { env: process.env });
+    await eventually(() => existsSync(started), { signal: t.signal });
+    tool = Number(readFileSync(started, "utf8"));
+    child.kill("SIGTERM");
+    assert.deepEqual(await untilExit(child, { signal: t.signal }), { code: 143, signal: null });
+    assert.equal(existsSync(ended) ? readFileSync(ended, "utf8") : "the tool was still running", "the copy was there");
+    assert.deepEqual(readdirSync(folder).filter(name => name.startsWith("trial.bench-")), []);
+  } finally {
+    try {
+      if (tool !== undefined) process.kill(tool, "SIGKILL");
+    } catch {
+      // It ended.
+    }
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 test("a benchmark of a linked project changes neither the project nor a folder that was already beside it", { skip: needsNativeAddon }, () => {
   const folder = temporary("pdd-kit-bench-folders-");
   try {

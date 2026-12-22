@@ -9,6 +9,7 @@ import { lscPin } from "../../packages/core/src/backends/lemmascript/pins.ts";
 import { isReleaseTag } from "../../packages/core/src/release-rules.ts";
 import { resolveProgram, spawnProgram, spawnProgramSync, thisNode, type ResolvedProgram } from "../../packages/core/src/program-launch.ts";
 import { sessionEnvironment } from "../../packages/core/src/session.ts";
+import { eventually } from "../../packages/core/test/support/eventually.ts";
 import { benchGroups, benchTable, machine, median, readGroups, temporaryFolder, type BenchGroup, type BenchResult, type Measured, type MutationRun } from "./trial-bench.ts";
 
 const usage = `Builds a small TypeScript project and walks it through every step /pdd-status shows, with the real
@@ -704,12 +705,38 @@ let running: ChildProcess | undefined;
 /** Whether a signal is stopping the benchmark, which then starts no more commands. */
 let stopping = false;
 
+/** Sends `signal` to `child`'s process group, which it leads, or to `child` alone where it has none. */
+function signalGroup(child: ChildProcess, signal: NodeJS.Signals) {
+  try {
+    if (process.platform !== "win32" && child.pid !== undefined) return void process.kill(-child.pid, signal);
+  } catch {
+    // The group has no process left but its leader's.
+  }
+  child.kill(signal);
+}
+
+/** Once no process is left in the process group `child` led: what it started in the group may outlive it. */
+async function untilGroupEnds(child: ChildProcess) {
+  if (process.platform === "win32" || child.pid === undefined) return;
+  const alive = (group: number) => {
+    try {
+      process.kill(-group, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const group = child.pid;
+  await eventually(() => !alive(group), { signal: new AbortController().signal });
+}
+
 /** Runs `program` and times it, wall time from its start until it has ended and its output is read. */
 function timed(program: ResolvedProgram, commandArgs: readonly string[], cwd: string, env: NodeJS.ProcessEnv, input = ""): Promise<Ran & { seconds: number }> {
   // Stopping: the signal's handler exits once the command that was running has ended.
   if (stopping) return new Promise(() => undefined);
   const started = performance.now();
-  const child = spawnProgram(program, commandArgs, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+  // Each command runs in a process group of its own, which a stop signals whole (not on Windows, which has none).
+  const child = spawnProgram(program, commandArgs, { cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32" });
   running = child;
   const out: string[] = [];
   child.stdout.on("data", (chunk: Buffer) => out.push(chunk.toString()));
@@ -746,8 +773,9 @@ async function bench() {
   const removeCopy = () => rmSync(folder, { recursive: true, force: true });
   process.once("exit", removeCopy);
   // A stop by a signal ends the process without its exit event. The benchmark starts no more commands, passes the
-  // signal to the one running and waits until it has ended (pdd-kit waits for its own tools to end first), and only
-  // then removes the copy. A second signal while it waits changes nothing.
+  // signal to the process group of the one running, which holds every process it started but those it put in groups
+  // of their own (as pdd-kit does its tools, which it waits for), and only once the command has ended and its group
+  // is empty does it remove the copy. A second signal while it waits changes nothing.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     process.on(signal, () => {
       if (stopping) return;
@@ -758,8 +786,8 @@ async function bench() {
       };
       const child = running;
       if (child === undefined || child.exitCode !== null || child.signalCode !== null) return exit();
-      child.once("close", exit);
-      child.kill(signal);
+      child.once("close", () => void untilGroupEnds(child).then(exit));
+      signalGroup(child, signal);
     });
   }
   // A sibling of a mount point is on the filesystem above it: a copy there would measure another filesystem.
