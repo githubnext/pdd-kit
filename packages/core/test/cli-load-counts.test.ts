@@ -1,13 +1,12 @@
 import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 
-import { spawnProgramSync, thisNode } from "../src/program-launch.ts";
+import { execProgramSync, resolveProgram, spawnProgramSync, thisNode } from "../src/program-launch.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
 const cliBin = join(import.meta.dirname, "..", "bin", "pdd-kit.mjs");
@@ -57,7 +56,9 @@ test("an agent's hook and status line, progress show and record, and plan check 
   const root = temporary("pdd-kit-load-counts-");
   const counts = temporary("pdd-kit-load-counts-out-");
   try {
-    execFileSync("git", ["init", "-q", root]);
+    const git = resolveProgram("git");
+    assert.ok(git, "the test needs git on PATH");
+    execProgramSync(git, ["init", "-q", root]);
     writeFileSync(join(root, "lib.rs"), "fn f() {}\n");
     mkdirSync(join(root, "plans"));
     writeFileSync(join(root, "plans", "loans.md"), readFileSync(passingPlan, "utf8"));
