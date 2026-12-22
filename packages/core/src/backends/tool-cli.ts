@@ -313,7 +313,8 @@ async function runReadyCheck(backend: ProofBackend, args: readonly string[], io:
   const root = await progressRoot(process.cwd(), signal);
   // Loaded only here and on a receipt that can't be written, so plan check, which shares this file, loads none of it.
   const { checkPlaces, explainsReceipts, onWindowsDrives, windowsDriveWarning } = await import("../windows-drive.ts");
-  const onDrive = onWindowsDrives(checkPlaces(root, await lakePackages(root, signal)));
+  // Only Linux, WSL among them, has mounts to read, so elsewhere git isn't asked for the Lake packages.
+  const onDrive = process.platform === "linux" ? onWindowsDrives(checkPlaces(root, await lakePackages(root, signal))) : [];
   const drive = windowsDriveWarning(onDrive);
   if (drive !== undefined) io.err(drive);
   const check = backend.setup.ready;
