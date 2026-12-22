@@ -3,13 +3,23 @@ import { applyClaim, changeProgress, claimRefusal, keepsProgress, planFile, read
 import { isStep } from "./progress-rules.ts";
 import { evidenceNeeded, gateStep, planGate } from "./step-rules.ts";
 
+const needsEvidence = (claim: StepClaim) => evidenceNeeded(claim.target.kind, claim.step) !== "";
+
 /**
  * Why the project's files contradict `claim`, as evidence.ts's evidenceRefusal says, which is loaded, with the plan
  * check and the receipts it reads, only for a step whose evidence evidenceNeeded says must be checked. When it can't be
  * loaded, this throws, so the step isn't recorded.
  */
 const evidenceOf: typeof evidenceRefusal = async (root, record, claim, signal) =>
-  evidenceNeeded(claim.target.kind, claim.step) === "" ? undefined : await (await import("./evidence.ts")).evidenceRefusal(root, record, claim, signal);
+  needsEvidence(claim) ? await (await import("./evidence.ts")).evidenceRefusal(root, record, claim, signal) : undefined;
+
+/**
+ * Loads the code that checks `claim`'s evidence, when it needs any. Call it before taking the record's lock: loading
+ * takes longer than recording a step, and every other record waits for the lock, for at most 10 seconds.
+ */
+export async function loadEvidence(claim: StepClaim): Promise<void> {
+  if (needsEvidence(claim)) await import("./evidence.ts");
+}
 
 /**
  * `record` with `claim` applied at time `at`, or why it is refused: the claim's rules first, then its evidence in the
@@ -39,7 +49,10 @@ function gateClaims(record: ProgressRecord, run: GateRun): StepClaim[] {
  * recorded, and throws only when the record can't be read or written.
  */
 export async function recordGateSteps(root: string, run: GateRun, signal?: AbortSignal): Promise<void> {
-  if (!await keepsProgress(root) || gateClaims(await readProgress(root), run).length === 0) return;
+  if (!await keepsProgress(root)) return;
+  const shown = gateClaims(await readProgress(root), run);
+  if (shown.length === 0) return;
+  await Promise.all(shown.map(loadEvidence));
   const at = new Date().toISOString();
   await changeProgress(root, async current => {
     if (run.gate === "plan check") {

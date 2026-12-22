@@ -546,6 +546,29 @@ registerHooks({ resolve(specifier, context, next) {
   assert.equal((await readProgress(root)).plans[0]!.step, "prove.repair");
 });
 
+test("record loads a step's evidence code before it takes the record's lock, so another record needn't wait for it", native, async t => {
+  const root = await project(t);
+  await seed(root, { version: 1, plans: [], setup: [{ backend: "verus", step: "setup.connect", at }] });
+  const bin = join(import.meta.dirname, "..", "bin", "pdd-kit.mjs");
+  // While evidence.ts loads, records another step from another process, which waits for the lock if this one holds it.
+  const meanwhile = `data:text/javascript,${encodeURIComponent(`import { spawnSync } from "node:child_process";
+import { registerHooks } from "node:module";
+let first = true;
+registerHooks({ resolve(specifier, context, next) {
+  const found = next(specifier, context);
+  if (first && found.url.endsWith("/progress/evidence.ts")) {
+    first = false;
+    const other = spawnSync(process.execPath, [${JSON.stringify(bin)}, "tool", "progress", "record", "charges", "plan.intent"], { cwd: process.cwd(), encoding: "utf8" });
+    process.stderr.write("other: " + other.status + " " + other.stderr);
+  }
+  return found;
+} });`)}`;
+  const ran = spawnProgramSync(thisNode, ["--import", meanwhile, bin, "tool", "progress", "record", "--setup", "verus", "setup.ready"], { cwd: root, encoding: "utf8", timeout: 60_000 });
+  assert.match(ran.stderr, /^other: 0 setup\.ready wasn't recorded: no ready check of verus is recorded/);
+  assert.equal(ran.status, 1);
+  assert.equal((await readProgress(root)).plans[0]!.step, "plan.intent");
+});
+
 test("inline work shows as a quick check until it is done", native, async t => {
   const root = await project(t);
   assert.equal((await progress(root, "record", "--quick", "quick.checking", "--note", "proving clamp()")).out, "⊢ PDD · quick check · proving clamp()\n");

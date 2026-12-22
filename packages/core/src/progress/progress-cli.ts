@@ -4,7 +4,7 @@ import { chatLink, chatPlaceHere, parseChatReference, placeTime } from "./chat-p
 import type { Preview } from "./chat-preview.ts";
 import { planDecisions } from "./decisions.ts";
 import { changeProgress, declarePlans, isPlanKey, progressRoot, readProgress, RecordBusy, RecordUnreadable, type ProgressRecord, type StepClaim, type StepTarget } from "./progress-record.ts";
-import { withClaim } from "./record-steps.ts";
+import { loadEvidence, withClaim } from "./record-steps.ts";
 import { isStep } from "./progress-rules.ts";
 import { focusPlan, layoutRows, progressChecklist, progressChecklistRows, progressLine, progressPercent, progressWaitingOn, terminalStyle, type BackendTitles, type ChecklistRow, type Openable } from "./render.ts";
 import type { WatchInput, WatchOutput } from "./watch.ts";
@@ -233,6 +233,7 @@ async function record(args: readonly string[], io: Io, titles: BackendTitles, ba
   const claim: StepClaim = { target, step, ...count === undefined ? {} : { try: count }, ...backend === undefined ? {} : { backend }, ...note === undefined ? {} : { note }, chat };
   try {
     const root = await rootOf(options);
+    await loadEvidence(claim);
     const result = await changeProgress(root, current => withClaim(root, current, claim, now.toISOString(), signal));
     if ("refused" in result) {
       io.err(`${step} wasn't recorded: ${result.refused}.\n`);
