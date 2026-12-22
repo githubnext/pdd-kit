@@ -17,6 +17,9 @@ import { existingRealPath, mountLines, onWindowsDrives, readMountinfo, receiptDr
 // Lines of /proc/self/mountinfo as WSL 2 writes them: the Linux disk, with optional fields before the separator, a tmpfs,
 // WSL's own 9P drivers, drive C: (9P serving drvfs) without metadata as this machine mounts it, drive D: with metadata,
 // and a drive whose mount point has a space.
+/** mountinfo and the paths in it are Linux's: on Windows a path such as / resolves to a drive, and paths join with \\. */
+const linuxOnly = { skip: process.platform === "win32" ? "mountinfo is Linux's" : false };
+
 const mountinfo = [
   "64 1 8:48 / / rw,relatime shared:1 master:2 - ext4 /dev/sdd rw,discard,errors=remount-ro,data=ordered",
   "70 64 0:31 / /tmp rw,nosuid,nodev - tmpfs tmpfs rw,size=29000000k",
@@ -41,7 +44,7 @@ test("a folder that doesn't exist yet is on the mount of the nearest folder abov
   assert.equal(existingRealPath(join(root, "not", "made", "yet")), existingRealPath(root));
 });
 
-test("the places on a Windows drive are found by mount, with or without metadata, and nothing else is", async () => {
+test("the places on a Windows drive are found by mount, with or without metadata, and nothing else is", linuxOnly, async () => {
   const fake = (path: string) => ({ what: "project" as const, path });
   // Paths that exist on every Linux machine stand in for the real path's mount: / on the Linux disk, and the rest
   // checked through the lines above.
@@ -54,7 +57,7 @@ test("the places on a Windows drive are found by mount, with or without metadata
   assert.equal(onWindowsDrives([fake("/")], withMetadata)[0]?.metadata, true);
 });
 
-test("a folder linked to a Windows drive is found where its link leads", async () => {
+test("a folder linked to a Windows drive is found where its link leads", linuxOnly, async () => {
   const root = temporary("windows-drive-");
   const target = join(root, "on-the-drive");
   await mkdir(target);
@@ -67,7 +70,7 @@ test("a folder linked to a Windows drive is found where its link leads", async (
   assert.deepEqual(onWindowsDrives([{ what: "project", path: root }], bound), []);
 });
 
-test("the warning names each place, what the drive costs, and how to move each off it", () => {
+test("the warning names each place, what the drive costs, and how to move each off it", linuxOnly, () => {
   const place = { real: "/mnt/c/Users/me/trial", source: "C:\\", mountPoint: "/mnt/c", metadata: false };
   assert.equal(windowsDriveWarning([]), undefined);
   const warning = windowsDriveWarning([
@@ -91,7 +94,7 @@ test("the warning names each place, what the drive costs, and how to move each o
 
 const native = { skip: needsNativeAddon };
 
-test("a receipt's likely cause is named only for a project on a Windows drive, and without metadata as the private folder it can't make", () => {
+test("a receipt's likely cause is named only for a project on a Windows drive, and without metadata as the private folder it can't make", linuxOnly, () => {
   const atRoot = (line: string) => mountinfo.replace(" / / rw,relatime", " / /x rw,relatime").replace(`${line} rw,noatime`, "/ rw,noatime");
   assert.equal(receiptDriveHint("/", {}, mountinfo), undefined);
   assert.match(receiptDriveHint("/", { WSL_DISTRO_NAME: "Ubuntu" }, atRoot("/mnt/c"))!, /^The project is on a Windows drive \(C:\\ at \/\), mounted without metadata, where every folder shows every permission bit, so the folder a receipt is staged in can't be made private to you\. Clone the project into the Linux filesystem/);

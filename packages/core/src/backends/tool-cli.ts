@@ -23,7 +23,6 @@ import { trustGateFolderOf } from "./trust-kit/file.ts";
 import { recordGateSteps, type GateRun } from "../progress/record-steps.ts";
 import { backendTitles } from "../progress/view.ts";
 import { runProcess } from "../workflows/lib/processes.ts";
-import { checkPlaces, onWindowsDrives, receiptDriveHint, windowsDriveWarning } from "../windows-drive.ts";
 
 type Io = { out(text: string): void; err(text: string): void };
 
@@ -232,7 +231,7 @@ async function leaveReceipt(root: string, backend: string, tool: string, exitCod
   } catch (error) {
     io.err(`pdd-kit couldn't record this run for the progress record: ${error instanceof Error ? error.message : String(error)}\n`);
     io.err(`${backend} ${tool} ran, and its output and exit code stand, but no receipt of this run was written, so the progress record can't count it${tool === "ready" ? "" : " toward proved"}.\n`);
-    const hint = onDriveWarned ? undefined : receiptDriveHint(root);
+    const hint = onDriveWarned ? undefined : (await import("../windows-drive.ts")).receiptDriveHint(root);
     if (hint !== undefined) io.err(hint);
     return false;
   }
@@ -295,6 +294,8 @@ async function runReadyCheck(backend: ProofBackend, args: readonly string[], io:
     return 2;
   }
   const root = await progressRoot(process.cwd(), signal);
+  // Loaded only here and on a receipt that can't be written, so plan check, which shares this file, loads none of it.
+  const { checkPlaces, onWindowsDrives, windowsDriveWarning } = await import("../windows-drive.ts");
   const drive = windowsDriveWarning(onWindowsDrives(checkPlaces(root)));
   if (drive !== undefined) io.err(drive);
   const check = backend.setup.ready;

@@ -23,7 +23,6 @@ import { posixSh, shArgv } from "./sh.ts";
 import { UsageError, type ToolHelp } from "./tool-help.ts";
 import type { ArtifactRelation, BackendGate, BackendTool, CheckStep, ToolContext, ToolPin } from "./types.ts";
 import { printedPath, printedTail } from "../workflows/lib/printed-path.ts";
-import { onWindowsDrives, windowsDriveWarning } from "../windows-drive.ts";
 
 /**
  * The three tools every backend shares for judging a spec's quality: `mutate`, which runs a check on each small mutant
@@ -608,6 +607,8 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const scratch = await physicalPath(resolve(work));
         if (inside(root, scratch)) throw new UsageError(`--work ${printedPath(scratch)} is inside the project ${printedPath(root)}: put it outside, since mutate copies the project into it.\n${usage}`);
         if (inside(scratch, root) && madeInWork.test(relative(scratch, root).split(sep)[0] ?? "")) throw new UsageError(`The project ${printedPath(root)} is where mutate makes its copies in --work ${printedPath(scratch)}: choose another --work.\n${usage}`);
+        // Loaded as mutate starts, not with the backends, which plan check loads too.
+        const { onWindowsDrives, windowsDriveWarning } = await import("../windows-drive.ts");
         const drive = windowsDriveWarning(onWindowsDrives([{ what: "work", path: scratch }]));
         if (drive !== undefined) process.stderr.write(drive);
         const seed = optionValue(args, "--seed") ?? "pdd-kit";
