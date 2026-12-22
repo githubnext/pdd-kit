@@ -300,7 +300,7 @@ theorem bracketDepth_self (code : String) (f : Nat) : Pure.bracketDepth code f f
 
 theorem bracketDepth_succ (code : String) (f t : Nat) (h : f ≤ t) :
     Pure.bracketDepth code f (t + 1) = Pure.bracketDepth code f t +
-      (if Pure.opensBracket (JSString.slice code t (t + 1)) then 1 else if Pure.closesBracket (JSString.slice code t (t + 1)) then 0 - 1 else 0) := by
+      (if Pure.opensBracket (JSString.slice code t (t + 1)) then 1 else if Pure.closesBracket (JSString.slice code t (t + 1)) then -1 else 0) := by
   rw [Pure.bracketDepth, ite_eq_right (by omega)]
   simp only [Nat.add_sub_cancel, Nat.cast_add, Nat.cast_one, Int.add_sub_cancel]
 
@@ -521,13 +521,6 @@ theorem rawStringEnd_hashes (chars : Array String) (p hashes s : Nat) (hp : p = 
     · right; rw [charAt_of_lt chars _ hp']; exact hd hp'
     · left; ((try unfold Offset at *); omega)
   rw [h3, hz]; rfl
-
-theorem rbc_cond (c : String) (n : Nat) (w : Bool) :
-    ((decide (c = "r") || decide (c = "b") || decide (c = "c")) && !(decide (0 < n) && w)) = true ↔
-      ((c = "r" ∨ c = "b" ∨ c = "c") ∧ ¬(n > 0 ∧ w = true)) := by
-  cases w <;> simp [or_assoc]
-
-theorem and_cond (p q : Prop) [Decidable p] [Decidable q] : (decide p && decide q) = true ↔ p ∧ q := by simp
 
 theorem opens_not_closes (c : String) (h : Pure.opensBracket c = true) : ¬Pure.closesBracket c = true := by
   unfold Pure.opensBracket at h; unfold Pure.closesBracket

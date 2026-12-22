@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+// TRUSTED: hookRows's requires (as many texts as counts): every call, refuted ones too, passes two literal arrays of length 2, and the proofs apply hookRows_spec with that shown by rfl.
+// TRUSTED: stagesShown's requires (pitch >= 2, 0 <= runStage <= 2): every call, the refuted one too, passes pitch 2 and a literal stage of 1 or 2, and the proofs apply stagesShown_spec with that shown by decide.
 import { hookRows, lineFits, panelDrawing, pitchFor, runStation, stagesShown, type StagesShown } from "./compact-rules.ts";
 
 // The contracts of compact-rules.ts name only their parameters, so these spots hold through them alone.

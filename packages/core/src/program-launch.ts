@@ -236,3 +236,22 @@ export function execProgramSync(program: ResolvedProgram, args: readonly string[
   const started = prepared(program, args, options);
   return execFileSync(started.file, started.args, started.options);
 }
+
+/** How a program {@link runCommand} started ended, and what it printed on each stream; a program that couldn't start ends with code null. */
+export type CommandResult = { code: number | null; stdout: string; stderr: string };
+
+/**
+ * Runs `argv[0]`, found as {@link commandProgram} finds it, with the rest of `argv` in `cwd`, and collects what it prints.
+ * Each stream decodes as one UTF-8 text, so a character split between two chunks stays whole.
+ */
+export const runCommand = (argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv): Promise<CommandResult> => new Promise(done => {
+  const file = commandProgram(argv[0]!, cwd, env);
+  if (file === undefined) return done({ code: null, stdout: "", stderr: notOnPath(argv[0]!) });
+  const child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; });
+  child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));
+  child.on("close", code => done({ code, stdout, stderr }));
+});

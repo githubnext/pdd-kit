@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+// TRUSTED: boxLeft's requires (2 * half <= len <= 2 * half + 1): each call passes literal len and half, (15, 7) and (16, 8) twice, that meet it, and the proofs apply boxLeft_spec with that shown by decide.
+// TRUSTED: arrowLength's requires (left >= rail + 2): its one call, arrowLength(8, 22), passes literals with 22 >= 10, and the proof applies arrowLength_spec with that shown by decide.
+// TRUSTED: keptChars's requires (len >= 0, room >= 1, ellipsis >= 1): each call passes literals, (20, 10, 1), (10, 10, 1) and (9, 1, 1), that meet it, and the proofs apply keptChars_spec with that shown by decide.
+// TRUSTED: shapeIndex's requires (at least one length, as many ASCII lengths): each call passes two literal arrays of the same length, 7 or 5, and the proofs apply shapeIndex_spec with that shown by decide.
+// TRUSTED: jumpFill's requires (axis >= free + labelLen + 1): its one call, jumpFill(29, 10, 13), passes literals with 29 >= 24, and the proof applies jumpFill_spec with that shown by decide.
 import { armColumn, arrowLength, boxLeft, jumpFill, keptChars, railColumn, shapeIndex, spineBand, spineColumn, spotFreeColumnAscii, spotHalfOfOdd, spotLabelsClearLastRail, spotSecondBoxRow, spotThirdBoxRow, stopsBeside, tagWidth, wideFits } from "./flow-rules.ts";
 
 // The proof tests of flow-rules.ts whose contracts name only their parameters: each proves from the imported contract.

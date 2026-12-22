@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+// TRUSTED: isMissingTest's requires (isLastPart(name, last)): every call passes literals with last the part of name after its last dot (spot_other, Loans.spot_renew, helper), and the proofs show isLastPart true there by decide before they apply isMissingTest_spec through isMissingTest_eq
 import {
   canState, declaresName, endsWithOne, firstPlace, holdsOne, hostedTail, isLastPart, isMissingTest, isTestsFile,
   isUnknownTest, nextPlace, spotBlankLineEndsReading, spotCodeLineStopsReading, spotCommentsReadUpward,

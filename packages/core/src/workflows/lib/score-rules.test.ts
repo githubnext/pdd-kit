@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+// TRUSTED: mutantsWanted's requires (minimum >= 0): each call passes a literal minimum of 20, 10 or 0, and the proofs apply mutantsWanted_spec with that shown by decide.
 import { claimsTooMany, countProblem, fullRunProblem, gateStatus, mutantsWanted, requiredRuns, scoredMutants, settledStatus, standing, tooManyTimeouts, type CountProblem, type GateStatus, type Phase, type Relation, type Standing, type Stop } from "./score-rules.ts";
 
 // pdd_spot: a full run of 20 mutants where 2 timed out, exactly a tenth, is one the gate reads.

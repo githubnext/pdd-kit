@@ -104,8 +104,9 @@ export function splicesFrom(text: string, r: CRead, p: number, left: number): Of
   //@ decreases text.length - p
   if (p >= text.length) return 0;
   if (left > 0) return 1 + splicesFrom(text, r, p + 1, left - 1);
-  if (spliceLength(text, r, p) === 0) return 0;
-  return 1 + splicesFrom(text, r, p + 1, spliceLength(text, r, p) - 1);
+  const splice = spliceLength(text, r, p);
+  if (splice === 0) return 0;
+  return 1 + splicesFrom(text, r, p + 1, splice - 1);
 }
 
 /** A rule: whether a trigraph that the reading takes starts at `p`. */
@@ -416,10 +417,11 @@ export function plainSpan(text: string, r: CRead, p: number, lineStart: boolean,
     const contentsStart = rawQuoteAt(text, r, p) + 1;
     const delimiterEnd = delimiterEndFrom(text, r, contentsStart, contentsStart);
     const valid = text.slice(delimiterEnd, delimiterEnd + 1) === "(";
-    const close = valid ? ")" + text.slice(contentsStart, delimiterEnd) + "\"" : "\"";
+    const closeHead = valid ? ")" + text.slice(contentsStart, delimiterEnd) : "";
+    const close = closeHead + "\"";
     const closing = findFrom(text, close, valid ? delimiterEnd : contentsStart);
     const rawEnd = closing >= text.length ? text.length : closing + close.length;
-    return { end: rawEnd + splicesFrom(text, r, rawEnd, 0), from: contentsStart, to: closing >= text.length ? text.length : rawEnd - 1, comment: false, lineComment: false, lineStart: false };
+    return { end: rawEnd + splicesFrom(text, r, rawEnd, 0), from: contentsStart, to: closing >= text.length ? text.length : closing + closeHead.length, comment: false, lineComment: false, lineStart: false };
   }
   if (kind === 5) {
     const quote = logicalChar(text, r, p);
@@ -463,9 +465,9 @@ export function cSpan(text: string, r: CRead, p: number, lineStart: boolean, pre
   const p1 = logicalNext(text, r, p);
   if (lineStart && (c === "#" || (c === "%" && logicalChar(text, r, p1) === ":"))) {
     const name = c === "#" ? p1 : logicalNext(text, r, p1);
-    const directiveEnd = directiveEndFrom(text, r, name, name, name, 0);
-    const stopped = directiveEnd < text.length && logicalChar(text, r, directiveEnd) !== "\n";
-    return { end: stopped ? text.length : directiveEnd, from: p, to: stopped ? p : directiveEnd, comment: false, lineComment: false, lineStart: false };
+    const directiveEndAt = directiveEndFrom(text, r, name, name, name, 0);
+    const stopped = directiveEndAt < text.length && logicalChar(text, r, directiveEndAt) !== "\n";
+    return { end: stopped ? text.length : directiveEndAt, from: p, to: stopped ? p : directiveEndAt, comment: false, lineComment: false, lineStart: false };
   }
   return plainSpan(text, r, p, lineStart, prev);
 }
@@ -1294,10 +1296,11 @@ export function spanPlain(text: string, r: CRead, p: number, lineStart: boolean,
     const contentsStart = rawQuote(text, r, p) + 1;
     const delimiterEnd = delimiterEndFrom(text, r, contentsStart, contentsStart);
     const valid = text.slice(delimiterEnd, delimiterEnd + 1) === "(";
-    const close = valid ? ")" + text.slice(contentsStart, delimiterEnd) + "\"" : "\"";
+    const closeHead = valid ? ")" + text.slice(contentsStart, delimiterEnd) : "";
+    const close = closeHead + "\"";
     const closing = findText(text, close, valid ? delimiterEnd : contentsStart);
     const rawEnd = closing >= text.length ? text.length : closing + close.length;
-    return { end: rawEnd + splicesRun(text, r, rawEnd), from: contentsStart, to: closing >= text.length ? text.length : rawEnd - 1, comment: false, lineComment: false, lineStart: false };
+    return { end: rawEnd + splicesRun(text, r, rawEnd), from: contentsStart, to: closing >= text.length ? text.length : closing + closeHead.length, comment: false, lineComment: false, lineStart: false };
   }
   if (kind === 5) {
     const quote = logicalChar(text, r, p);
@@ -1407,13 +1410,14 @@ export function readCText(text: string, r: CRead): CMasks {
     //@ invariant p <= text.length
     //@ invariant starts.length + commentsFrom(text, r, p, tokenEnd, next, lineStart, prev).length === readComments(text, r).length
     //@ invariant forall(i: nat, i < starts.length ==> starts[i] === readComments(text, r)[i])
-    //@ invariant forall(i: nat, i < commentsFrom(text, r, p, tokenEnd, next, lineStart, prev).length ==> commentsFrom(text, r, p, tokenEnd, next, lineStart, prev)[i] === readComments(text, r)[starts.length + i])
+    //@ invariant commentsFrom(text, r, p, tokenEnd, next, lineStart, prev) === readComments(text, r).slice(starts.length)
     //@ invariant codeDone + codeParts.join("") + maskFrom(text, r, false, p, tokenEnd, next, lineStart, prev, from, to, comment) === readMask(text, r, false)
     //@ invariant plainDone + plainParts.join("") + maskFrom(text, r, true, p, tokenEnd, next, lineStart, prev, from, to, comment) === readMask(text, r, true)
     //@ invariant forall(i: nat, i < starts.length ==> starts[i] < p)
     //@ invariant ends.length === starts.length
     //@ invariant forall(i: nat, i < ends.length ==> ends[i] === lineEndFrom(text, r, readComments(text, r)[i], readComments(text, r)[i]))
     //@ invariant forall(i: nat, forall(j: nat, i < j && j < starts.length ==> starts[i] < starts[j]))
+    //@ invariant starts.length <= readComments(text, r).length
     //@ decreases text.length - p
     const ch = text.slice(p, p + 1);
     const keep = ch === "\n" || ch === "\r";

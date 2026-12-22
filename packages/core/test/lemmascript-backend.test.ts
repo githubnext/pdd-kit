@@ -31,7 +31,7 @@ import { lscLock } from "../src/backends/lemmascript/pins.ts";
 import { lemmascriptToolSource } from "../src/backends/lemmascript/sources.ts";
 import { configureLemmaScriptPackages } from "../src/backends/lemmascript/verifiers.ts";
 import { tsMarkers } from "../src/backends/lemmascript/markers.ts";
-import { attemptsBlock, attemptTactic, lakePackage, lemmascriptTrust } from "../src/backends/lemmascript/trust.ts";
+import { attemptsBlock, attemptTactic, lakePackage, lemmascriptTrust, spawnRun } from "../src/backends/lemmascript/trust.ts";
 import { leanAuditProgram } from "../src/backends/lean-kit/audit.ts";
 import { repositoryRoot } from "../src/plans/plan-tests.ts";
 import { lscHome, lscLockLimit, lscPackage } from "../src/backends/lemmascript/lsc-package.ts";
@@ -3466,4 +3466,13 @@ test("real LemmaScript: an imported function no checked file proves needs its TR
     } finally {
         await rm(cwd, { recursive: true, force: true });
     }
+});
+
+test("spawnRun keeps a character that reaches it split between two chunks of a program's output whole", async () => {
+  // Writes the two bytes of "é" apart on each stream, so each arrives in a chunk of its own.
+  const program = [
+    "for (const stream of [process.stdout, process.stderr]) stream.write(Buffer.from([0xc3]));",
+    "setTimeout(() => { for (const stream of [process.stdout, process.stderr]) stream.write(Buffer.from([0xa9])); }, 200);",
+  ].join("\n");
+  assert.deepEqual(await spawnRun([process.execPath, "-e", program], process.cwd()), { code: 0, stdout: "é", stderr: "é" });
 });

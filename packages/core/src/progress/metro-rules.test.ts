@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+// TRUSTED: trackLabelStart's requires (spare >= 0): every call, the refuted one too, passes a literal spare of 0, 1 or 2, and the proofs apply trackLabelStart_spec with that shown by decide.
+// TRUSTED: trackLabelGap's requires (span >= 1): each call passes a literal span, 1 or 5, and the proofs apply trackLabelGap_spec with that shown by decide.
 import { clearOfLeg, column, cutKeep, fitsWidth, labelRoom, narrowMap, rowLength, runsLeft, sharedEnd, shownWidth, spotEightFit, spotFiveFit, spotFlagPastTheTable, spotFourFit, spotNothingFits, spotOneFits, spotPastTheTable, spotSevenSkipped, spotThreeFit, spotTwoFit, stubRoom, tagShowsCount, trackLabelGap, trackLabelStart, trackLabelWidth, turnAt, turnColumn } from "./metro-rules.ts";
 
 // These rules' contracts name only their parameters, so these spots hold through the contracts alone.

@@ -246,22 +246,22 @@ method token (text : String) (k : Nat) (cLike : Bool) (csharp : Bool) (lineStart
       let _t6 ← quoteRun text k
       let quotes := _t6
       let _t7 ← findQuotes text quotes (k + quotes)
-      let close := _t7
-      let raw := if close ≥ 0 then close + quotes else text.length
-      return { «end» := raw, «from» := k + 1, «to» := raw - 1, comment := false, lineComment := false, lineStart := JSString.slice text (raw - 1) raw = "\n" }
+      let rawClose := _t7
+      let raw := if rawClose ≥ 0 then rawClose + quotes else text.length
+      return { «end» := raw, «from» := k + 1, «to» := if raw > 0 then raw - 1 else -1, comment := false, lineComment := false, lineStart := JSString.slice text (raw - 1) raw = "\n" }
     if kind = 6 then
       let quoteAt := if JSString.slice text (k + 1) (k + 2) = "\"" then k + 1 else k + 2
       let _t8 ← verbatimEnd text quoteAt
       let verbatim := _t8
-      return { «end» := verbatim, «from» := quoteAt + 1, «to» := verbatim - 1, comment := false, lineComment := false, lineStart := JSString.slice text (verbatim - 1) verbatim = "\n" }
+      return { «end» := verbatim, «from» := quoteAt + 1, «to» := if verbatim > 0 then verbatim - 1 else -1, comment := false, lineComment := false, lineStart := JSString.slice text (verbatim - 1) verbatim = "\n" }
     if kind = 7 then
       let _t9 ← quoteEnd text k (JSString.slice text k (k + 1))
       let quoted := _t9
-      return { «end» := quoted, «from» := k + 1, «to» := quoted - 1, comment := false, lineComment := false, lineStart := JSString.slice text (quoted - 1) quoted = "\n" }
+      return { «end» := quoted, «from» := k + 1, «to» := if quoted > 0 then quoted - 1 else -1, comment := false, lineComment := false, lineStart := JSString.slice text (quoted - 1) quoted = "\n" }
     if kind = 8 then
       let _t10 ← charLiteralRule text k
       let literal := _t10
-      return { «end» := k + literal, «from» := k + 1, «to» := k + literal - 1, comment := false, lineComment := false, lineStart := JSString.slice text (k + literal - 1) (k + literal) = "\n" }
+      return { «end» := k + literal, «from» := k + 1, «to» := if k + literal > 0 then k + literal - 1 else -1, comment := false, lineComment := false, lineStart := JSString.slice text (k + literal - 1) (k + literal) = "\n" }
     return { «end» := k + 1, «from» := k, «to» := k, comment := false, lineComment := false, lineStart := false }
 
 method maskText (text : String) (cLike : Bool) (csharp : Bool) returns (res : Masked)
@@ -306,8 +306,9 @@ method maskText (text : String) (cLike : Bool) (csharp : Bool) returns (res : Ma
       invariant invariant_13: (plainDone ++ (String.intercalate "" plainParts.toList) ++ Pure.uncommentedRule text cLike csharp k tokenEnd lineStart comment = Pure.uncommentedRule text cLike csharp 0 0 true false : Prop)
       invariant invariant_14: (starts.size + (Pure.lineCommentsRule text cLike csharp k tokenEnd lineStart).size = (Pure.lineCommentsRule text cLike csharp 0 0 true).size : Prop)
       invariant invariant_15: (∀ c : Nat, c < starts.size → starts[c]! = (Pure.lineCommentsRule text cLike csharp 0 0 true)[c]! : Prop)
-      invariant invariant_16: (∀ c : Nat, c < (Pure.lineCommentsRule text cLike csharp k tokenEnd lineStart).size → (Pure.lineCommentsRule text cLike csharp k tokenEnd lineStart)[c]! = (Pure.lineCommentsRule text cLike csharp 0 0 true)[starts.size + c]! : Prop)
+      invariant invariant_16: ((Pure.lineCommentsRule text cLike csharp 0 0 true).extract starts.size (Pure.lineCommentsRule text cLike csharp 0 0 true).size = Pure.lineCommentsRule text cLike csharp k tokenEnd lineStart : Prop)
       invariant invariant_17: (∀ c : Nat, c < starts.size → ends[c]! = Pure.lineEndRule text cLike (Pure.lineCommentsRule text cLike csharp 0 0 true)[c]! ∧ lines[c]! = 1 + Pure.newlinesBefore text cLike (Pure.lineCommentsRule text cLike csharp 0 0 true)[c]! : Prop)
+      invariant invariant_18: (starts.size ≤ (Pure.lineCommentsRule text cLike csharp 0 0 true).size : Prop)
       decreasing text.length - k
     do
       if k ≥ tokenEnd then
@@ -619,7 +620,8 @@ method attributeLineFlags (code : String) returns (res : Array Bool)
       invariant invariant_1: (k ≤ code.length + 1 : Prop)
       invariant invariant_2: (only.size + (Pure.attributeLinesRule code k state depth sawCode allInside).size = (Pure.attributeLinesRule code 0 0 0 false true).size : Prop)
       invariant invariant_3: (∀ i : Nat, i < only.size → only[i]! = (Pure.attributeLinesRule code 0 0 0 false true)[i]! : Prop)
-      invariant invariant_4: (∀ i : Nat, i < (Pure.attributeLinesRule code k state depth sawCode allInside).size → (Pure.attributeLinesRule code k state depth sawCode allInside)[i]! = (Pure.attributeLinesRule code 0 0 0 false true)[only.size + i]! : Prop)
+      invariant invariant_4: ((Pure.attributeLinesRule code 0 0 0 false true).extract only.size (Pure.attributeLinesRule code 0 0 0 false true).size = Pure.attributeLinesRule code k state depth sawCode allInside : Prop)
+      invariant invariant_5: (only.size ≤ (Pure.attributeLinesRule code 0 0 0 false true).size : Prop)
       decreasing code.length + 1 - k
     do
       let c := JSString.slice code k (k + 1)

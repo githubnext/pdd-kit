@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+// TRUSTED: applied's requires (0 <= start <= end <= text.length): every call, refuted ones too, passes literals that meet it, ("x < 3", 2, 3) and ("a && b", 1, 6), and the proofs apply applied_spec through applied_toList with the bounds shown by decide.
+// TRUSTED: operatorFirsts's requires (as many keys as operators): every call, refuted ones too, passes literal arrays of one length, 3 or 2, and the proofs apply operatorFirsts_spec with that shown by rfl.
+// TRUSTED: keyOrder's requires (as many keys as operators): every call, the refuted one too, passes three operators and three literal keys, and the proof applies keyOrder_spec with that shown by rfl.
 import { applied, keyOrder, operatorFirsts, restByKey, sampledIndices, sortedByKey } from "./mutant-rules.ts";
 
 // pdd_spot: swapping the < in "x < 3" for > gives "x > 3".

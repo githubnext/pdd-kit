@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+// TRUSTED: planVerdict's requires (misses, problems and unread >= 0): every call passes literal counts of 0, 1 or 2, and the proofs apply planVerdict_spec with that shown by decide
+// TRUSTED: namesContracts's requires (0 <= count <= list.length): its one call passes merged.length as the count of merged itself, and the proof applies namesContracts_spec with that shown by omega and le_refl
 import {
   boldLabelText, groupKindOf, groupLabelOf, isRefutedTestName, isTestNameText, mergeUnread, namesContracts, planVerdict,
   sectionReferenceOf,

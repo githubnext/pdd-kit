@@ -431,7 +431,7 @@ method readTemplate (units : Array String) («at» : Offset) (scan : Offset) (re
     let read := _branch4
     let mut _branch5 : Reader := (default : Reader)
     if closing then
-      let _t18 ← withTemplates read (reader.templates.extract 0 ((reader.templates).size - 1)) read.templateHead
+      let _t18 ← withTemplates read (if (reader.templates).size > 0 then reader.templates.extract 0 ((reader.templates).size - 1) else #[]) read.templateHead
       _branch5 := _t18
     else
       _branch5 := reader
@@ -444,7 +444,7 @@ method readTemplate (units : Array String) («at» : Offset) (scan : Offset) (re
       return _t21
     let _t22 ← templateStop units scan
     let stop := _t22
-    let _t23 ← readToken units closed «at» stop true (stop - 1 ≥ specEnd)
+    let _t23 ← readToken units closed «at» stop true (stop ≥ specEnd + 1)
     return _t23
 
 method maskSpans (units : Array String) (language : String) returns (res : MaskSpans)
@@ -518,7 +518,8 @@ method maskSpans (units : Array String) (language : String) returns (res : MaskS
         let _t24 ← specLineAt units «at» language
         if _t24 then
           let _t25 ← lineEnd units «at»
-          let «end» := _t25
+          let specFound := _t25
+          let «end» := if specFound ≥ 0 then specFound else 0
           specEnd := «end»
           specStarts := Array.push specStarts «at»
           specEnds := Array.push specEnds «end»
@@ -529,7 +530,8 @@ method maskSpans (units : Array String) (language : String) returns (res : MaskS
           let _t26 ← lineCommentAt units «at» language
           if _t26 then
             let _t27 ← lineEnd units «at»
-            let lineStop := _t27
+            let lineFound := _t27
+            let lineStop := if lineFound ≥ 0 then lineFound else 0
             hiddenStarts := Array.push hiddenStarts «at»
             hiddenEnds := Array.push hiddenEnds lineStop
             «at» := lineStop
@@ -537,7 +539,8 @@ method maskSpans (units : Array String) (language : String) returns (res : MaskS
             let _t28 ← blockOpenAt units «at» language
             if _t28 then
               let _t29 ← blockEnd units «at» language
-              let blockStop := _t29
+              let blockFound := _t29
+              let blockStop := if blockFound ≥ 0 then blockFound else 0
               hiddenStarts := Array.push hiddenStarts «at»
               hiddenEnds := Array.push hiddenEnds blockStop
               «at» := blockStop
@@ -545,7 +548,8 @@ method maskSpans (units : Array String) (language : String) returns (res : MaskS
               let _t30 ← tripleAt units «at» language
               if _t30 then
                 let _t31 ← tripleEnd units «at»
-                let tripleStop := _t31
+                let tripleFound := _t31
+                let tripleStop := if tripleFound ≥ 0 then tripleFound else 0
                 hiddenStarts := Array.push hiddenStarts «at»
                 hiddenEnds := Array.push hiddenEnds tripleStop
                 «at» := tripleStop
@@ -554,7 +558,8 @@ method maskSpans (units : Array String) (language : String) returns (res : MaskS
                 if _t32 then
                   let _t33 ← quoteEnd units «at»
                   let scan := _t33
-                  let stop := if scan < units.size then scan + 1 else units.size
+                  let quoteFound := if scan < units.size then scan + 1 else units.size
+                  let stop := if quoteFound ≥ 0 then quoteFound else 0
                   let _t34 ← unitIs units «at» "\""
                   let mut _branch6 : Bool := _t34 && language = "csharp"
                   if _branch6 then
@@ -586,18 +591,20 @@ method maskSpans (units : Array String) (language : String) returns (res : MaskS
                   if _branch8 then
                     let _t41 ← regexClose units «at»
                     let _t40 ← flagsEnd units (_t41 + 1)
-                    let stop := _t40
+                    let regexFound := _t40
+                    let regexStop := if regexFound ≥ 0 then regexFound else 0
                     hiddenStarts := Array.push hiddenStarts «at»
-                    hiddenEnds := Array.push hiddenEnds stop
-                    reader ← readToken units reader «at» stop true true
-                    «at» := stop
+                    hiddenEnds := Array.push hiddenEnds regexStop
+                    reader ← readToken units reader «at» regexStop true true
+                    «at» := regexStop
                   else
                     let _t42 ← templateAt units «at» language reader.templates
                     if _t42 then
                       let _t43 ← templateEnd units «at»
                       let templateScan := _t43
                       let _t44 ← templateStop units templateScan
-                      let templateStopAt := _t44
+                      let templateFound := _t44
+                      let templateStopAt := if templateFound ≥ 0 then templateFound else 0
                       hiddenStarts := Array.push hiddenStarts «at»
                       hiddenEnds := Array.push hiddenEnds templateStopAt
                       reader ← readTemplate units «at» templateScan reader language specEnd

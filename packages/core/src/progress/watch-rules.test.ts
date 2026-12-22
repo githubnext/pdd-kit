@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+// TRUSTED: screenWindow's requires (count >= 0, at === -1 or 0 <= at < count - 2): every call, the refuted one too, passes literals that meet it, (0, 0, -1), (5, 5, 2), (5, 2, 2), (8, 4, -1) and (7, 3, 4), and each proof's finish takes screenWindow_spec only by showing them.
 import { currentSelection, missingTerminal, screenWindow, watchAction, type WatchAction } from "./watch-rules.ts";
 
 // The key spots call watchAction itself, so they hold only through its contract, which names nothing but its key.

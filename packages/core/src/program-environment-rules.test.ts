@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+// TRUSTED: pathIndex's requires (names as long as spelled): every call passes two literal arrays of one length, and the proofs apply pathIndex_spec with that shown by rfl
 import {
   childKeeps, pathIndex, spotProgramDropsFunction, spotProgramDropsPath, spotProgramKeepsHome, spotShellStateBashOptions, spotShellStateEnv, spotShellStateFunction,
   spotShellStateHome, spotShellStateLineFeed, spotShellStateLonger, spotShellStateNoEnding, spotShellStateNoName, spotShellStateOlderFunction, spotShellStateReturn,

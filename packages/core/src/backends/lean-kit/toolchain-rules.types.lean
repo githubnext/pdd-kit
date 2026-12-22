@@ -95,7 +95,11 @@ def spotOverrideLeanOff  : String :=
   ((pinnedSettings "PATH" "/usr/bin" "/lean/bin" "/elan" "leanprover/lean4:v4.34.0" "/lean/bin/lean" "/lean" false)[3]!).value
 
 def spotElanEmpty  : String :=
-  ((pinnedSettings "PATH" "/usr/bin" "/lean/bin" "/elan" "leanprover/lean4:v4.34.0" "/lean/bin/lean" "/lean" false)[6]!).value
+  let settings := pinnedSettings "PATH" "/usr/bin" "/lean/bin" "/elan" "leanprover/lean4:v4.34.0" "/lean/bin/lean" "/lean" false
+  if settings.size > 6 then
+    (settings[6]!).value
+  else
+    "none"
 
 def spotPathFirstOnPosix  : String :=
   ((pinnedSettings "PATH" "/usr/bin:/bin" "/lean/bin" "/elan" "leanprover/lean4:v4.34.0" "/lean/bin/lean" "/lean" false)[0]!).value

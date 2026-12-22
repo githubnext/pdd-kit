@@ -151,8 +151,10 @@ test("the native audit and command reader print and exit exactly as lean --run o
 
   const project = temporary("pdd-kit-lean-helper-project-");
   await writeFile(join(project, "lean-toolchain"), "leanprover/lean4:v4.34.0\n");
-  await writeFile(join(project, "lakefile.toml"), 'name = "fixture"\ndefaultTargets = ["Fixture"]\n\n[[lean_lib]]\nname = "Fixture"\nroots = ["Probe", "Unchecked", "Other", "OrderA", "OrderB", "Bare"]\n');
+  await writeFile(join(project, "lakefile.toml"), 'name = "fixture"\ndefaultTargets = ["Fixture"]\n\n[[lean_lib]]\nname = "Fixture"\nroots = ["Shared", "Probe", "Unchecked", "Other", "OrderA", "OrderB", "Solo", "Bare"]\n');
+  await writeFile(join(project, "Shared.lean"), "def Shared.s : Nat := 0\n");
   await writeFile(join(project, "Probe.lean"), [
+    "import Shared",
     "def Probe.f (x : Nat) : Nat := x + 1",
     "def Probe.f.spec_triple : Prop := ∀ x, Probe.f x = x + 1",
     "theorem Probe.f.spec : ∀ x, Probe.f x = x + 1 := fun _ => rfl",
@@ -167,17 +169,19 @@ test("the native audit and command reader print and exit exactly as lean --run o
   ].join("\n"));
   // A theorem of False added without the kernel's check, which only the audit's replay through the kernel finds.
   await writeFile(join(project, "Unchecked.lean"), [
+    "import Shared",
     "import Lean",
     "open Lean in",
     "set_option debug.skipKernelTC true in",
     "run_meta addDecl (.thmDecl { name := `Unchecked.bad, levelParams := [], type := mkConst ``False, value := mkConst ``True.intro })",
     "",
   ].join("\n"));
-  // Modules for Lean's audit of several files in one run: two that import the same modules in other orders, and one
-  // that imports nothing, not even Init, so it starts with no import any other does.
-  await writeFile(join(project, "Other.lean"), "def Other.g : Nat := 1\n");
-  await writeFile(join(project, "OrderA.lean"), "import Probe\nimport Other\ndef OrderA.a : Nat := Probe.f Other.g\n");
-  await writeFile(join(project, "OrderB.lean"), "import Other\nimport Probe\ndef OrderB.b : Nat := Other.g\n");
+  // Modules for Lean's audit of several files in one run: two that import the same modules in other orders, one that
+  // names no import, so it shares only the Init that Lean adds, and one that imports nothing, not even Init.
+  await writeFile(join(project, "Other.lean"), "import Shared\ndef Other.g : Nat := 1\n");
+  await writeFile(join(project, "OrderA.lean"), "import Shared\nimport Probe\nimport Other\ndef OrderA.a : Nat := Probe.f Other.g\n");
+  await writeFile(join(project, "OrderB.lean"), "import Shared\nimport Other\nimport Probe\ndef OrderB.b : Nat := Other.g\n");
+  await writeFile(join(project, "Solo.lean"), "def Solo.x : Nat := 0\n");
   await writeFile(join(project, "Bare.lean"), "prelude\ndef Bare.x : Sort 2 := Sort 1\n");
   const signal = AbortSignal.timeout(10 * 60_000);
   const built = await runProcess([realLean.lake, "build"], { cwd: project, env, signal });
@@ -225,9 +229,10 @@ test("the native audit and command reader print and exit exactly as lean --run o
     // Two files whose modules import the same modules in other orders, then swapped.
     [[], [["OrderA"], ["OrderB"]], /"request":1\}/],
     [[], [["OrderB"], ["OrderA"]], /"request":1\}/],
-    // A module that starts with no import the other does: the run exits 4 before it imports anything, and each request
-    // is audited in a run of its own.
+    // A module that starts with no import the other does, or with Init alone: the run exits 4 before it imports
+    // anything, and each request is audited in a run of its own.
     [[], [["Bare"], ["Probe"]], /^$/],
+    [[], [["Solo"], ["Probe"]], /^$/],
     // The kernel rejects the second request after the first's frame closed, or the first before the second's opens.
     [[], [["Probe"], ["Unchecked"]], /"replayed":0\}\n.*"request":1/s],
     [[], [["Unchecked"], ["Probe"]], /^(?![\s\S]*"request":1)/],
@@ -245,7 +250,7 @@ test("the native audit and command reader print and exit exactly as lean --run o
     const shown = args.join(" ");
     assert.deepEqual({ code: fast!.exit_code, stdout: fast!.stdout, stderr: fast!.stderr }, { code: slow!.exit_code, stdout: slow!.stdout, stderr: slow!.stderr }, shown);
     assert.match(slow!.stdout, expect, shown);
-    if (requests[0]![0] === "Bare") assert.equal(slow!.exit_code, 4, shown);
+    if (["Bare", "Solo"].includes(requests[0]![0]!)) assert.equal(slow!.exit_code, 4, shown);
     const audit = async (argv: readonly string[]) => {
       const result = await runProcess((await helpers.command("PddKitAudit", realLean, leanAuditProgram, [...scope, ...argv])).argv, { cwd: project, env, signal });
       return { code: result.exit_code, stdout: result.stdout, stderr: result.stderr };

@@ -1733,7 +1733,7 @@ const needsTypeScript = typescript === undefined ? `the pinned lsc ${lscPin.vers
 test("LemmaScript: every function has the theorem prove_correct states, an //@ extern carries its TRUSTED comment, and an import is proved only by a checked file, else its import carries one too, with a contract or without", { skip: needsTypeScript }, async t => {
   const root = await project(t, {
     "package.json": "{}\n", "lakefile.lean": "", "tsconfig.json": sharedTsconfig,
-    "src/price.ts": "import roundUp from \"round-up\";\nimport { bump } from \"./bump\";\n\n// TRUSTED: the package's rounding returns a non-negative number\n//@ extern roundUp\n//@ ensures \\result >= 0\ndeclare function roundUpContract(x: number): number;\n\n//@ ensures \\result >= 0\nexport function total(p: number): number {\n  return bump(roundUp(p));\n}\n",
+    "src/price.ts": "\nimport { bump } from \"./bump\";\n\n// TRUSTED: the package's rounding returns a non-negative number\n//@ extern roundUp\n//@ ensures \\result >= 0\ndeclare function roundUp(x: number): number;\n\n//@ ensures \\result >= 0\nexport function total(p: number): number {\n  return bump(roundUp(p));\n}\n",
     "src/price.def.lean": "", "src/price.proof.lean": "", "src/price.types.lean": "",
     "src/bump.ts": "//@ ensures \\result >= x\nexport function bump(x: number): number {\n  return x + 1;\n}\n",
     "src/bump.def.lean": "", "src/bump.proof.lean": "",
@@ -1777,6 +1777,36 @@ test("LemmaScript: every function has the theorem prove_correct states, an //@ e
   assert.match(untrusted.text, /^MISSING {4}\/\/@ extern roundUp .* {2}src\/price\.ts:6 {2}\(no "\/\/ TRUSTED: <why>"/m);
 });
 
+test("LemmaScript: an imported function's //@ requires, which lsc's Lean never checks where the file calls it, needs a TRUSTED comment at the import even when a checked file proves the function (#746)", { skip: needsTypeScript }, async t => {
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "", "tsconfig.json": sharedTsconfig,
+    "src/use.ts": "import { half } from \"./half\";\n\n//@ ensures \\result >= 0\nexport function use(x: number): number {\n  return half(x);\n}\n",
+    "src/use.def.lean": "", "src/use.proof.lean": "", "src/use.types.lean": "",
+    "src/half.ts": "//@ requires x >= 0\n//@ ensures \\result >= 0\nexport function half(x: number): number {\n  return x;\n}\n",
+    "src/half.def.lean": "", "src/half.proof.lean": "",
+  });
+  const params = [{ name: "x", tsType: "number", type: { kind: "int" } }];
+  const answers = {
+    extract: {
+      "use.ts": { functions: [fn("use")], externs: [{ ...extern("half", ["\\result >= 0"]), requires: ["x >= 0"], params }] },
+      "half.ts": { functions: [{ ...fn("half"), requires: ["x >= 0"], ensures: ["\\result >= 0"], params, tsParams: [{ kind: "simple", binds: ["x"] }] }], externs: [] },
+    },
+    audit: {
+      use: [...provedAudit("use", "use", ["propext", "half_spec"]), record("half_spec", "«use.types»", "axiom", { axioms: ["half_spec"] })],
+      half: provedAudit("half", "half"),
+    },
+  };
+  const gate = () => lemmascriptTrust({ files: ["src/use.ts", "src/half.ts"].map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", run: fakeRun(answers), typescript: typescript! });
+  const unchecked = await gate();
+  assert.equal(unchecked.ok, false, unchecked.text);
+  assert.match(unchecked.text, /^proven {5}half {2}imported from src\/half\.ts, which this gate checks too$/m, "the function itself is proved where it is defined");
+  assert.match(unchecked.text, /^MISSING {4}imported half, which src\/half\.ts proves \(lsc's opaque half, whose contract is the axiom half_spec; lsc \S+ never checks its requires \(x >= 0\) where this file calls it: .*\) {2}src\/use\.ts:1 /m);
+  await writeFile(join(root, "src/use.ts"), `// TRUSTED: use's callers pass x >= 0, which its own requires would say\n${await readFile(join(root, "src/use.ts"), "utf8")}`);
+  const carried = await gate();
+  assert.equal(carried.ok, true, carried.text);
+  assert.match(carried.text, /^justified {2}imported half, which src\/half\.ts proves .* {2}src\/use\.ts:2 {2}\/\/ TRUSTED: use's callers pass x >= 0/m);
+});
+
 test("LemmaScript: the gate runs every soundness check resolution runs, so a unit with module-scope state or an accessor doesn't count, though its proof builds", async t => {
   const root = await project(t, {
     "package.json": "{}\n", "lakefile.lean": "",
@@ -1804,8 +1834,51 @@ test("LemmaScript: the gate runs every soundness check resolution runs, so a uni
   assert.match(unsound.text, /^proven {5}add {2}src\/state\.ts /m, "its proof builds");
   assert.match(unsound.text, /^UNSOUND {4}src\/state\.ts:4 {2}module state: `add` mentions `total`, a module-scope `let` declared on line 1/m);
   assert.match(unsound.text, /^UNSOUND {4}src\/getter\.ts:3 {2}accessor: defines the accessor `get v`/m);
-  assert.doesNotMatch(unsound.text, /^UNSOUND {4}src\/clamp\.ts/m);
-  assert.match(unsound.text, /\ntrust account: 2 problem\(s\)/);
+  assert.match(unsound.text, /^UNFAITHFUL src\/state\.ts:1 {2}`let total = 0;` is a module-scope binding other than one const \(faithful subset: module-const\)$/m, "the faithful subset refuses the module-scope let too");
+  assert.match(unsound.text, /^UNFAITHFUL src\/getter\.ts:3 {2}`\{ get v\(\) \{ return 2; \} \}` has `get v\(\) \{ return 2; \}`/m, "and the getter");
+  assert.doesNotMatch(unsound.text, /^(UNSOUND|UNFAITHFUL) +src\/clamp\.ts/m);
+  assert.match(unsound.text, /\ntrust account: 6 problem\(s\)/);
+});
+
+test("LemmaScript: the gate runs the faithful subset on each file's code and //@ clauses, as report does, so a proof of code lsc's Lean computes otherwise than Node doesn't count, though it builds (#746)", async t => {
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    "src/head.ts": "//@ requires xs.length > 0\n//@ ensures \\result === xs[0]\nexport function head(xs: number[]): number {\n  return xs.length > 0 ? xs[0] : 0;\n}\n",
+    "src/head.def.lean": "", "src/head.proof.lean": "",
+    "src/one.ts": "//@ ensures \\result.length > 0\n//@ ensures \\result[0] >= 1\nexport function one(): number[] {\n  return [1];\n}\n",
+    "src/one.def.lean": "", "src/one.proof.lean": "",
+  });
+  const nat = { kind: "nat" };
+  const result = { kind: "var", name: "\\result", ty: { kind: "array", elem: { kind: "int" } } };
+  const nonEmpty = { kind: "binop", op: ">", left: { kind: "field", obj: result, field: "length", ty: nat, isDiscriminant: false }, right: { kind: "num", value: 0, ty: nat }, ty: { kind: "bool" } };
+  const firstIsOne = { kind: "binop", op: ">=", left: { kind: "index", obj: result, idx: { kind: "num", value: 0, ty: nat }, ty: { kind: "int" } }, right: { kind: "num", value: 1, ty: nat }, ty: { kind: "bool" } };
+  const gate = async (ensures: object[]) => {
+    const base = fakeRun({
+      extract: { "head.ts": { functions: [{ ...fn("head"), requires: ["xs.length > 0"], ensures: ["\\result === xs[0]"] }], externs: [] }, "one.ts": { functions: [{ ...fn("one"), ensures: ensures.map((_, at) => `clause ${at}`) }], externs: [] } },
+      audit: { head: provedAudit("head", "head"), one: provedAudit("one", "one") },
+    });
+    // lsc's typed IR of one.ts, as lsc info --typed --bodies prints it at the pin, with the ensures given.
+    const run: Run = async (argv, cwd, env) => {
+      const [tool, command] = asLsc(argv);
+      if (tool === "lsc" && command === "info" && argv.at(-1)!.endsWith("one.ts")) return { code: 0, stdout: JSON.stringify({ typeDecls: [], functions: [{ name: "one", requires: [], ensures, body: [] }] }), stderr: "" };
+      return base(argv, cwd, env);
+    };
+    return lemmascriptTrust({ files: ["src/head.ts", "src/one.ts"].map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", run });
+  };
+  const faithful = await gate([nonEmpty, firstIsOne]);
+  assert.equal(faithful.ok, true, faithful.text);
+  assert.doesNotMatch(faithful.text, /^UNFAITHFUL/m);
+
+  const unguardedClause = await gate([firstIsOne]);
+  assert.equal(unguardedClause.ok, false, unguardedClause.text);
+  assert.match(unguardedClause.text, /^UNFAITHFUL src\/one\.ts:2 {2}`one`'s ensures `[^`]*\[0\]` reads an element where nothing before it .* \(faithful subset: clause-element-read\)$/m, "a clause's element read with no bound shown first");
+  assert.match(unguardedClause.text, /^proven {5}one {2}src\/one\.ts /m, "its proof builds");
+  assert.match(unguardedClause.text, /\ntrust account: 1 problem\(s\)/);
+
+  await writeFile(join(root, "src/head.ts"), "//@ requires xs.length > 0\n//@ ensures \\result === xs[0]\nexport function head(xs: number[]): number {\n  return xs[1];\n}\n");
+  const unguardedCode = await gate([nonEmpty, firstIsOne]);
+  assert.equal(unguardedCode.ok, false, unguardedCode.text);
+  assert.match(unguardedCode.text, /^UNFAITHFUL src\/head\.ts:4 {2}`xs\[1\]` reads an element where nothing shows the index is in range.* \(faithful subset: element-read\)$/m, "an element read with no bound shown");
 });
 
 test("LemmaScript: the copy a //@ verify check reads goes in a new file of its own beside the file, never through a link a project put at a name it could guess", async t => {
@@ -2035,11 +2108,11 @@ test("LemmaScript, evidence ablation, before Lean: lsc's reports of each file, e
     { name: "a captured line of lsc gen's that isn't JSON", run: "lsc gen clamp.ts", change: (result, env) => ({ ...result, stdout: `${nonce(env)} not json\n${result.stdout}` }), shows: [refuses("lsc gen's run printed lines pdd-kit's capture can't read: \"not json\" isn't a file lsc wrote or a change the capture refused")], problems: 1 },
     { name: "git ls-files exiting 1", run: "git ls-files", change: exits, shows: [/^PROBLEM {4}git ls-files failed, so which files import a refuted SPOT can't be read: error: stopped$/m], problems: 1 },
     { name: "a default that isn't a literal, as lsc extract reports it", answers: { extract: { ...lemmascriptAnswers.extract, "clamp.test.ts": { ...lemmascriptAnswers.extract["clamp.test.ts"], functions: [{ ...fn("inside"), tsParams: [{ kind: "simple", binds: ["n"], defaults: { n: "Math.max(0, 1)" } }] }] } } }, shows: [unsound("src/clamp.test.ts:1", "default: inside's parameter n defaults to `Math\\.max\\(0, 1\\)`")], problems: 1 },
-    { name: "module-scope state added to clamp.ts", windows: true, source: { file: "src/clamp.ts", change: text => `${text}\nlet total = 0;\n\n//@ ensures \\result === 0\nexport function add(x: number): number {\n  total = total + x;\n  return total - total;\n}\n` }, shows: [unsound("src/clamp.ts:9", "module state: `add` mentions `total`, a module-scope `let` declared on line 6")], problems: 1 },
-    { name: "an accessor added to clamp.ts", source: { file: "src/clamp.ts", change: text => `${text}\n//@ ensures \\result === 1\nexport function one(): number {\n  const o = { get v() { return 2; } };\n  return o.v - 1;\n}\n` }, shows: [unsound("src/clamp.ts:8", "accessor: defines the accessor `get v`")], problems: 1 },
-    { name: "a closure over a local it changes added to clamp.ts", source: { file: "src/clamp.ts", change: text => `${text}\nexport function counted(): number {\n  let n = 0;\n  const bump = () => { n = n + 1; };\n  bump();\n  return n;\n}\n` }, shows: [unsound("src/clamp.ts:8", "closure: a closure captures `n`, a `let` variable declared on line 7")], problems: 1 },
+    { name: "module-scope state added to clamp.ts", windows: true, source: { file: "src/clamp.ts", change: text => `${text}\nlet total = 0;\n\n//@ ensures \\result === 0\nexport function add(x: number): number {\n  total = total + x;\n  return total - total;\n}\n` }, shows: [unsound("src/clamp.ts:9", "module state: `add` mentions `total`, a module-scope `let` declared on line 6")], problems: 3 },
+    { name: "an accessor added to clamp.ts", source: { file: "src/clamp.ts", change: text => `${text}\n//@ ensures \\result === 1\nexport function one(): number {\n  const o = { get v() { return 2; } };\n  return o.v - 1;\n}\n` }, shows: [unsound("src/clamp.ts:8", "accessor: defines the accessor `get v`")], problems: 3 },
+    { name: "a closure over a local it changes added to clamp.ts", source: { file: "src/clamp.ts", change: text => `${text}\nexport function counted(): number {\n  let n = 0;\n  const bump = () => { n = n + 1; };\n  bump();\n  return n;\n}\n` }, shows: [unsound("src/clamp.ts:8", "closure: a closure captures `n`, a `let` variable declared on line 7")], problems: 3 },
     // A function lsc extracts and Lean proves, which changes the array its caller handed it.
-    { name: "a change to a parameter's array added to clamp.ts", source: { file: "src/clamp.ts", change: text => `${text}\nexport function grow(a: number[]): number {\n  a.push(1);\n  return a.length;\n}\n` }, answers: { extract: { ...lemmascriptAnswers.extract, "clamp.ts": { functions: [fn("clamp"), { ...fn("grow"), line: 6 }], externs: [] } }, audit: { ...lemmascriptAnswers.audit, clamp: [...provedAudit("clamp", "clamp"), ...provedAudit("clamp", "grow")] } }, shows: [unsound("src/clamp.ts:7", "change: ")], problems: 1 },
+    { name: "a change to a parameter's array added to clamp.ts", source: { file: "src/clamp.ts", change: text => `${text}\nexport function grow(a: number[]): number {\n  a.push(1);\n  return a.length;\n}\n` }, answers: { extract: { ...lemmascriptAnswers.extract, "clamp.ts": { functions: [fn("clamp"), { ...fn("grow"), line: 6 }], externs: [] } }, audit: { ...lemmascriptAnswers.audit, clamp: [...provedAudit("clamp", "clamp"), ...provedAudit("clamp", "grow")] } }, shows: [unsound("src/clamp.ts:7", "change: ")], problems: 2 },
     { name: "the soundness checks failing to run", options: { soundness: async () => { throw new Error("stopped"); } }, shows: [unsound("src/clamp.ts", "soundness: the checks couldn't run: stopped$")], problems: 1 },
   ];
   await lemmascriptAblations(t, ablations);

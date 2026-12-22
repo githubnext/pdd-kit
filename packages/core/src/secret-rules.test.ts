@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+// TRUSTED: coveredBy's requires (reach as long as covered): its one call passes two literal arrays of four, and the proof applies coveredBy_spec with that shown by decide
+// TRUSTED: maskedUnits's requires (covered as long as text): every call passes a literal text and covered of one length, four or one, and the proofs apply maskedUnits_spec with that shown by decide
 import {
   bindRefusal,
   coveredBy,

@@ -41,7 +41,7 @@ import { pathFrom, repositoryPath, shownPath } from "../../workflows/lib/reposit
 import { escapeReport, scanFStarSource, tacticAdmit } from "../fstar-kit/report.ts";
 import { readFStarOutput } from "../../readers/fstar.ts";
 import { readSourceRanges } from "../../readers/palcs-ranges.ts";
-import { commandProgram, notOnPath, spawnProgram } from "../../program-launch.ts";
+import { runCommand, type CommandResult } from "../../program-launch.ts";
 import { TrustLedger } from "../../trust/ledger.ts";
 import { matchTrusted, readSourceText, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } from "./dotnet.ts";
@@ -468,19 +468,7 @@ foreach (var (palTree, buildTree) in pairs)
 
 const escapeXml = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;");
 
-type Ran = { code: number | null; stdout: string; stderr: string };
-const runIn = (argv: readonly string[], cwd: string, env: Record<string, string> = {}): Promise<Ran> => new Promise(done => {
-  const childEnvironment = { ...process.env, ...env };
-  const file = commandProgram(argv[0]!, cwd, childEnvironment);
-  if (file === undefined) return done({ code: null, stdout: "", stderr: notOnPath(argv[0]!) });
-  const child = spawnProgram(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
-  let stdout = "";
-  let stderr = "";
-  child.stdout.on("data", chunk => { stdout += String(chunk); });
-  child.stderr.on("data", chunk => { stderr += String(chunk); });
-  child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));
-  child.on("close", code => done({ code, stdout, stderr }));
-});
+const runIn = (argv: readonly string[], cwd: string, env: Record<string, string> = {}): Promise<CommandResult> => runCommand(argv, cwd, { ...process.env, ...env });
 
 /**
  * What the markers program prints: an attribute, an error or an unbound attribute palcs's compilation has, a drift from
@@ -586,7 +574,7 @@ export async function boundMarkers(home: string, files: readonly string[], cwd: 
   }
   const project = await mkdtemp(join(tmpdir(), "pdd-kit-trust-markers-"));
   const program = join(project, "bin", "TrustMarkers.dll");
-  let read: Ran;
+  let read: CommandResult;
   try {
     await writeFile(join(project, "TrustMarkers.csproj"), csproj);
     await writeFile(join(project, "Program.cs"), markersProgram);

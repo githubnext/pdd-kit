@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+// TRUSTED: reportedLength's requires (has.length === outcomes.length): every call passes a const outcomes of three and a literal has of three, and the proofs apply reportedLength_spec with that shown by rfl
+// TRUSTED: budgetDeadline's requires (begun <= mutantsFrom): every call passes literals, begun 0 with mutantsFrom 60000 or both 1000, and the proofs apply budgetDeadline_spec with that shown by simp
 import { budgetDeadline, checkOutcome, reportedLength, rerunsAlone, stoppedReason, takesNext, workerCount, type Outcome, type StopReason } from "./mutate-job-rules.ts";
 
 // Each spot calls a rule and claims its exact answer, which its proof takes from the rule's contract alone: lsc reads an

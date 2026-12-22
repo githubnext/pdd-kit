@@ -199,8 +199,8 @@ def spanRule (text : String) (k : Nat) (cLike : Bool) (csharp : Bool) (lineStart
     { «end» := k + 1, «from» := k, «to» := k, comment := false, lineComment := false, lineStart := true }
   else
     if kind = 2 then
-      let lineEnd_2 := lineEndRule text cLike k
-      { «end» := lineEnd_2, «from» := k, «to» := lineEnd_2, comment := true, lineComment := true, lineStart := JSString.slice text (lineEnd_2 - 1) lineEnd_2 = "\n" }
+      let lineEndAt := lineEndRule text cLike k
+      { «end» := lineEndAt, «from» := k, «to» := lineEndAt, comment := true, lineComment := true, lineStart := JSString.slice text (lineEndAt - 1) lineEndAt = "\n" }
     else
       if kind = 3 then
         let close := findRule text "*/" (k + 2)
@@ -213,22 +213,22 @@ def spanRule (text : String) (k : Nat) (cLike : Bool) (csharp : Bool) (lineStart
         else
           if kind = 5 then
             let quotes := quoteRunRule text k
-            let close := quotesFromRule text quotes (k + quotes)
-            let raw := if close ≥ 0 then close + quotes else text.length
-            { «end» := raw, «from» := k + 1, «to» := raw - 1, comment := false, lineComment := false, lineStart := JSString.slice text (raw - 1) raw = "\n" }
+            let rawClose := quotesFromRule text quotes (k + quotes)
+            let raw := if rawClose ≥ 0 then rawClose + quotes else text.length
+            { «end» := raw, «from» := k + 1, «to» := if raw > 0 then raw - 1 else -1, comment := false, lineComment := false, lineStart := JSString.slice text (raw - 1) raw = "\n" }
           else
             if kind = 6 then
               let quoteAt := if JSString.slice text (k + 1) (k + 2) = "\"" then k + 1 else k + 2
               let verbatim := verbatimEndRule text (quoteAt + 1)
-              { «end» := verbatim, «from» := quoteAt + 1, «to» := verbatim - 1, comment := false, lineComment := false, lineStart := JSString.slice text (verbatim - 1) verbatim = "\n" }
+              { «end» := verbatim, «from» := quoteAt + 1, «to» := if verbatim > 0 then verbatim - 1 else -1, comment := false, lineComment := false, lineStart := JSString.slice text (verbatim - 1) verbatim = "\n" }
             else
               if kind = 7 then
                 let quoted := closeQuoteRule text (JSString.slice text k (k + 1)) (k + 1)
-                { «end» := quoted, «from» := k + 1, «to» := quoted - 1, comment := false, lineComment := false, lineStart := JSString.slice text (quoted - 1) quoted = "\n" }
+                { «end» := quoted, «from» := k + 1, «to» := if quoted > 0 then quoted - 1 else -1, comment := false, lineComment := false, lineStart := JSString.slice text (quoted - 1) quoted = "\n" }
               else
                 if kind = 8 then
                   let literal := charLiteralRule text k
-                  { «end» := k + literal, «from» := k + 1, «to» := k + literal - 1, comment := false, lineComment := false, lineStart := JSString.slice text (k + literal - 1) (k + literal) = "\n" }
+                  { «end» := k + literal, «from» := k + 1, «to» := if k + literal > 0 then k + literal - 1 else -1, comment := false, lineComment := false, lineStart := JSString.slice text (k + literal - 1) (k + literal) = "\n" }
                 else
                   { «end» := k + 1, «from» := k, «to» := k, comment := false, lineComment := false, lineStart := false }
 

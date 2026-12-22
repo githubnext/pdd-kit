@@ -89,19 +89,19 @@ prove_correct spotDropsOverride by
   velvet_vcgen [spotDropsOverride] with (expose_names; try finish)
   have h := ensures_2 1 (by simp)
   simp (config := { decide := true }) [Pure.replacedName, Pure.leanOverrides] at h
-  simpa using h
+  simp_all
 
 prove_correct spotDropsToolchainVariable by
   velvet_vcgen [spotDropsToolchainVariable] with (expose_names; try finish)
   have h := ensures_2 0 (by simp)
   simp (config := { decide := true }) at h
-  simpa using h
+  simp_all
 
 prove_correct spotDropsPath by
   velvet_vcgen [spotDropsPath] with (expose_names; try finish)
   have h := ensures_2 0 (by simp)
   simp (config := { decide := true }) at h
-  simpa using h
+  simp_all
 
 prove_correct spotKeepsLongerName by
   velvet_vcgen [spotKeepsLongerName] with (expose_names; try finish)
