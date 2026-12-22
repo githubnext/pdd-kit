@@ -23,6 +23,7 @@ import { trustGateFolderOf } from "./trust-kit/file.ts";
 import { recordGateSteps, type GateRun } from "../progress/record-steps.ts";
 import { backendTitles } from "../progress/view.ts";
 import { runProcess } from "../workflows/lib/processes.ts";
+import { checkPlaces, onWindowsDrives, receiptDriveHint, windowsDriveWarning } from "../windows-drive.ts";
 
 type Io = { out(text: string): void; err(text: string): void };
 
@@ -215,8 +216,12 @@ export async function receiptTargets(backend: string, tool: string, args: readon
   return targets.filter((_, at) => kept[at]);
 }
 
-/** Leaves a receipt of a gate tool's run, given `args` to check, in the project's progress record, warning when it can't. */
-async function leaveReceipt(root: string, backend: string, tool: string, exitCode: number, io: Io, signal: AbortSignal, check?: { args: readonly string[]; help: ToolHelp; before: string }): Promise<boolean> {
+/**
+ * Leaves a receipt of a gate tool's run, given `args` to check, in the project's progress record, warning when it can't:
+ * the run stands, but the record can't count it, and when the project is on a Windows drive under WSL, that is the
+ * likely cause, unless `onDriveWarned` says the run's own warning already named it.
+ */
+async function leaveReceipt(root: string, backend: string, tool: string, exitCode: number, io: Io, signal: AbortSignal, check?: { args: readonly string[]; help: ToolHelp; before: string }, onDriveWarned = false): Promise<boolean> {
   try {
     const targets = check === undefined ? []
       : backend === "gobra" && tool === "trust" && exitCode !== 0
@@ -226,6 +231,9 @@ async function leaveReceipt(root: string, backend: string, tool: string, exitCod
     return await issueReceipt(root, backend, tool, exitCode, targets, signal, check?.before);
   } catch (error) {
     io.err(`pdd-kit couldn't record this run for the progress record: ${error instanceof Error ? error.message : String(error)}\n`);
+    io.err(`${backend} ${tool} ran, and its output and exit code stand, but no receipt of this run was written, so the progress record can't count it${tool === "ready" ? "" : " toward proved"}.\n`);
+    const hint = onDriveWarned ? undefined : receiptDriveHint(root);
+    if (hint !== undefined) io.err(hint);
     return false;
   }
 }
@@ -287,6 +295,8 @@ async function runReadyCheck(backend: ProofBackend, args: readonly string[], io:
     return 2;
   }
   const root = await progressRoot(process.cwd(), signal);
+  const drive = windowsDriveWarning(onWindowsDrives(checkPlaces(root)));
+  if (drive !== undefined) io.err(drive);
   const check = backend.setup.ready;
   const program = check.argv[0] === posixSh ? shProgram() : check.argv[0];
   if (!program) {
@@ -299,7 +309,7 @@ async function runReadyCheck(backend: ProofBackend, args: readonly string[], io:
   const exitCode = run.exit_code === 0 ? 0 : 1;
   if (run.error !== undefined) io.err(`${backend.id}'s ready check couldn't start: ${run.error}\n`);
   else if (run.timed_out) io.err(`${backend.id}'s ready check took too long and was stopped.\n`);
-  const recorded = await leaveReceipt(root, backend.id, "ready", exitCode, io, signal);
+  const recorded = await leaveReceipt(root, backend.id, "ready", exitCode, io, signal, undefined, drive !== undefined);
   const gate = backendGate("ready", read.args, exitCode, true, recorded);
   if (gate === "ready") await recordGateRun(root, { gate, backend: backend.id }, io, signal);
   return exitCode;

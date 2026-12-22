@@ -1,0 +1,177 @@
+import { existsSync, readFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+
+import { hasOption, isWindowsDrive, mountOf, type MountEntry } from "./mount-rules.ts";
+import { toolsHome } from "./backends/tools-home.ts";
+import { printedPath } from "./workflows/lib/printed-path.ts";
+import { realPathAsStored } from "./workflows/lib/repository-paths.ts";
+
+/**
+ * Finds the folders pdd-kit works in that sit on a Windows drive under WSL, and says what that costs and how to move
+ * them. It reads `/proc/self/mountinfo` and resolves links; mount-rules.ts, which LemmaScript proves, decides which mount
+ * a path is on and whether that is a Windows drive. It imports only Node's own modules and files that do, so
+ * `pdd-kit setup` can load it without `node_modules`.
+ */
+
+/** One line of mountinfo: the mount the rules decide on, and its source, such as `C:\` for drive C:. */
+export interface MountLine {
+  entry: MountEntry;
+  source: string;
+}
+
+/** A mountinfo field with its octal escapes undone: the kernel writes a space, tab, newline and backslash as `\040`, `\011`, `\012` and `\134`. */
+export function unescapeField(text: string): string {
+  return text.replace(/\\([0-7]{3})/g, (_, octal: string) => String.fromCharCode(parseInt(octal, 8)));
+}
+
+/**
+ * The mounts `mountinfo`, the text of Linux's `/proc/self/mountinfo`, lists, in its order, which is the order they were
+ * mounted. The fifth field is the mount point; after the optional fields, ` - ` comes before the type, the source and
+ * the super options. Every space inside a field is escaped, so ` - ` only ever separates. A line without it is skipped.
+ */
+export function mountLines(mountinfo: string): MountLine[] {
+  const lines: MountLine[] = [];
+  for (const line of mountinfo.split("\n")) {
+    const separator = line.indexOf(" - ");
+    if (separator < 0) continue;
+    const mountPoint = line.slice(0, separator).split(" ")[4];
+    const [fsType, source, superOptions = ""] = line.slice(separator + 3).split(" ");
+    if (mountPoint === undefined || fsType === undefined || source === undefined) continue;
+    lines.push({ entry: { mountPoint: unescapeField(mountPoint), fsType, superOptions }, source: unescapeField(source) });
+  }
+  return lines;
+}
+
+/** `path` with every link followed, read from its nearest folder that exists, which is on the mount anything made at `path` will be on. */
+export function existingRealPath(path: string): string | undefined {
+  let at = resolve(path);
+  for (;;) {
+    try {
+      return realPathAsStored(at);
+    } catch {
+      const up = dirname(at);
+      if (up === at) return undefined;
+      at = up;
+    }
+  }
+}
+
+/** A folder pdd-kit works in, and what it is to the person, such as "the project" or "TMPDIR". */
+export interface Place {
+  what: "project" | "lake" | "tools" | "temp" | "work";
+  path: string;
+}
+
+/** A place on a Windows drive: where it really is, the drive's source and mount point, and whether the drive keeps Linux permissions (`metadata`). */
+export interface DrivePlace extends Place {
+  real: string;
+  source: string;
+  mountPoint: string;
+  metadata: boolean;
+}
+
+/** The text of `/proc/self/mountinfo`, or undefined off Linux or when it can't be read. */
+export function readMountinfo(platform: NodeJS.Platform = process.platform): string | undefined {
+  if (platform !== "linux") return undefined;
+  try {
+    return readFileSync("/proc/self/mountinfo", "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
+/** Each of `places` that is on a Windows drive under WSL, by the mounts `mountinfo` lists. */
+export function onWindowsDrives(places: readonly Place[], mountinfo: string | undefined = readMountinfo()): DrivePlace[] {
+  if (mountinfo === undefined) return [];
+  const lines = mountLines(mountinfo);
+  const mounts = lines.map(line => line.entry);
+  const found: DrivePlace[] = [];
+  for (const place of places) {
+    const real = existingRealPath(place.path);
+    if (real === undefined) continue;
+    const at = mountOf(mounts, real);
+    if (at < 0) continue;
+    const { entry, source } = lines[at]!;
+    if (!isWindowsDrive(entry.fsType, entry.superOptions)) continue;
+    found.push({ ...place, real, source, mountPoint: entry.mountPoint, metadata: hasOption(entry.superOptions, "metadata") });
+  }
+  return found;
+}
+
+/** The folders a backend's checks work in for the project at `root`: the project, its `.lake`, the tools folder and TMPDIR. */
+export function checkPlaces(root: string | undefined, env: NodeJS.ProcessEnv = process.env): Place[] {
+  return [
+    ...root === undefined ? [] : [{ what: "project", path: root }, { what: "lake", path: join(root, ".lake") }] satisfies Place[],
+    { what: "tools", path: toolsHome(env) },
+    { what: "temp", path: tmpdir() },
+  ];
+}
+
+/** The top of the git checkout `cwd` is in, found by its `.git`, without running git; undefined outside one. */
+export function checkoutOf(cwd: string): string | undefined {
+  for (let at = resolve(cwd); ; at = dirname(at)) {
+    if (existsSync(join(at, ".git"))) return at;
+    if (dirname(at) === at) return undefined;
+  }
+}
+
+const named: Record<Place["what"], string> = {
+  project: "the project",
+  lake: "the project's .lake",
+  tools: "pdd-kit's tools folder",
+  temp: "TMPDIR",
+  work: "mutate's --work",
+};
+
+/** `path` as Windows opens it in the WSL distribution `distro`: `\\wsl$\<distro>\home\me\trial`. */
+const fromWindows = (path: string, distro: string | undefined) => `\\\\wsl$\\${distro || "<distribution>"}${path.replaceAll("/", "\\")}`;
+
+/** How to move `project`, a project on a Windows drive, into the Linux filesystem and still open it from Windows. */
+const cloneAdvice = (project: DrivePlace, env: NodeJS.ProcessEnv) => {
+  const name = basename(project.real);
+  return `Clone the project into the Linux filesystem, such as ~/${printedPath(name)}, and open it from Windows as ${printedPath(fromWindows(join(homedir(), name), env.WSL_DISTRO_NAME))}.`;
+};
+
+/**
+ * The warning for `found`, the places on a Windows drive, or undefined when there are none: which they are, what the
+ * drive costs, and for each the fix: move the project into the Linux filesystem and open it from Windows over `\\wsl$`,
+ * and keep the tools folder, TMPDIR and --work there too. A project on a drive mounted without `metadata` can't keep the
+ * progress record's receipts, since a folder there can't be made private.
+ */
+export function windowsDriveWarning(found: readonly DrivePlace[], env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (found.length === 0) return undefined;
+  // A .lake inside a project on the drive is there because the project is.
+  const shown = found.filter(place => place.what !== "lake" || !found.some(other => other.what === "project" && (place.real + "/").startsWith(other.real + "/")));
+  const lines = [
+    `pdd-kit: ${shown.length === 1 ? "this folder is" : "these folders are"} on a Windows drive, which WSL reaches through its 9P file server:`,
+    ...shown.map(place => `  ${named[place.what]}: ${printedPath(place.real)} (${printedPath(place.source)} at ${printedPath(place.mountPoint)})`),
+    "Every file read there crosses to Windows: one proof check took 229 s there instead of 46 s in the Linux filesystem.",
+  ];
+  const project = found.find(place => place.what === "project");
+  if (project !== undefined && !project.metadata) {
+    lines.push(`${printedPath(project.mountPoint)} is mounted without metadata, so a folder there can't be made private to you, and pdd-kit can't write the progress record's receipts in it: a check still runs, but its run can't count toward proved.`);
+  }
+  if (project !== undefined) lines.push(cloneAdvice(project, env));
+  else if (found.some(place => place.what === "lake")) {
+    lines.push("Keep the project's .lake in the Linux filesystem with the project: remove the link that sends it to the Windows drive.");
+  }
+  if (found.some(place => place.what === "tools")) lines.push("Set PDD_KIT_TOOLS_HOME to a folder in the Linux filesystem, such as ~/.pdd-kit/tools, or unset it.");
+  if (found.some(place => place.what === "temp")) lines.push("Set TMPDIR to a folder in the Linux filesystem, such as /tmp.");
+  if (found.some(place => place.what === "work")) lines.push("Choose a --work in the Linux filesystem, such as ~/mutate-work.");
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * The likely reason a receipt couldn't be written in the project at `root`, and the fix, when the project is on a
+ * Windows drive; undefined when it isn't. On a drive mounted without `metadata`, every folder shows every permission
+ * bit, so the private folder a receipt is staged in can't be made.
+ */
+export function receiptDriveHint(root: string, env: NodeJS.ProcessEnv = process.env, mountinfo: string | undefined = readMountinfo()): string | undefined {
+  const [project] = onWindowsDrives([{ what: "project", path: root }], mountinfo);
+  if (project === undefined) return undefined;
+  const why = project.metadata
+    ? "where folders may not keep the Linux permissions that make the folder a receipt is staged in private to you"
+    : "mounted without metadata, where every folder shows every permission bit, so the folder a receipt is staged in can't be made private to you";
+  return `The project is on a Windows drive (${printedPath(project.source)} at ${printedPath(project.mountPoint)}), ${why}. ${cloneAdvice(project, env)}\n`;
+}

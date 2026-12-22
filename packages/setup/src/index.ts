@@ -8,6 +8,7 @@ import { installSummary } from "./install-summary.ts";
 import { AgentProgram, machineFor, readState, writeState } from "./machine.ts";
 import { findProgram } from "./programs.ts";
 import { offerStatusLine, type StatusLineChoice } from "./status-line.ts";
+import { checkoutOf, checkPlaces, onWindowsDrives, windowsDriveWarning } from "../../core/src/windows-drive.ts";
 
 export { agents } from "./agents.ts";
 export { runUninstall, uninstallHelp, type UninstallIo } from "./uninstall.ts";
@@ -134,6 +135,8 @@ export async function runSetup(args: readonly string[], io: SetupIo, env: NodeJS
       else if (kind === "notice") io.err(`${line.trimStart()}\n`);
     },
   });
+  const drive = windowsDriveWarning(onWindowsDrives(checkPlaces(checkoutOf(process.cwd()), env)), env);
+  if (drive !== undefined) io.err(drive);
   const state = readState(machine);
   const rows: string[][] = [["Agent", "Result", "Check"]];
   const configured: Agent[] = [];

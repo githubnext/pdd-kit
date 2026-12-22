@@ -289,6 +289,11 @@ lean_lib MetroRules where
   srcDir := "src/progress"
   roots := #[`«metro-rules.types», `«metro-rules.def», `«metro-rules.spec», `«metro-rules.proof», `«metro-rules.test.types», `«metro-rules.test.def», `«metro-rules.test.proof»]
 
+-- src/mount-rules.ts and its tests
+lean_lib MountRules where
+  srcDir := "src"
+  roots := #[`«mount-rules.types», `«mount-rules.def», `«mount-rules.spec», `«mount-rules.proof», `«mount-rules.test.def»]
+
 -- src/workflows/lib/mutant-rules.ts and its tests
 lean_lib MutantRules where
   srcDir := "src/workflows/lib"

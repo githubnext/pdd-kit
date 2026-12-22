@@ -77,6 +77,8 @@ knowledge:
       pdd-kit tool lemmascript install
       pdd-kit tool lemmascript trust packages/setup/src/install-summary.ts packages/setup/src/install-summary.test.ts
       For isolated mutation runs, restore the package's local .lake/package-overrides.json in each copy before lake build.
+      To iterate on one core unit's proof: lsc gen --backend=lean <file>.ts, then in packages/core with the pinned toolchain's bin on PATH, lake build <LibName> (from lakefile.lean), or lake env lean <scratch>.lean with trace_state for goals. Building only «<file>.spec» doesn't rebuild «<file>.def».
+      The tools folder's Mathlib doesn't prebuild Mathlib.Tactic.IntervalCases, so lake env lean can't import it; split a small Nat with rcases k with _ | _ | k instead.
       node --import ./packages/core/test/support/hermetic.ts --test --test-force-exit tests/unit-shards.test.ts tests/unit-times-refresh.test.ts tests/pr-legs.test.ts
       Refresh weights only from a completed full test run on main: node .github/scripts/unit-times-refresh.ts RUN_ID githubnext/pdd-kit
       The --touched proof step keeps owned definitions and the imports that the same trust check must verify. The timings file counts each owner once.

@@ -928,3 +928,16 @@ test("renews nothing when the command setup saved changed since, and keeps the s
   });
   assert.equal(readFileSync(settings, "utf8"), before);
 });
+
+// On WSL, the real drive C: stands in for a tools folder someone put on a Windows drive.
+const windowsDrive = "/mnt/c/Users/disamhembere/AppData/Local/Temp";
+test("setup warns once when pdd-kit's tools folder is on a Windows drive, and not when it is in the Linux filesystem", { skip: skip || !existsSync(windowsDrive) }, async () => {
+  const w = world(["atomic"]);
+  const quiet = await w.setup("--dry-run");
+  assert.doesNotMatch(quiet.out, /Windows drive/);
+  w.env.PDD_KIT_TOOLS_HOME = join(windowsDrive, `pdd-kit-740-setup-${process.pid}`, "tools");
+  const warned = await w.setup("--dry-run");
+  assert.equal(warned.out.match(/on a Windows drive/g)?.length, 1, warned.out);
+  assert.match(warned.out, /pdd-kit's tools folder: \/mnt\/c\/Users\/disamhembere\/AppData\/Local\/Temp \(C:\\ at \/mnt\/c\)/);
+  assert.match(warned.out, /Set PDD_KIT_TOOLS_HOME to a folder in the Linux filesystem/);
+});
