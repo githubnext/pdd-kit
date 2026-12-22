@@ -202,6 +202,7 @@ test("a partial refund", () => assert.equal(refundAmount(100, 30), 30));
 const spotTests = `import assert from "node:assert/strict";
 import { test } from "node:test";
 
+// TRUSTED: refundAmount's requires (paid >= 0): every call passes a payment of 100.
 import { refundAmount } from "./refunds.ts";
 
 // pdd_spot: A request within the payment is refunded in full.
@@ -221,7 +222,8 @@ test("spotCapped", () => assert.equal(spotCapped(), 100));
 // pdd_spot: A negative request refunds nothing.
 //@ ensures \\result === 0
 export function spotNegative(): number {
-  return refundAmount(100, -5);
+  const requested = -5;
+  return refundAmount(100, requested);
 }
 test("spotNegative", () => assert.equal(spotNegative(), 0));
 
