@@ -153,6 +153,8 @@ export interface ToolContext {
   together?: boolean;
   /** The files the backend compiles as one unit with `files` (`BackendCommands.sources`), when it tells them. */
   sources?(files: readonly string[], project: string, signal: AbortSignal): Promise<{ files: string[]; how: string }>;
+  /** Prints `line` while the tool runs, before its result: on stderr, so its result alone stays on stdout. */
+  note?(line: string): void;
 }
 
 /** A command that does decide: it prints what it judged and exits with its verdict, 0 for a pass. */

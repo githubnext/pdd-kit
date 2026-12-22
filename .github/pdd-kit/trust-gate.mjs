@@ -4875,6 +4875,307 @@ async function pinnedLeanEnvironment(dir, env = process.env) {
 return { unsetEverySpelling, elanHomeLines, elanInstallLines, leanToolchainInstallLines, pinnedLeanPackageLines, pinnedLeanChildEnvironment, missingLean, elanLeanInstalled, pinnedLeanInstalled, pinnedLeanEnvironment };
 })();
 
+// backends/lean-kit/commands-program.ts
+const module_backends_lean_kit_commands_program = (() => {
+/**
+ * The Lean program the refuted-SPOT check reads a proof file's commands with (see refuteCheck in
+ * ../lemmascript/trust.ts), as `lake env lean --run <program> <kind> <file> <module> [<import>=<module>...]`, or as the
+ * native program pdd-kit builds from it (helpers.ts), `lake env <program> <kind> <file> <module> [<import>=<module>...]`.
+ * It sets Lean's search path from the toolchain's sysroot, which `lake env` names, and the `LEAN_PATH` it sets, as
+ * `lean --run` does before it runs a program, so both read the same modules. It imports what the file's header does,
+ * each `<import>` as its `<module>`, and `<module>` too when the header doesn't. It then parses the file one command at a
+ * time, as Lean's frontend does: each with the environment and scope the commands before it left. It elaborates every
+ * command but those of syntax kind `<kind>`, so the commands after one parse with the syntax, notation and `open`s it
+ * declares. Its first JSON line gives the byte after the header's last token (0 when it has none), the range of each
+ * import it read as another module, with that module, and whether it added `<module>`, which it imports after the
+ * header's own. Each next line is a command: the commands its `in`s chain (`a in b in c` as `a`, `b` and `c`), each with
+ * its syntax kind and the UTF-8 byte range of its source, and for a command of `<kind>` the ranges of its arguments too.
+ * The last line counts the commands. The first error Lean reports reading the file, or elaborating a command it
+ * elaborates, is printed in their place, with its line, and the program exits 1.
+ *
+ * It imports nothing, since the committed trust gate carries it.
+ */
+const leanCommandsProgram = [
+    "import Lean",
+    "open Lean Elab",
+    "",
+    "/-- `stx`'s source, as the UTF-8 byte offsets of its first token's first byte and of the byte after its last token. -/",
+    "def range (stx : Syntax) : Json :=",
+    "  match stx.getPos?, stx.getTailPos? with",
+    "  | some start, some stop => toJson [start.byteIdx, stop.byteIdx]",
+    "  | _, _ => Json.null",
+    "",
+    "/-- The commands `a in b in c` chains, in order: `a`, `b` and `c`. Any other command alone. -/",
+    "partial def chained (stx : Syntax) : Array Syntax :=",
+    "  if stx.isOfKind ``Parser.Command.in then chained stx[0] ++ chained stx[2] else #[stx]",
+    "",
+    "/-- An error Lean reports, as the line it prints. -/",
+    "def failed (message : Message) : IO Json := do",
+    "  return Json.mkObj [(\"error\", Json.mkObj [(\"line\", toJson message.pos.line), (\"column\", toJson message.pos.column), (\"text\", toJson (← message.data.toString))])]",
+    "",
+    "def main (args : List String) : IO UInt32 := do",
+    "  let proof :: path :: required :: renames := args",
+    "    | IO.eprintln \"usage: lean --run PddKitCommands.lean <the syntax kind of the commands to leave out> <file> <a module it imports> [<module>=<the module to import for it>...]\"; return 2",
+    "  initSearchPath (← findSysroot)",
+    "  unsafe enableInitializersExecution",
+    "  let input ← IO.FS.readFile path",
+    "  let inputCtx := Parser.mkInputContext input path",
+    "  let (header, start, messages) ← Parser.parseHeader inputCtx",
+    "  let mapping := renames.filterMap fun rename => match rename.splitOn \"=\" with",
+    "    | [source, target] => some (Name.mkSimple source, target)",
+    "    | _ => none",
+    "  let renamed := header.raw[2].getArgs.filterMap fun stx => do",
+    "    let name ← (stx.getArgs.filter (·.isIdent)).back?",
+    "    (mapping.lookup name.getId).map fun target => Json.mkObj [(\"range\", range name), (\"module\", toJson target)]",
+    "  let imports := (headerToImports header).map fun i => { i with module := ((mapping.lookup i.module).map Name.mkSimple).getD i.module }",
+    "  let added := !imports.any (·.module == Name.mkSimple required)",
+    "  let (env, messages) ← processHeaderCore (HeaderSyntax.startPos header) (if added then imports.push { module := Name.mkSimple required } else imports) (HeaderSyntax.isModule header) {} messages inputCtx",
+    "  if let some message := messages.toList.find? (·.severity == .error) then",
+    "    IO.println (← failed message).compress",
+    "    return 1",
+    "  IO.println (Json.mkObj [(\"header\", toJson ((header.raw.getTailPos?.map (·.byteIdx)).getD 0)), (\"renamed\", toJson renamed), (\"added\", toJson added)]).compress",
+    "  let mut state := Command.mkState env {} {}",
+    "  let mut parser := start",
+    "  let mut count := 0",
+    "  repeat",
+    "    let scope := state.scopes.head!",
+    "    let context : Parser.ParserModuleContext := { env := state.env, options := scope.opts, currNamespace := scope.currNamespace, openDecls := scope.openDecls }",
+    "    let (command, next, parsed) := Parser.parseCommand inputCtx context parser {}",
+    "    if let some message := parsed.toList.find? (·.severity == .error) then",
+    "      IO.println (← failed message).compress",
+    "      return 1",
+    "    if Parser.isTerminalCommand command then break",
+    "    let parts := chained command",
+    "    let last := parts.back!",
+    "    let shown := parts.map fun part => Json.mkObj [(\"kind\", toJson part.getKind.toString), (\"range\", range part)]",
+    "    count := count + 1",
+    "    if last.getKind.toString == proof then",
+    "      IO.println (Json.mkObj [(\"parts\", toJson shown), (\"args\", toJson (last.getArgs.map range))]).compress",
+    "    else",
+    "      IO.println (Json.mkObj [(\"parts\", toJson shown)]).compress",
+    "      let context : Command.Context := { fileName := path, fileMap := inputCtx.fileMap, cmdPos := parser.pos, snap? := none, cancelTk? := none }",
+    "      match ← EIO.toIO' (((Command.elabCommandTopLevel command : Command.CommandElabM Unit) context).run state) with",
+    "      | .ok ((), after) =>",
+    "        if let some message := after.messages.reportedPlusUnreported.toList.find? (·.severity == .error) then",
+    "          IO.println (← failed message).compress",
+    "          return 1",
+    "        state := after",
+    "      | .error (error : Exception) =>",
+    "        IO.println (Json.mkObj [(\"error\", Json.mkObj [(\"text\", toJson (← error.toMessageData.toString))])]).compress",
+    "        return 1",
+    "    parser := next",
+    "  IO.println (Json.mkObj [(\"commands\", toJson count)]).compress",
+    "  return 0",
+];
+return { leanCommandsProgram };
+})();
+
+// backends/lean-kit/helper-rules.ts
+const module_backends_lean_kit_helper_rules = (() => {
+/**
+ * How one of Lean's programs pdd-kit runs on a built project, Lean's audit or the refuted-SPOT check's command reader,
+ * runs in one run of a gate or report (helpers.ts): the ways it runs, in order. `pin` is the SHA-256 pdd-kit pins for
+ * the program's native build on this platform and toolchain, "" when it pins none; `binary` is the SHA-256 of the
+ * native build installed, "" when none is there or it can't be read whole; `source` is the SHA-256 of the source the
+ * interpreter would run, and `pinnedSource` the one the pinned build is made from.
+ *
+ * Every input is known before the program starts, and none says how a run went, so nothing a run prints or exits with
+ * can choose how it runs: it runs one way, once, and its answer is that run's, a refusal included.
+ */
+function helperAttempts(pin, binary, source, pinnedSource) {
+    // A program runs exactly once, natively only when a native build is pinned and the installed one has its SHA-256 and is built from the source the interpreter would run, else through Lean's interpreter, never one way after the other
+    //@ ensures \result.length === 1
+    //@ ensures \result[0] === "native" <==> (pin !== "" && binary === pin && source === pinnedSource)
+    //@ ensures \result[0] === "interpreted" <==> !(pin !== "" && binary === pin && source === pinnedSource)
+    if (pin !== "" && binary === pin && source === pinnedSource)
+        return ["native"];
+    return ["interpreted"];
+}
+return { helperAttempts };
+})();
+
+// backends/lean-kit/helpers.ts
+const module_backends_lean_kit_helpers = (() => {
+/**
+ * The two Lean programs pdd-kit runs on a built project: Lean's audit (PddKitAudit.lean) and the command reader of the
+ * refuted-SPOT check (commands-program.ts). Each runs as a native program when one built from exactly its source is
+ * installed, and through Lean's interpreter (`lean --run`) otherwise. Which one runs is settled before anything runs:
+ * whatever the program then prints or exits with is the answer, and nothing runs again another way.
+ *
+ * A native program is used only when its bytes have the SHA-256 that `leanHelperPin` pins in this file for this
+ * platform. Lean ships its own compiler, linker and C library, and its build names no folder in what it writes, so the
+ * same source, Lake configuration and toolchain build the same bytes on every machine of a platform:
+ * `node packages/core/scripts/lean-helpers.ts pins` builds them and prints the pins. So a program left in the tools folder
+ * by an older pdd-kit, another toolchain, an unfinished build or any other hand is never run. A platform with no pin
+ * runs both through the interpreter.
+ *
+ * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
+ */
+const { toolsHome } = module_backends_tools_home;
+const { printedPath } = module_workflows_lib_printed_path;
+const { leanCommandsProgram } = module_backends_lean_kit_commands_program;
+const { helperAttempts } = module_backends_lean_kit_helper_rules;
+const { leanToolchainPin } = module_backends_lean_kit_pins;
+/** The Lake package's configuration pdd-kit builds both programs with, in a folder of its own: never a project's. */
+const leanHelperLakefile = [
+    'name = "pdd_kit_lean_helpers"',
+    "",
+    "[[lean_exe]]",
+    'name = "PddKitAudit"',
+    'root = "PddKitAudit"',
+    "supportInterpreter = true",
+    "",
+    "[[lean_exe]]",
+    'name = "PddKitCommands"',
+    'root = "PddKitCommands"',
+    "supportInterpreter = true",
+    "",
+].join("\n");
+/** The text of the command reader's source, as both ways of running it read it. */
+const leanCommandsSource = leanCommandsProgram.join("\n");
+/**
+ * What the native programs are built from, and the SHA-256 of each program a build of them gives on each platform
+ * pdd-kit pins one for. `sources` holds the SHA-256 of the Lake configuration and of each program's source; a test
+ * fails when they differ from the files, so a change to either comes with new pins.
+ */
+const leanHelperPin = {
+    toolchain: leanToolchainPin.toolchain,
+    sources: {
+        lakefile: "11d4a7951542ff521e499e247322c96eec892f288aef078a257944497aa25f89",
+        PddKitAudit: "873e605f041e1219fd47d92454c2a7f527d1d8c9884183652bc9e613ca8850c8",
+        PddKitCommands: "e8c4405ce391a2e7e1510e011142eeec7643eb14a364b0a0738bb1bd64a59fe4",
+    },
+    binaries: {
+        "linux-x64": {
+            PddKitAudit: "4a0e10263ffcdb08a9576009a0c8a35662d42b5651fc87d0f73d4351f4d1bea9",
+            PddKitCommands: "79fd4ef61c152cda33bbfba3148a7bd70e9735a9301185ed8ca517feb70980a0",
+        },
+    },
+};
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+/**
+ * The version pdd-kit installs the native programs under, `<tools>/lean-helpers/<version>`: the pinned Lean's version
+ * and the start of a SHA-256 of the pinned sources, so each toolchain and each change of the sources has a folder of its own.
+ */
+const leanHelperVersion = `${leanToolchainPin.version}-${sha256(JSON.stringify([leanHelperPin.toolchain, leanHelperPin.sources])).slice(0, 16)}`;
+/**
+ * The folder the native programs are installed in, under the tools folder `env` names, as an absolute path: Lake runs
+ * a program in the unit's own package, so a relative tools folder would name another file there than the one hashed.
+ */
+const leanHelperFolder = (env = process.env) => resolve(toolsHome(env), "lean-helpers", leanHelperVersion);
+/** The platform's key in `leanHelperPin.binaries`, as Node names it: `linux-x64`, `darwin-arm64`, `win32-x64`. */
+const leanHelperPlatform = (platform = process.platform, arch = process.arch) => `${platform}-${arch}`;
+/** Where the native program `name` is installed in `folder`. */
+const leanHelperProgram = (folder, name) => join(folder, "bin", process.platform === "win32" ? `${name}.exe` : name);
+/**
+ * The SHA-256 of the native program at `path`, read whole: a regular file reached by that name with no link, that
+ * this system can run, unchanged while it was read and still the file the name leads to. Or why there is none.
+ */
+async function nativeProgramDigest(path) {
+    const shown = printedPath(path);
+    let handle;
+    try {
+        handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    }
+    catch (error) {
+        return { problem: error.code === "ENOENT" ? `no native build is installed at ${shown}` : `${shown} can't be read: ${error.message}` };
+    }
+    try {
+        const opened = await handle.stat({ bigint: true });
+        if (!opened.isFile())
+            return { problem: `${shown} isn't a regular file` };
+        if (process.platform !== "win32" && !await access(path, constants.X_OK).then(() => true, () => false))
+            return { problem: `${shown} isn't executable` };
+        const hash = createHash("sha256");
+        const buffer = Buffer.alloc(1 << 22);
+        for (let read = 1; read > 0;) {
+            read = (await handle.read(buffer, 0, buffer.length, null)).bytesRead;
+            hash.update(buffer.subarray(0, read));
+        }
+        // The program that runs is the file that was read: the name, no link (which Windows opens through), still holds it, unchanged.
+        const named = await lstat(path, { bigint: true }).catch(() => undefined);
+        const still = await handle.stat({ bigint: true });
+        if (named?.isSymbolicLink())
+            return { problem: `${shown} is a link, not the program pdd-kit built` };
+        if (named === undefined || !named.isFile() || named.dev !== opened.dev || named.ino !== opened.ino || still.size !== opened.size || still.mtimeNs !== opened.mtimeNs || still.ctimeNs !== opened.ctimeNs)
+            return { problem: `${shown} changed while it was read` };
+        return { digest: hash.digest("hex") };
+    }
+    catch (error) {
+        return { problem: `${shown} can't be read: ${error.message}` };
+    }
+    finally {
+        await handle.close();
+    }
+}
+/**
+ * Why the native program `name` at `path` doesn't run in place of `lean --run` of the source whose SHA-256 is
+ * `source`, which the problem calls `shown`, on this platform, as helper-rules.ts's `helperAttempts` decides from the
+ * pins; or nothing when it does. `readDigest` reads the program's SHA-256, only once the pins could let it run.
+ */
+async function nativeProgramProblem(name, path, source, shown = "its source", readDigest = nativeProgramDigest) {
+    const platform = leanHelperPlatform();
+    const pinned = leanHelperPin.binaries[platform]?.[name] ?? "";
+    const read = pinned === "" || source !== leanHelperPin.sources[name] ? undefined : await readDigest(path);
+    const digest = read !== undefined && "digest" in read ? read.digest : "";
+    if (helperAttempts(pinned, digest, source, leanHelperPin.sources[name])[0] === "native")
+        return undefined;
+    if (pinned === "")
+        return `pdd-kit pins no native build of it for ${platform}`;
+    if (source !== leanHelperPin.sources[name])
+        return `${shown} isn't the source pdd-kit's native build of it is made from`;
+    const why = read !== undefined && "problem" in read ? read.problem : `${printedPath(path)} has SHA-256 ${digest}, not the ${pinned} pdd-kit pins for it`;
+    return `${why}: pdd-kit tool lemmascript install builds it`;
+}
+/**
+ * The commands that run the two programs during one run of a gate or report, under the tools folder `env` names. Each
+ * native program's bytes are read and checked against its pin at most once in that run: again only when its file was
+ * replaced or written since. Make one for each run, never one for the life of a process.
+ */
+function leanHelpers(env = process.env) {
+    /** Each native program's SHA-256 as this run read it, by its path and what the system says of its file. */
+    const digests = new Map();
+    const readDigest = async (path) => {
+        const current = await stat(path, { bigint: true }).catch(() => undefined);
+        const key = [path, ...current === undefined ? [] : [current.dev, current.ino, current.size, current.mtimeNs, current.ctimeNs]].join("\0");
+        let read = digests.get(key);
+        if (read === undefined) {
+            read = nativeProgramDigest(path);
+            digests.set(key, read);
+        }
+        return read;
+    };
+    const folder = leanHelperFolder(env);
+    const notes = new Set();
+    /** Why `name` can't run natively with `source`, its source as the interpreter would read it, or nothing when it can. */
+    const nativeProblem = async (name, source) => {
+        const text = await readFile(source).catch(() => undefined);
+        const digest = text === undefined ? "" : sha256(text);
+        const program = leanHelperProgram(folder, name);
+        const problem = await nativeProgramProblem(name, program, digest, printedPath(source), readDigest);
+        return problem === undefined ? { program } : { problem };
+    };
+    return {
+        /**
+         * The command that runs the program `name` in a Lake package, with the pinned toolchain's own `lake` and `lean`, on
+         * `args`: `lake env <native program> <args>` when it can run natively, else `lake env lean --run <source> <args>`,
+         * where `source` is its Lean source, which the native program must have been built from.
+         */
+        async command(name, lean, source, args) {
+            const native = await nativeProblem(name, source);
+            const made = "program" in native
+                ? { argv: [lean.lake, "env", native.program, ...args], native: true, note: `${name} ran natively: ${printedPath(native.program)}, its SHA-256 the one pdd-kit pins` }
+                : { argv: [lean.lake, "env", lean.lean, "--run", source, ...args], native: false, note: `${name} ran through Lean's interpreter: ${native.problem}` };
+            notes.add(made.note);
+            return made;
+        },
+        /** What each program that ran in this run ran as, one line each. */
+        notes: () => [...notes],
+    };
+}
+return { leanHelperLakefile, leanCommandsSource, leanHelperPin, leanHelperVersion, leanHelperFolder, leanHelperPlatform, leanHelperProgram, nativeProgramDigest, nativeProgramProblem, leanHelpers };
+})();
+
 // readers/lean-commands-rules.ts
 const module_readers_lean_commands_rules = (() => {
 /**
@@ -11441,6 +11742,7 @@ const { isAllowedAxiom, isNativeAxiom, passesGate } = module_backends_lean_kit_a
 const { legacyRoot } = module_backends_layout;
 const { blockTop, matchTrusted, readSourceText, writtenText } = module_backends_trust_kit_sites;
 const { pinnedLeanEnvironment } = module_backends_lean_kit_elan;
+const { leanCommandsSource, leanHelpers } = module_backends_lean_kit_helpers;
 const { readLeanCommands } = module_readers_lean_commands;
 const { commandProgram, notOnPath, resolveProgram, spawnProgram } = module_program_launch;
 const { leavesFolder } = module_leaves_folder;
@@ -12242,6 +12544,8 @@ async function lemmascriptTrust(options) {
     for (const [first, second] of twice)
         fail(`PROBLEM    ${show(first)} is named twice, as ${first} and ${second}: name each file once, since each name is read as a module of its own`);
     const env = { ...process.env, LSC_RUN_LOG: "false" };
+    // Lean's audit and the command reader, natively where pdd-kit pins a build that is installed, else interpreted.
+    const helpers = leanHelpers(env);
     const extracted = new Map();
     /** lsc extract's report of each file, as the soundness checks read it. */
     const reports = new Map();
@@ -12701,7 +13005,7 @@ async function lemmascriptTrust(options) {
             return account;
         }
         const { pkg, lean, modules } = proof;
-        const audit = await run([lean.lake, "env", lean.lean, "--run", options.auditProgram, ...modules], pkg, lean.env);
+        const audit = await run((await helpers.command("PddKitAudit", lean, options.auditProgram, modules)).argv, pkg, lean.env);
         const parsed = parseLeanAudit(audit.stdout, modules);
         if (audit.code !== 0)
             failed(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${printedTail((audit.stderr || "").trim().split("\n").slice(-3).join(" "))}`);
@@ -12731,7 +13035,7 @@ async function lemmascriptTrust(options) {
         }
         const refuted = refutes.get(file);
         if (refuted !== undefined) {
-            for (const result of await refuteCheck({ file, source: sources.get(file), refutes: refuted, root, pkg, lean, lsc: lsc, run, env, show, typescript, ledger, lines: account.lines })) {
+            for (const result of await refuteCheck({ file, source: sources.get(file), refutes: refuted, root, pkg, lean, lsc: lsc, run, env, show, typescript, ledger, lines: account.lines, helpers })) {
                 if (result.ok)
                     ledger.evidence("refuted", proofKey(result.name, show(file)), "Lean doesn't prove it with its //@ skip off");
                 // Lean proving a refuted SPOT is its obligation left without evidence, which the verdict counts.
@@ -12747,7 +13051,7 @@ async function lemmascriptTrust(options) {
         lines.push(...account.lines);
     const verdict = ledger.verdict();
     lines.push(...verdict.lines);
-    return { text: lines.join("\n"), ok: verdict.justified };
+    return { text: lines.join("\n"), ok: verdict.justified, helpers: helpers.notes() };
 }
 /** Why one audited constant fails the gate, whatever comment the source has: `externAxioms` are the axioms lsc wrote for externs, and `externAxiom` whether the constant is one. */
 function escapes(constant, externAxioms, externAxiom) {
@@ -12853,6 +13157,7 @@ async function refuteSpots(options) {
     // Looked for only once a refuted SPOT needs it.
     const home = env.PDD_KIT_TOOLS_HOME?.trim() || join((process.platform === "win32" ? env.USERPROFILE : env.HOME) || homedir(), ".pdd-kit", "tools");
     const tools = { ...env, PDD_KIT_TOOLS_HOME: resolve(realPathOr(root), home) };
+    const helpers = leanHelpers(tools);
     let lsc;
     const pinnedLsc = () => {
         try {
@@ -12893,7 +13198,7 @@ async function refuteSpots(options) {
             problem(`PROBLEM    the refuted SPOTs of ${show(file)} can't be checked: the pinned lsc can't run: ${entry.message}`);
             continue;
         }
-        for (const result of await refuteCheck({ file, source, refutes, root, pkg, lean, lsc: entry, run, env, show, typescript: options.typescript ?? lscTypeScript(tools), ledger, lines })) {
+        for (const result of await refuteCheck({ file, source, refutes, root, pkg, lean, lsc: entry, run, env, show, typescript: options.typescript ?? lscTypeScript(tools), ledger, lines, helpers })) {
             if (result.ok)
                 ledger.evidence("refuted", proofKey(result.name, show(file)), "Lean doesn't prove it with its //@ skip off");
             if (result.verified)
@@ -12971,89 +13276,6 @@ const proveCorrectKind = "commandProve_correct_By_";
  * `open … in` a tactic: the check carries them onto each attempt it builds from that proof's script.
  */
 const carriedKinds = new Set(["Lean.Parser.Command.set_option", "Lean.Parser.Command.open"]);
-/**
- * The Lean program the check reads a proof file's commands with, as `lake env lean --run <program> <kind> <file> <module>
- * [<import>=<module>...]`. It imports what the file's header does, each `<import>` as its `<module>`, and `<module>` too
- * when the header doesn't. It then parses the file one command at a time, as Lean's frontend does: each with the
- * environment and scope the commands before it left. It elaborates every command but those of syntax kind `<kind>`, so the
- * commands after one parse with the syntax, notation and `open`s it declares. Its first JSON line gives the byte after
- * the header's last token (0 when it has none), the range of each import it read as another module, with that module,
- * and whether it added `<module>`, which it imports after the header's own. Each next line is a command: the commands its `in`s chain (`a in b in c` as `a`, `b` and `c`), each with
- * its syntax kind and the UTF-8 byte range of its source, and for a command of `<kind>` the ranges of its arguments too.
- * The last line counts the commands. The first error Lean reports reading the file, or elaborating a command it
- * elaborates, is printed in their place, with its line, and the program exits 1.
- */
-const commandsProgram = [
-    "import Lean",
-    "open Lean Elab",
-    "",
-    "/-- `stx`'s source, as the UTF-8 byte offsets of its first token's first byte and of the byte after its last token. -/",
-    "def range (stx : Syntax) : Json :=",
-    "  match stx.getPos?, stx.getTailPos? with",
-    "  | some start, some stop => toJson [start.byteIdx, stop.byteIdx]",
-    "  | _, _ => Json.null",
-    "",
-    "/-- The commands `a in b in c` chains, in order: `a`, `b` and `c`. Any other command alone. -/",
-    "partial def chained (stx : Syntax) : Array Syntax :=",
-    "  if stx.isOfKind ``Parser.Command.in then chained stx[0] ++ chained stx[2] else #[stx]",
-    "",
-    "/-- An error Lean reports, as the line it prints. -/",
-    "def failed (message : Message) : IO Json := do",
-    "  return Json.mkObj [(\"error\", Json.mkObj [(\"line\", toJson message.pos.line), (\"column\", toJson message.pos.column), (\"text\", toJson (← message.data.toString))])]",
-    "",
-    "def main (args : List String) : IO UInt32 := do",
-    "  let proof :: path :: required :: renames := args",
-    "    | IO.eprintln \"usage: lean --run PddKitCommands.lean <the syntax kind of the commands to leave out> <file> <a module it imports> [<module>=<the module to import for it>...]\"; return 2",
-    "  unsafe enableInitializersExecution",
-    "  let input ← IO.FS.readFile path",
-    "  let inputCtx := Parser.mkInputContext input path",
-    "  let (header, start, messages) ← Parser.parseHeader inputCtx",
-    "  let mapping := renames.filterMap fun rename => match rename.splitOn \"=\" with",
-    "    | [source, target] => some (Name.mkSimple source, target)",
-    "    | _ => none",
-    "  let renamed := header.raw[2].getArgs.filterMap fun stx => do",
-    "    let name ← (stx.getArgs.filter (·.isIdent)).back?",
-    "    (mapping.lookup name.getId).map fun target => Json.mkObj [(\"range\", range name), (\"module\", toJson target)]",
-    "  let imports := (headerToImports header).map fun i => { i with module := ((mapping.lookup i.module).map Name.mkSimple).getD i.module }",
-    "  let added := !imports.any (·.module == Name.mkSimple required)",
-    "  let (env, messages) ← processHeaderCore (HeaderSyntax.startPos header) (if added then imports.push { module := Name.mkSimple required } else imports) (HeaderSyntax.isModule header) {} messages inputCtx",
-    "  if let some message := messages.toList.find? (·.severity == .error) then",
-    "    IO.println (← failed message).compress",
-    "    return 1",
-    "  IO.println (Json.mkObj [(\"header\", toJson ((header.raw.getTailPos?.map (·.byteIdx)).getD 0)), (\"renamed\", toJson renamed), (\"added\", toJson added)]).compress",
-    "  let mut state := Command.mkState env {} {}",
-    "  let mut parser := start",
-    "  let mut count := 0",
-    "  repeat",
-    "    let scope := state.scopes.head!",
-    "    let context : Parser.ParserModuleContext := { env := state.env, options := scope.opts, currNamespace := scope.currNamespace, openDecls := scope.openDecls }",
-    "    let (command, next, parsed) := Parser.parseCommand inputCtx context parser {}",
-    "    if let some message := parsed.toList.find? (·.severity == .error) then",
-    "      IO.println (← failed message).compress",
-    "      return 1",
-    "    if Parser.isTerminalCommand command then break",
-    "    let parts := chained command",
-    "    let last := parts.back!",
-    "    let shown := parts.map fun part => Json.mkObj [(\"kind\", toJson part.getKind.toString), (\"range\", range part)]",
-    "    count := count + 1",
-    "    if last.getKind.toString == proof then",
-    "      IO.println (Json.mkObj [(\"parts\", toJson shown), (\"args\", toJson (last.getArgs.map range))]).compress",
-    "    else",
-    "      IO.println (Json.mkObj [(\"parts\", toJson shown)]).compress",
-    "      let context : Command.Context := { fileName := path, fileMap := inputCtx.fileMap, cmdPos := parser.pos, snap? := none, cancelTk? := none }",
-    "      match ← EIO.toIO' (((Command.elabCommandTopLevel command : Command.CommandElabM Unit) context).run state) with",
-    "      | .ok ((), after) =>",
-    "        if let some message := after.messages.reportedPlusUnreported.toList.find? (·.severity == .error) then",
-    "          IO.println (← failed message).compress",
-    "          return 1",
-    "        state := after",
-    "      | .error (error : Exception) =>",
-    "        IO.println (Json.mkObj [(\"error\", Json.mkObj [(\"text\", toJson (← error.toMessageData.toString))])]).compress",
-    "        return 1",
-    "    parser := next",
-    "  IO.println (Json.mkObj [(\"commands\", toJson count)]).compress",
-    "  return 0",
-];
 /**
  * The test's `.proof.lean`, `text`, as the check reads it, cut where Lean's reading of its commands, `read`, says, with
  * each import Lean read as another module naming that module, and the import Lean added, `required`, after the header's
@@ -13235,7 +13457,7 @@ function refuteCopy(source, skips, typescript) {
  * unless `ok`. A scratch copy of the test file, beside it, has every refuted SPOT's `//@ skip` off, and every `//@
  * lean-module` comment too, since lsc names the files it writes after it. lsc generates it, and its types, spec (the test's own
  * `.spec.lean`, importing the copy's modules) and def build one at a time, each seeing only its own imports, as the real
- * ones do. Lean then reads the test's `.proof.lean` command by command (`commandsProgram`), and one Lean run checks every
+ * ones do. Lean then reads the test's `.proof.lean` command by command (`leanCommandsProgram`), and one Lean run checks every
  * refuted SPOT: after the proof file's imports and commands, without its `prove_correct` blocks (each cut whole, with the
  * commands that scope it with `in`), each refuted SPOT's `prove_correct` tries the attempts in turn (grind; simp with the
  * contracts the scratch types state, and decide; each SPOT's own script, with the SPOT's name changed to the refuted
@@ -13343,11 +13565,11 @@ async function refuteCheck(options) {
         const at = (line) => line === undefined ? show(ownFile("proof")) : `${show(ownFile("proof"))}:${line}`;
         const program = join(folder, "PddKitCommands.lean");
         const reading = join(folder, `${stem}.proof.lean`);
-        await writeFile(program, commandsProgram.join("\n"));
+        await writeFile(program, leanCommandsSource);
         await writeFile(reading, text);
         // Lean reads the header's imports of the test's own modules as the scratch copy's, and imports the copy's def when the header doesn't.
         const imports = ["types", "spec", "def"].map(part => `${own}.${part}=${stem}.${part}`);
-        const commands = await run([lean.lake, "env", lean.lean, "--run", program, proveCorrectKind, reading, `${stem}.def`, ...imports], pkg, { ...leanEnv, LC_ALL: "C" });
+        const commands = await run((await options.helpers.command("PddKitCommands", lean, program, [proveCorrectKind, reading, `${stem}.def`, ...imports])).argv, pkg, { ...leanEnv, LC_ALL: "C" });
         // Each line Lean printed that the reader can't read is unread on the ledger, so the account isn't justified, and a
         // reading in part is no input for the check: a SPOT Lean then proves would say nothing.
         const commandsRead = options.ledger.readWhole(readLeanCommands(commands.stdout), `Lean's reading of ${show(ownFile("proof"))}`, options.lines);
@@ -25373,7 +25595,11 @@ function sameText(a, b) {
         return false;
     }
 }
-/** Runs the gate `args` name, Lean's audit running `auditProgram`, PddKitAudit.lean, which an `--audit` must name, and gives back what to print and the exit code. */
+/**
+ * Runs the gate `args` name, Lean's audit running `auditProgram`, PddKitAudit.lean, which an `--audit` must name, and
+ * gives back what to print and the exit code, and for LemmaScript a line for each of Lean's programs that ran, saying
+ * whether it ran natively or through Lean's interpreter (helpers.ts), which isn't part of the account.
+ */
 async function trustGate(args, auditProgram, signal) {
     const [backend, ...rest] = args;
     // Help is a call of its own: alone, or right after the backend. A gate's 0 means it checked, so a help word anywhere
@@ -25438,7 +25664,7 @@ async function trustGate(args, auditProgram, signal) {
         if (!words.length)
             return refused(backend, "trust-gate lemmascript needs the .ts files to check.");
         const result = await lemmascriptTrust({ files: words.map(file => resolve(file)), root: top, auditProgram: resolve(auditProgram) });
-        return { text: result.text, exitCode: result.ok ? 0 : 1 };
+        return { text: result.text, exitCode: result.ok ? 0 : 1, notes: result.helpers };
     }
     if (backend === "pulse-c") {
         const runs = [];
@@ -39208,6 +39434,7 @@ else if (backend === "--help" || backend === "-h") {
 else if (backend === "verus") process.exitCode = await verusGate.checkTrust(rest, {"version":"0.2026.11.29.f823b28","sha256":{"linux-x64":"1cb9ec46bb68674a46697f1abb50b2471eda7bd91604cc5fca616821678acb16","linux-arm64":"04d4734090552428266cf1b15435f0b604603c4b9ec02dbb1dd1120e62bc3e09","darwin-arm64":"ba1f2414ad310b244e5ce69d92346cce69f63d03a3ebb74e452f5e064335e45d","darwin-x64":"41e7fc6f9b479404c2b62eaaa3ba3ea818e0b5aa7841afb51cafc5419f2d989c","win32-x64":"40e564b0cb5d2407185a1f0a8c5598734ca2c13878284b53b055fe9cc13002e4","win32-arm64":"8d693ef5bcbd53623bf91251f98807dd63fa3f30a5b9e6555f43ddf71877e34e"}});
 else if (served.includes(backend) || (backend === "pulse-csharp-files" && served.includes("pulse-csharp"))) {
   const gateResult = await kitGate.trustGate(process.argv.slice(2), fileURLToPath(new URL("./PddKitAudit.lean", import.meta.url)));
+  for (const note of gateResult.notes ?? []) console.error(note);
   if (gateResult.exitCode === 2) console.error(gateResult.text);
   else console.log(gateResult.text);
   process.exitCode = gateResult.exitCode;

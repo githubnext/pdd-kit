@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
 import { completeGitList } from "../../readers/git-list.ts";
-import { printedPath } from "../../workflows/lib/printed-path.ts";
+import { printedPath, printedTail } from "../../workflows/lib/printed-path.ts";
 import { runProcess } from "../../workflows/lib/processes.ts";
 import { repositoryTop } from "../contained.ts";
 import { containedFolder } from "../contained-writes.ts";
@@ -98,6 +98,10 @@ export async function installLemmaScript(cwd: string, signal: AbortSignal, setup
   if ("problem" in installed && !("missing" in installed)) throw new ToolInstallStop(lean.tool, lean.version, installed.problem);
   await pinnedLsc(signal);
   if ("missing" in installed) await pinnedToolHome(lean, signal);
+  // The native Lean audit and command reader: loaded only to install, so commands that load the backends don't load it.
+  const { installLeanHelpers } = await import("../lean-kit/helper-build.ts");
+  const helpers = await installLeanHelpers(signal);
+  if (helpers !== undefined) process.stderr.write(`${printedTail(helpers)}\n`);
   const top = await repositoryTop(cwd) ?? cwd;
   if (await built(join(top, ".pdd-kit", "vendor"))) return;
   const roots = new Set<string>();

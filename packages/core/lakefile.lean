@@ -239,6 +239,11 @@ lean_lib LeanCommandsRules where
   srcDir := "src/readers"
   roots := #[`«lean-commands-rules.types», `«lean-commands-rules.def», `«lean-commands-rules.proof», `«lean-commands-rules.test.def»]
 
+-- src/backends/lean-kit/helper-rules.ts and its tests
+lean_lib LeanHelperRules where
+  srcDir := "src/backends/lean-kit"
+  roots := #[`«helper-rules.types», `«helper-rules.def», `«helper-rules.proof», `«helper-rules.test.types», `«helper-rules.test.def», `«helper-rules.test.proof»]
+
 -- src/backends/lean-kit/marker-rules.ts and its tests
 lean_lib LeanMarkerRules where
   srcDir := "src/backends/lean-kit"

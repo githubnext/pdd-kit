@@ -1,14 +1,16 @@
 /**
  * The decisions mutate's parallel run makes, as functions of plain values: what a mutant's check gave, how many workers
- * run, whether a worker takes the next mutant, which mutants run again alone, how many the report lists, and why a run
- * stopped short. `spec-quality-tools.ts` runs the checks, one per worker's tree, and asks these rules; the order of its
+ * run, whether a worker takes the next mutant, which mutants run again alone, how many the report lists, why a run
+ * stopped short, and when a --budget runs out. `spec-quality-tools.ts` runs the checks, one per worker's tree, and asks these rules; the order of its
  * steps across workers is packages/core/src/backends/SpecQualityJobs.model.
  *
  * The values mutate passes: exit codes are whole numbers from 0 to 2^32 - 1 (Windows' are unsigned); `jobs` is a whole
  * number of at least 1 (--jobs, or what the unmutated check's load allows); `tried` and `reused` are counts, `reused` at
  * most `tried`; positions are whole numbers from 0. `stopAt` is an iteration run's first survivor's position once it
- * has one, and Infinity until then, when `stopping` is false and takesNext doesn't read it. The proofs read every
- * number as an integer, and the domain test checks each rule at these edges, Infinity included.
+ * has one, and Infinity until then, when `stopping` is false and takesNext doesn't read it. Times are whole milliseconds
+ * from Date.now(), and a --budget is whole milliseconds from 1 to 2147483000, its seconds rounded up to
+ * a millisecond. The proofs read every number as an integer, and the domain test checks each rule at these edges,
+ * Infinity included.
  */
 
 /** How a mutant's check ended, as the report names it. */
@@ -117,4 +119,18 @@ export function stoppedReason(reported: number, planned: number, survivors: numb
   if (survivors > 0) return "survivor";
   if (budgetOut) return "budget";
   return "sample";
+}
+
+/**
+ * When a --budget run's time is up: `budget` milliseconds after `mutantsFrom`, when its first mutant may start, once it
+ * has copied the project, run the unmutated check and read its cache. The run began at `begun`, no later than that: what
+ * came before its mutants, however long it took, never spends the budget, so a budget shorter than the unmutated check
+ * still runs mutants. The run prints how long that took before any mutant runs, so the whole cost is shown.
+ */
+export function budgetDeadline(budget: number, begun: number, mutantsFrom: number): number {
+  //@ requires begun <= mutantsFrom
+  // A --budget run's time is up exactly its budget after its mutants may start, so the unmutated check and the cache's reading, which come before them, never spend it
+  //@ ensures \result === mutantsFrom + budget
+  //@ ensures \result - begun >= budget
+  return mutantsFrom + budget;
 }

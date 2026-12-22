@@ -79,6 +79,8 @@ knowledge:
       For isolated mutation runs, restore the package's local .lake/package-overrides.json in each copy before lake build.
       To iterate on one core unit's proof: lsc gen --backend=lean <file>.ts, then in packages/core with the pinned toolchain's bin on PATH, lake build <LibName> (from lakefile.lean), or lake env lean <scratch>.lean with trace_state for goals. Building only «<file>.spec» doesn't rebuild «<file>.def».
       The tools folder's Mathlib doesn't prebuild Mathlib.Tactic.IntervalCases, so lake env lean can't import it; split a small Nat with rcases k with _ | _ | k instead.
+      A new worktree has no packages/core/.lake/package-overrides.json, so trust on packages/core's own units fails with "package directory not found: .../.pdd-kit/vendor/LemmaScript": copy it from a checkout that has one (it points at the tools folder's lemmascript-lake).
+      Regenerate a rules unit's .types.lean/.def.lean after editing it: eval "$(node bin/pdd-kit.mjs tool env)"; cd packages/core && lsc gen --backend=lean src/<unit>.ts && lsc gen --backend=lean src/<unit>.test.ts
       node --import ./packages/core/test/support/hermetic.ts --test --test-force-exit tests/unit-shards.test.ts tests/unit-times-refresh.test.ts tests/pr-legs.test.ts
       Refresh weights only from a completed full test run on main: node .github/scripts/unit-times-refresh.ts RUN_ID githubnext/pdd-kit
       The --touched proof step keeps owned definitions and the imports that the same trust check must verify. The timings file counts each owner once.
@@ -102,6 +104,12 @@ knowledge:
       Builds a TypeScript refunds project there and records every /pdd-status step with the real tools and a real LemmaScript proof, one git commit per step. About 5 minutes with --skip-mutation, much longer with mutation testing. Then: cd <dir> && pdd-kit tool progress watch.
       node tests/support/pdd-status-trial.ts <dir> --bench [--only hooks,progress,plan,report,trust,mutation] [--skip-mutation] [--json out.json] [--pdd-kit <checkout>/bin/pdd-kit.mjs]
       Benchmarks verification's fixed costs on a copy of a finished trial project (a new <dir>.bench-XXXXXX, same filesystem; <dir> is left as it is): medians, files loaded per hook and progress command, the machine, filesystems and load average per group. About 8 minutes with --skip-mutation on a quiet machine; --only hooks takes under a minute. Check uptime first: other work on the machine shows in the numbers. To compare branches, run it on the same <dir> with --pdd-kit naming each checkout.
+  - name: lean-helpers
+    contents: |
+      node packages/core/scripts/lean-helpers.ts pins   (pins for the native Lean audit and command reader, this platform; ~10 s)
+      PDD_KIT_REAL_LEAN=1 node --import ./packages/core/test/support/hermetic.ts --test --test-force-exit packages/core/test/lean-helpers.test.ts
+      node tests/support/lean-helper-parity.ts <trial> <tools without lean-helpers> <tools with lean-helpers> <work folder>
+      Lean native builds are reproducible across folders, toolchain paths and HOME, so binary SHA-256s are pinned in lean-kit/helpers.ts. A tools folder for experiments: cp -al ~/.pdd-kit/tools/lemmascript into a folder on the same filesystem.
   - name: trust-gate
     contents: |
       node packages/core/scripts/trust-gate.ts

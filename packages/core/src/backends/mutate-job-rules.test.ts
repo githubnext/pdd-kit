@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { checkOutcome, reportedLength, rerunsAlone, stoppedReason, takesNext, workerCount, type Outcome, type StopReason } from "./mutate-job-rules.ts";
+import { budgetDeadline, checkOutcome, reportedLength, rerunsAlone, stoppedReason, takesNext, workerCount, type Outcome, type StopReason } from "./mutate-job-rules.ts";
 
 // Each spot calls a rule and claims its exact answer, which its proof takes from the rule's contract alone: lsc reads an
 // imported rule as its contract. Each refuted spot claims a wrong answer from the same call, and must not prove.
@@ -361,3 +361,31 @@ export function spotNotStopped(): StopReason {
   return stoppedReason(5, 5, 1, true);
 }
 test("spotNotStopped", () => assert.equal(spotNotStopped(), "none"));
+
+// pdd_spot: a run that began at 0 s and whose unmutated check took 60 s has its 10 s budget up at 70 s.
+//@ ensures \result === 70000
+export function spotBudgetAfterBaseline(): number {
+  return budgetDeadline(10000, 0, 60000);
+}
+test("spotBudgetAfterBaseline", () => assert.equal(spotBudgetAfterBaseline(), 70000));
+
+// pdd_refute: baseline_spends_the_budget
+//@ skip
+//@ ensures \result === 10000
+export function refuteBudgetAfterBaseline(): number {
+  return budgetDeadline(10000, 0, 60000);
+}
+
+// pdd_refute: budget_up_when_mutants_start
+//@ skip
+//@ ensures \result === 60000
+export function refuteBudgetAtMutantsStart(): number {
+  return budgetDeadline(10000, 0, 60000);
+}
+
+// pdd_spot: with nothing before its mutants, a 5 s budget from 1 s is up at 6 s.
+//@ ensures \result === 6000
+export function spotBudgetFromStart(): number {
+  return budgetDeadline(5000, 1000, 1000);
+}
+test("spotBudgetFromStart", () => assert.equal(spotBudgetFromStart(), 6000));

@@ -185,6 +185,7 @@ export async function trustGateScript(backends: ReadonlySet<GateBackend>): Promi
     ...kit ? [
       // The audit program beside the gate, as a path of this system, a Windows share's server and drive letter included.
       `  const gateResult = await kitGate.trustGate(process.argv.slice(2), fileURLToPath(new URL("./${auditProgramFile}", import.meta.url)));`,
+      "  for (const note of gateResult.notes ?? []) console.error(note);",
       "  if (gateResult.exitCode === 2) console.error(gateResult.text);",
       "  else console.log(gateResult.text);",
       "  process.exitCode = gateResult.exitCode;",

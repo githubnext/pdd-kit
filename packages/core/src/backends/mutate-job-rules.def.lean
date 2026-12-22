@@ -67,3 +67,10 @@ method stoppedReason (reported : Int) (planned : Int) (survivors : Int) (budgetO
   ensures ensures_4: (reported < planned → survivors ≤ 0 → ¬(budgetOut) → res = StopReason.sample : Prop)
   do
     return Pure.stoppedReason reported planned survivors budgetOut
+
+method budgetDeadline (budget : Int) (begun : Int) (mutantsFrom : Int) returns (res : Int)
+  requires require_1: (begun ≤ mutantsFrom : Prop)
+  ensures ensures_1: (res = mutantsFrom + budget : Prop)
+  ensures ensures_2: (res - begun ≥ budget : Prop)
+  do
+    return Pure.budgetDeadline budget begun mutantsFrom

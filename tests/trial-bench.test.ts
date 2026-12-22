@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 
-import { spawnProgram, spawnProgramSync, thisNode } from "../packages/core/src/program-launch.ts";
+import { programAt, spawnProgram, spawnProgramSync, thisNode } from "../packages/core/src/program-launch.ts";
 import { eventually, untilExit } from "../packages/core/test/support/eventually.ts";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
 import { needsNativeAddon } from "../packages/core/test/support/native-addon.ts";
@@ -20,24 +20,32 @@ const mountinfo = [
   "",
 ].join("\n");
 
-test("a path is on the mount at the longest mount point above it, with a 9P mount's aname", () => {
-  assert.deepEqual(mountFrom(mountinfo, "/home/me/dev/trial"), { type: "ext4", source: "/dev/sdd", mountPoint: "/" });
-  assert.deepEqual(mountFrom(mountinfo, "/tmp/739/trial"), { type: "tmpfs", source: "tmpfs", mountPoint: "/tmp" });
-  assert.deepEqual(mountFrom(mountinfo, "/mnt/c/Users/me/trial"), { type: "9p", source: "C:\\", mountPoint: "/mnt/c", aname: "drvfs" });
-  assert.deepEqual(mountFrom(mountinfo, "/mnt/c"), { type: "9p", source: "C:\\", mountPoint: "/mnt/c", aname: "drvfs" });
-  assert.deepEqual(mountFrom(mountinfo, "/mnt/my drive/trial"), { type: "9p", source: "D:\\", mountPoint: "/mnt/my drive", aname: "drvfs" });
-  assert.deepEqual(mountFrom(mountinfo, "/tmpfoo"), { type: "ext4", source: "/dev/sdd", mountPoint: "/" }, "a mount point is a whole folder, not a prefix of a name");
+test("a mount is read from the mountinfo line with its ID: type, source with escapes unescaped, mount point, and a 9P mount's aname", () => {
+  assert.deepEqual(mountFrom(mountinfo, 64), { type: "ext4", source: "/dev/sdd", mountPoint: "/" }, "optional fields before the separator");
+  assert.deepEqual(mountFrom(mountinfo, 70), { type: "tmpfs", source: "tmpfs", mountPoint: "/tmp" });
+  assert.deepEqual(mountFrom(mountinfo, 95), { type: "9p", source: "C:\\", mountPoint: "/mnt/c", aname: "drvfs" });
+  assert.deepEqual(mountFrom(mountinfo, 96), { type: "9p", source: "D:\\", mountPoint: "/mnt/my drive", aname: "drvfs" });
+  assert.equal(mountFrom(mountinfo, 9), undefined, "no line has the ID");
+  assert.equal(mountFrom(mountinfo, 6), undefined, "an ID is a whole field, not a prefix of one");
 });
 
-test("of two mounts at one mount point, the later one, which hides the first, is the path's", () => {
-  const remounted = `${mountinfo}120 95 0:70 / /mnt/c rw - ext4 /dev/sde rw\n`;
-  assert.deepEqual(mountFrom(remounted, "/mnt/c/trial"), { type: "ext4", source: "/dev/sde", mountPoint: "/mnt/c" });
-});
-
-test("a bind mount is on the filesystem it binds: a Windows folder bound into the Linux disk is still drvfs", () => {
-  const bound = `${mountinfo}130 64 0:58 /Users/me/proj /home/me/proj rw,noatime - 9p C:\\134 rw,aname=drvfs;path=C:\\\n`;
-  assert.deepEqual(mountFrom(bound, "/home/me/proj/src"), { type: "9p", source: "C:\\", mountPoint: "/home/me/proj", aname: "drvfs" });
-  assert.deepEqual(mountFrom(bound, "/home/me/project"), { type: "ext4", source: "/dev/sdd", mountPoint: "/" });
+test("a path is on the mount the kernel names, even when a later mount above hides one at the path that mountinfo still lists", { skip: process.platform !== "linux" ? "mount IDs are Linux's" : false }, t => {
+  const folder = temporary("pdd-kit-bench-mounts-");
+  try {
+    // Mount t at A/b, then u at A, which hides A/b: mountinfo still lists t at A/b, below the mount that hides it.
+    mkdirSync(join(folder, "A", "b"), { recursive: true });
+    const read = `import { mountOf } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, "support", "trial-bench.ts")).href)};
+process.stdout.write(JSON.stringify(mountOf(process.argv[1])));`;
+    const sh = "mount -t tmpfs hidden A/b && mkdir A2 && mount -t tmpfs above A2 && mkdir A2/b && mount --bind A2 A && exec \"$0\" --input-type=module -e \"$1\" \"$PWD/A/b\"";
+    if (!existsSync("/usr/bin/unshare")) return t.skip("no /usr/bin/unshare");
+    const ran = spawnProgramSync(programAt("/usr/bin/unshare"), ["-rm", "sh", "-c", sh, process.execPath, read], { cwd: folder, encoding: "utf8" });
+    if (ran.status !== 0 && /unshare|Operation not permitted|Permission denied/.test(ran.stderr ?? "")) return t.skip(`no unprivileged mount namespace here: ${ran.stderr.trim()}`);
+    assert.equal(ran.status, 0, ran.stderr);
+    const mount = JSON.parse(ran.stdout) as { type: string; source: string };
+    assert.deepEqual({ type: mount.type, source: mount.source }, { type: "tmpfs", source: "above" });
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 test("--only names groups in the benchmark's order, and refuses a group it doesn't know or no group", () => {

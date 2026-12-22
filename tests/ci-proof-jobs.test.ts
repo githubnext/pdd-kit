@@ -55,6 +55,10 @@ const jobs: Record<string, { backend: string; changes: Change[] }> = {
       before: "Run the committed .github/pdd-kit/trust-gate.mjs over every committed unit, which passes only when each assumption the proofs rest on carries its TRUSTED comment and none is an escape",
       add: { run: "node --test packages/core/test/lemmascript-faithful-differential.test.ts packages/core/test/lemmascript-gen-capture.test.ts" },
       why: "on the first runner only, the faithful subset's Node-against-Lean evidence, and the check that the Lean generateLean captures from the pinned lsc gen, which never writes into the project, is byte for byte what lsc gen writes; both need the pinned lsc and the built LemmaScript checkout this job sets up",
+    }, {
+      before: "Run the committed .github/pdd-kit/trust-gate.mjs over every committed unit, which passes only when each assumption the proofs rest on carries its TRUSTED comment and none is an escape",
+      add: { run: "node packages/core/scripts/lean-helpers.ts install" },
+      why: "on a runner with a unit to prove, the native Lean audit and command reader, as a project's install step builds them with pdd-kit tool lemmascript install, which this job doesn't run; the gate runs them only when their SHA-256 is pinned and lean --run otherwise, with the same account: a speed-up, not a check",
     }],
   },
   "proofs-verus": {

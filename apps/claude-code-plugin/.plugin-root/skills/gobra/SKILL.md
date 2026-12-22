@@ -110,4 +110,5 @@ Follow the [audit checklist](references/attacking.md), including comparisons wit
 While planning, use `pdd-kit tool gobra mutate --kind spec` on the contracts with the SPOTs as
 `--input`. After proving, use `--kind code` on the implementation with its proof inputs. Supply
 `--work` and `--out` for each run. Investigate survivors and give `pdd-kit tool gobra spec-quality`
-the full reports, not a sample. Neither a clean report nor a passing gate replaces independent review.
+the full reports, not a sample. After your last fix, run the full set directly, not a sample first:
+every run first checks the unmutated files, which `mutate` times before any mutant. Neither a clean report nor a passing gate replaces independent review.

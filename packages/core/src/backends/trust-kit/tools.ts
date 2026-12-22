@@ -17,6 +17,8 @@ export const trustTool = (backend: Exclude<GateBackend, "verus">, help: ToolHelp
   help,
   run: async (args, signal) => {
     const result = await trustGate([backend, ...args], leanAuditProgram, signal);
+    // How Lean's programs ran, natively or interpreted: on stderr, beside the account, which it doesn't change.
+    for (const note of result.notes ?? []) process.stderr.write(`${note}\n`);
     // The gate's own reason, said as this command's, then this command's usage.
     if (result.exitCode === 2) throw new UsageError(`${result.text.split("\n")[0]!.replace(/^trust-gate \S+/, `pdd-kit tool ${backend} trust`)} Usage: ${[help.usage].flat().join(" ")}`);
     return result;

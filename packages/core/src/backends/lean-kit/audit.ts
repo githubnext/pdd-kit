@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { parseLeanAudit, type AuditedConstant } from "./audit-records.ts";
 import { pinnedLeanEnvironment } from "./elan.ts";
+import { leanHelpers } from "./helpers.ts";
 import { processFailure, runProcess, truncationNote, type ProcessResult } from "../../workflows/lib/processes.ts";
 import { printedTail } from "../../workflows/lib/printed-path.ts";
 
@@ -39,7 +40,7 @@ function runOutput(result: ProcessResult, stdout: string, lead?: string): Pick<L
   return { output: body, ...(notes.length ? { output_truncated: true as const } : {}) };
 }
 
-/** The audit program pdd-kit ships: `lake env lean --run <it> <modules...>` in a built Lake project. */
+/** The audit program pdd-kit ships: `lake env lean --run <it> <modules...>` in a built Lake project, or its native build (helpers.ts). */
 export const leanAuditProgram = fileURLToPath(new URL("./PddKitAudit.lean", import.meta.url));
 
 export { isAuditedConstant, parseLeanAudit, type AuditedConstant } from "./audit-records.ts";
@@ -63,12 +64,14 @@ export type LeanAudit = LeanRun & {
 export async function runLeanAudit(dir: string, options: LeanRunOptions & { modules: readonly string[]; buildRoots?: readonly string[]; allPackages?: boolean }): Promise<LeanAudit> {
   const scope = options.allPackages ? ["--all-packages"] : (options.buildRoots ?? []).flatMap(root => ["--build-root", root]);
   const lean = await pinnedLeanEnvironment(dir, options.env ?? process.env);
-  // The pinned toolchain's own lake and lean, by absolute path, never ones PATH names: `lake env` puts the workspace's own
-  // bin folders first on the PATH it runs its command with (see pinnedLeanInstalled).
-  const command = ["problem" in lean ? "lake" : lean.lake, "env", "problem" in lean ? "lean" : lean.lean, "--run", leanAuditProgram, ...scope, ...options.modules];
   if ("problem" in lean) {
+    const command = ["lake", "env", "lean", "--run", leanAuditProgram, ...scope, ...options.modules];
     return { command: command.join(" "), exit_code: null, output: lean.problem, timed_out: false, modules: [...options.modules], constants: [], problems: [lean.problem], ok: false };
   }
+  // The pinned toolchain's own lake, and its lean or the native build of the audit (helpers.ts), by absolute path, never
+  // ones PATH names: `lake env` puts the workspace's own bin folders first on the PATH it runs its command with (see
+  // pinnedLeanInstalled).
+  const { argv: command } = await leanHelpers(options.env ?? process.env).command("PddKitAudit", lean, leanAuditProgram, [...scope, ...options.modules]);
   const result = await runProcess(command, { cwd: dir, timeoutMs: options.timeoutMs, signal: options.signal, env: lean.env });
   const problem = processFailure(result, options.timeoutMs);
   const parsed = parseLeanAudit(result.stdout, options.modules);

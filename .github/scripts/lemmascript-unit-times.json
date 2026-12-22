@@ -17,6 +17,8 @@
   "packages/core/src/backends/install-rules.ts": 54,
   "packages/core/src/backends/lean-kit/audit-rules.test.ts": 172,
   "packages/core/src/backends/lean-kit/audit-rules.ts": 99,
+  "packages/core/src/backends/lean-kit/helper-rules.test.ts": 80,
+  "packages/core/src/backends/lean-kit/helper-rules.ts": 80,
   "packages/core/src/backends/lean-kit/marker-rules.test.ts": 108,
   "packages/core/src/backends/lean-kit/marker-rules.ts": 301,
   "packages/core/src/backends/lean-kit/toolchain-rules.test.ts": 75,

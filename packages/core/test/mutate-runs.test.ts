@@ -2,6 +2,7 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import files from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
 import { link, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { basename, dirname, join } from "node:path";
@@ -147,6 +148,51 @@ test("an iteration run stops at its first survivor or its budget and says it is 
             (error: Error) => error instanceof UsageError && error.message.startsWith(problem),
         );
     }
+});
+
+// Every run copies the project and runs the unmutated check before its first mutant, whatever its --sample or --budget,
+// and only a partial run reads the cache: the command says both on stderr before any mutant's check starts, and its
+// summary says them again.
+test("mutate tells what it spent before its first mutant, and what the cache holds, before any mutant runs and in its summary", posix, async () => {
+    const { root, scratch } = await project(strongCheck);
+    const log = join(scratch, "mutants.log");
+    await writeFile(join(root, "logged.mjs"), `import { appendFileSync } from "node:fs";\nif (process.env.PDD_KIT_MUTANT) appendFileSync(${JSON.stringify(log)}, process.env.PDD_KIT_MUTANT + "\\n");\nawait import("./check.mjs");\n`);
+    const checked = () => existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean).length : 0;
+    const cli = async (name: string, extra: readonly string[]) => {
+        const said: { stream: "out" | "err"; text: string; checked: number }[] = [];
+        const code = await runTool("verus", "mutate", ["--kind", "code", "--check", `${node} logged.mjs`, "--work", join(scratch, "work"), "--out", join(scratch, `${name}.json`), "--root", root, "--jobs", "2", ...extra, "inc.js"], {
+            out: text => { said.push({ stream: "out", text, checked: checked() }); },
+            err: text => { said.push({ stream: "err", text, checked: checked() }); },
+        }, signal);
+        return { code, said, report: JSON.parse(await readFile(join(scratch, `${name}.json`), "utf8")) as MutationReport };
+    };
+
+    const full = await cli("full", []);
+    assert.equal(full.code, 0, JSON.stringify(full.said));
+    const count = full.report.generated;
+    assert.ok(count > 1, `${count} mutants`);
+    assert.deepEqual(full.said.map(each => [each.stream, each.checked]), [["err", 0], ["out", count]], "the note comes before any mutant's check, the summary after them all");
+    assert.match(full.said[0]!.text, new RegExp(`^Mutate code: \\d+\\.\\d s before the first mutant, the unmutated check \\d+\\.\\d s of it\\. A full run reads no cache: it checks all ${count} mutants itself, 2 at a time, each in 60 s at most\\.\n$`));
+    assert.match(full.said[1]!.text, /^Fixed costs: \d+\.\d s before the first mutant, the unmutated check \d+\.\d s of it; a full run reads no cache\.$/m);
+
+    // A partial run under the same key finds every outcome the full run cached, and checks none itself.
+    const partial = await cli("partial", ["--sample", String(count)]);
+    assert.equal(partial.code, 0, JSON.stringify(partial.said));
+    assert.deepEqual(partial.said.map(each => [each.stream, each.checked]), [["err", count], ["out", count]], "no mutant's check ran again");
+    assert.match(partial.said[0]!.text, new RegExp(`^Mutate code: \\d+\\.\\d s before the first mutant, the unmutated check \\d+\\.\\d s of it\\. The cache in --work holds ${count} of the ${count} mutants' outcomes, so 0 are left to check, 1 at a time, `));
+    assert.equal(partial.report.cached, count);
+    assert.match(partial.said[1]!.text, /^Fixed costs: \d+\.\d s before the first mutant, the unmutated check \d+\.\d s of it\.$/m);
+});
+
+// --budget is time for mutants: a budget shorter than the unmutated check still runs them, where counting that check
+// against it left none.
+test("--budget counts from the first mutant, so an unmutated check longer than the budget doesn't use it up", posix, async () => {
+    const { root, scratch } = await project(strongCheck);
+    const slowUnmutated = `${node} -e "setTimeout(() => import('./check.mjs'), process.env.PDD_KIT_MUTANT ? 0 : 3500)"`;
+    const budgeted = await run(root, scratch, "budgeted", ["--jobs", "1", "--budget", "3"], mutate, slowUnmutated);
+    assert.ok(budgeted.report!.generated >= 1, budgeted.printed);
+    assert.deepEqual(budgeted.outcomes.filter(outcome => !outcome.endsWith(" killed")), [], budgeted.printed);
+    assert.match(budgeted.printed, /^Fixed costs: \d+\.\d s before the first mutant, the unmutated check \d+\.\d s of it; the --budget of 3 s counted from the first mutant\.$/m);
 });
 
 // The unmutated check may reuse a build cache a mutated rebuild can't, so it can be far quicker than any mutant: an explicit

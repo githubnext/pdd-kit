@@ -179,6 +179,30 @@ Each report is a JSON file. In `mutate`'s report, each mutant has its `file`, `l
 
 `--sample` and `--budget` stop at the first survivor, for fast iteration. The gate reads only a full run, so run the full set once before `spec-quality`. Any edit to a file in a report makes the report stale. The gate also refuses a report from an earlier PDD Kit, which counted an unviable mutant as killed, so run `mutate` again.
 
+Every run, full or partial, first copies the project and runs the check on the unchanged files. Before any mutant runs, `mutate` prints what it spent so far and how many outcomes the cache holds, for example:
+
+```text
+Mutate spec: 52.9 s before the first mutant, the unmutated check 52.4 s of it. A full run reads no cache: it checks all 17 mutants itself, 2 at a time, each in 524.3 s at most.
+```
+
+The summary repeats it on its `Fixed costs:` line. Only `--sample` and `--budget` read the cache, and only under the same project, inputs, command, environment and `--jobs`. `--budget` is time for the mutants: it counts from the first mutant, so the copy and the unchanged check come on top. After your last fix, run the full set directly: a partial run just before it pays for the unchanged check again, and the full run finds any survivor too.
+
+`--jobs` sets how many mutants run at once. By default, `mutate` sizes it from the cores that stayed idle and the memory that stayed free while the unchanged check ran, with 1.5 times the memory that check took for each worker. More workers can finish a run sooner on a large machine, but each check runs slower and the run uses more memory. A run never uses more workers than it has mutants left to check. Check that the outcomes stay the same before you keep a higher `--jobs`: a mutant that times out counts as killed, so a machine too busy to finish its checks can make a spec look stronger than it is.
+
+<details>
+<summary>One measurement of <code>--jobs</code>, not guidance</summary>
+
+On 2026-12-19, on one WSL 2 machine with 16 cores, the spec mutation of the `pdd-status-trial` project's LemmaScript unit (17 mutants) ran with the default 5 workers and with `--jobs 8`. Both runs gave the same outcome for every mutant:
+
+| Workers | Whole run | Unchanged check | Each surviving mutant's check | Peak memory |
+| ---: | ---: | ---: | ---: | ---: |
+| 5 (default) | 133 s | 25 s | 35 s | |
+| 8 (`--jobs 8`) | 114 s | 22 s | 44 s | about 40% more |
+
+Each run was measured once, while other work ran on the machine, so the difference shows the kind of trade-off, not its size on another machine or project. The same project's code mutation had 4 mutants, so it ran 4 workers and could use no more. Its unchanged check took 60 s.
+
+</details>
+
 The exit codes of `spec-quality` are `0` for `PASS`, `1` for `FAIL`, `2` for a usage error, and `3` for `PENDING REVIEW`. `mutate` and `differential` exit `0` when they ran and printed their summary, `1` when they could not complete, and `2` for a usage error. `mutate` also exits `1` when the check fails on the unchanged files.
 
 The claims file lists each claimed survivor, as `[{"id": "...", "reason": "..."}]`. The review file holds one decision for each claim: `equivalent`, `distinguishable` with the input that tells them apart, or `unsure`. It cites each command that the reviewer ran.

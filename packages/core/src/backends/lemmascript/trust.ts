@@ -41,6 +41,7 @@ import { isAllowedAxiom, isNativeAxiom, passesGate } from "../lean-kit/audit-rul
 import { legacyRoot } from "../layout.ts";
 import { blockTop, matchTrusted, readSourceText, writtenText, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { pinnedLeanEnvironment } from "../lean-kit/elan.ts";
+import { leanCommandsSource, leanHelpers, type LeanHelpers } from "../lean-kit/helpers.ts";
 import { readLeanCommands, type ByteRange, type LeanCommand, type LeanHeader } from "../../readers/lean-commands.ts";
 import { commandProgram, notOnPath, resolveProgram, spawnProgram } from "../../program-launch.ts";
 import { leavesFolder } from "../../leaves-folder.ts";
@@ -785,7 +786,7 @@ function inRealFolder(root: string, file: string): string {
 }
 
 /** The trust account of `files`, as lines ending with the verdict, and whether it holds. */
-export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promise<{ text: string; ok: boolean }> {
+export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promise<{ text: string; ok: boolean; helpers: string[] }> {
   const run = options.run ?? spawnRun;
   const root = resolve(options.root);
   /** A file as the gate shows it: its path from the project's real top, the same for every way of naming it. */
@@ -819,6 +820,8 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
   const fail = (line: string) => { lines.push(ledger.refusal(line)); };
   for (const [first, second] of twice) fail(`PROBLEM    ${show(first)} is named twice, as ${first} and ${second}: name each file once, since each name is read as a module of its own`);
   const env = { ...process.env, LSC_RUN_LOG: "false" };
+  // Lean's audit and the command reader, natively where pdd-kit pins a build that is installed, else interpreted.
+  const helpers = leanHelpers(env);
   const extracted = new Map<string, Extracted>();
   /** lsc extract's report of each file, as the soundness checks read it. */
   const reports = new Map<string, LscReport>();
@@ -1215,7 +1218,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     if (report === undefined || proof === undefined) return account;
     if ("problem" in proof) { failed(proof.problem); return account; }
     const { pkg, lean, modules } = proof;
-    const audit = await run([lean.lake, "env", lean.lean, "--run", options.auditProgram, ...modules], pkg, lean.env);
+    const audit = await run((await helpers.command("PddKitAudit", lean, options.auditProgram, modules)).argv, pkg, lean.env);
     const parsed = parseLeanAudit(audit.stdout, modules);
     if (audit.code !== 0) failed(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${printedTail((audit.stderr || "").trim().split("\n").slice(-3).join(" "))}`);
     for (const problem of parsed.problems) failed(`PROBLEM    Lean's audit of ${show(file)}: ${problem}`);
@@ -1240,7 +1243,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     }
     const refuted = refutes.get(file);
     if (refuted !== undefined) {
-      for (const result of await refuteCheck({ file, source: sources.get(file)!, refutes: refuted, root, pkg, lean, lsc: lsc!, run, env, show, typescript, ledger, lines: account.lines })) {
+      for (const result of await refuteCheck({ file, source: sources.get(file)!, refutes: refuted, root, pkg, lean, lsc: lsc!, run, env, show, typescript, ledger, lines: account.lines, helpers })) {
         if (result.ok) ledger.evidence("refuted", proofKey(result.name!, show(file)), "Lean doesn't prove it with its //@ skip off");
         // Lean proving a refuted SPOT is its obligation left without evidence, which the verdict counts.
         if (result.ok || result.verified) account.lines.push(result.line);
@@ -1252,7 +1255,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
   for (const account of accounts) lines.push(...account.lines);
   const verdict = ledger.verdict();
   lines.push(...verdict.lines);
-  return { text: lines.join("\n"), ok: verdict.justified };
+  return { text: lines.join("\n"), ok: verdict.justified, helpers: helpers.notes() };
 }
 
 /** Why one audited constant fails the gate, whatever comment the source has: `externAxioms` are the axioms lsc wrote for externs, and `externAxiom` whether the constant is one. */
@@ -1352,6 +1355,7 @@ export async function refuteSpots(options: { files: readonly string[]; root: str
   // Looked for only once a refuted SPOT needs it.
   const home = env.PDD_KIT_TOOLS_HOME?.trim() || join((process.platform === "win32" ? env.USERPROFILE : env.HOME) || homedir(), ".pdd-kit", "tools");
   const tools = { ...env, PDD_KIT_TOOLS_HOME: resolve(realPathOr(root), home) };
+  const helpers = leanHelpers(tools);
   let lsc: string | Error | undefined;
   const pinnedLsc = () => {
     try {
@@ -1378,7 +1382,7 @@ export async function refuteSpots(options: { files: readonly string[]; root: str
     if ("problem" in lean) { problem(`PROBLEM    the refuted SPOTs of ${show(file)} can't be checked: ${lean.problem}`); continue; }
     const entry = pinnedLsc();
     if (entry instanceof Error) { problem(`PROBLEM    the refuted SPOTs of ${show(file)} can't be checked: the pinned lsc can't run: ${entry.message}`); continue; }
-    for (const result of await refuteCheck({ file, source, refutes, root, pkg, lean, lsc: entry, run, env, show, typescript: options.typescript ?? lscTypeScript(tools), ledger, lines })) {
+    for (const result of await refuteCheck({ file, source, refutes, root, pkg, lean, lsc: entry, run, env, show, typescript: options.typescript ?? lscTypeScript(tools), ledger, lines, helpers })) {
       if (result.ok) ledger.evidence("refuted", proofKey(result.name!, show(file)), "Lean doesn't prove it with its //@ skip off");
       if (result.verified) verified = true;
       // Lean proving a refuted SPOT is its obligation left without evidence, which the verdict counts.
@@ -1453,90 +1457,6 @@ const proveCorrectKind = "commandProve_correct_By_";
  * `open … in` a tactic: the check carries them onto each attempt it builds from that proof's script.
  */
 const carriedKinds = new Set(["Lean.Parser.Command.set_option", "Lean.Parser.Command.open"]);
-
-/**
- * The Lean program the check reads a proof file's commands with, as `lake env lean --run <program> <kind> <file> <module>
- * [<import>=<module>...]`. It imports what the file's header does, each `<import>` as its `<module>`, and `<module>` too
- * when the header doesn't. It then parses the file one command at a time, as Lean's frontend does: each with the
- * environment and scope the commands before it left. It elaborates every command but those of syntax kind `<kind>`, so the
- * commands after one parse with the syntax, notation and `open`s it declares. Its first JSON line gives the byte after
- * the header's last token (0 when it has none), the range of each import it read as another module, with that module,
- * and whether it added `<module>`, which it imports after the header's own. Each next line is a command: the commands its `in`s chain (`a in b in c` as `a`, `b` and `c`), each with
- * its syntax kind and the UTF-8 byte range of its source, and for a command of `<kind>` the ranges of its arguments too.
- * The last line counts the commands. The first error Lean reports reading the file, or elaborating a command it
- * elaborates, is printed in their place, with its line, and the program exits 1.
- */
-const commandsProgram = [
-  "import Lean",
-  "open Lean Elab",
-  "",
-  "/-- `stx`'s source, as the UTF-8 byte offsets of its first token's first byte and of the byte after its last token. -/",
-  "def range (stx : Syntax) : Json :=",
-  "  match stx.getPos?, stx.getTailPos? with",
-  "  | some start, some stop => toJson [start.byteIdx, stop.byteIdx]",
-  "  | _, _ => Json.null",
-  "",
-  "/-- The commands `a in b in c` chains, in order: `a`, `b` and `c`. Any other command alone. -/",
-  "partial def chained (stx : Syntax) : Array Syntax :=",
-  "  if stx.isOfKind ``Parser.Command.in then chained stx[0] ++ chained stx[2] else #[stx]",
-  "",
-  "/-- An error Lean reports, as the line it prints. -/",
-  "def failed (message : Message) : IO Json := do",
-  "  return Json.mkObj [(\"error\", Json.mkObj [(\"line\", toJson message.pos.line), (\"column\", toJson message.pos.column), (\"text\", toJson (← message.data.toString))])]",
-  "",
-  "def main (args : List String) : IO UInt32 := do",
-  "  let proof :: path :: required :: renames := args",
-  "    | IO.eprintln \"usage: lean --run PddKitCommands.lean <the syntax kind of the commands to leave out> <file> <a module it imports> [<module>=<the module to import for it>...]\"; return 2",
-  "  unsafe enableInitializersExecution",
-  "  let input ← IO.FS.readFile path",
-  "  let inputCtx := Parser.mkInputContext input path",
-  "  let (header, start, messages) ← Parser.parseHeader inputCtx",
-  "  let mapping := renames.filterMap fun rename => match rename.splitOn \"=\" with",
-  "    | [source, target] => some (Name.mkSimple source, target)",
-  "    | _ => none",
-  "  let renamed := header.raw[2].getArgs.filterMap fun stx => do",
-  "    let name ← (stx.getArgs.filter (·.isIdent)).back?",
-  "    (mapping.lookup name.getId).map fun target => Json.mkObj [(\"range\", range name), (\"module\", toJson target)]",
-  "  let imports := (headerToImports header).map fun i => { i with module := ((mapping.lookup i.module).map Name.mkSimple).getD i.module }",
-  "  let added := !imports.any (·.module == Name.mkSimple required)",
-  "  let (env, messages) ← processHeaderCore (HeaderSyntax.startPos header) (if added then imports.push { module := Name.mkSimple required } else imports) (HeaderSyntax.isModule header) {} messages inputCtx",
-  "  if let some message := messages.toList.find? (·.severity == .error) then",
-  "    IO.println (← failed message).compress",
-  "    return 1",
-  "  IO.println (Json.mkObj [(\"header\", toJson ((header.raw.getTailPos?.map (·.byteIdx)).getD 0)), (\"renamed\", toJson renamed), (\"added\", toJson added)]).compress",
-  "  let mut state := Command.mkState env {} {}",
-  "  let mut parser := start",
-  "  let mut count := 0",
-  "  repeat",
-  "    let scope := state.scopes.head!",
-  "    let context : Parser.ParserModuleContext := { env := state.env, options := scope.opts, currNamespace := scope.currNamespace, openDecls := scope.openDecls }",
-  "    let (command, next, parsed) := Parser.parseCommand inputCtx context parser {}",
-  "    if let some message := parsed.toList.find? (·.severity == .error) then",
-  "      IO.println (← failed message).compress",
-  "      return 1",
-  "    if Parser.isTerminalCommand command then break",
-  "    let parts := chained command",
-  "    let last := parts.back!",
-  "    let shown := parts.map fun part => Json.mkObj [(\"kind\", toJson part.getKind.toString), (\"range\", range part)]",
-  "    count := count + 1",
-  "    if last.getKind.toString == proof then",
-  "      IO.println (Json.mkObj [(\"parts\", toJson shown), (\"args\", toJson (last.getArgs.map range))]).compress",
-  "    else",
-  "      IO.println (Json.mkObj [(\"parts\", toJson shown)]).compress",
-  "      let context : Command.Context := { fileName := path, fileMap := inputCtx.fileMap, cmdPos := parser.pos, snap? := none, cancelTk? := none }",
-  "      match ← EIO.toIO' (((Command.elabCommandTopLevel command : Command.CommandElabM Unit) context).run state) with",
-  "      | .ok ((), after) =>",
-  "        if let some message := after.messages.reportedPlusUnreported.toList.find? (·.severity == .error) then",
-  "          IO.println (← failed message).compress",
-  "          return 1",
-  "        state := after",
-  "      | .error (error : Exception) =>",
-  "        IO.println (Json.mkObj [(\"error\", Json.mkObj [(\"text\", toJson (← error.toMessageData.toString))])]).compress",
-  "        return 1",
-  "    parser := next",
-  "  IO.println (Json.mkObj [(\"commands\", toJson count)]).compress",
-  "  return 0",
-];
 
 /** A SPOT's proof, as the check tries it at a refuted SPOT: its name, its tactic script, and each command that scopes it with `in`, as lines. */
 type ProofScript = { name: string; scope: string[][]; script: string[] };
@@ -1726,6 +1646,8 @@ type RefuteCheckOptions = {
   show: (path: string) => string;
   /** TypeScript's compiler, which reads where the test file's comments are; undefined when lsc's isn't on PATH. */
   typescript: Ts | undefined;
+  /** How the command reader runs: natively, or through Lean's interpreter. */
+  helpers: LeanHelpers;
   /** The account's ledger, which records each line of Lean's reading of the proof file it can't read, and its lines, where they go. */
   ledger: TrustLedger;
   lines: string[];
@@ -1736,7 +1658,7 @@ type RefuteCheckOptions = {
  * unless `ok`. A scratch copy of the test file, beside it, has every refuted SPOT's `//@ skip` off, and every `//@
  * lean-module` comment too, since lsc names the files it writes after it. lsc generates it, and its types, spec (the test's own
  * `.spec.lean`, importing the copy's modules) and def build one at a time, each seeing only its own imports, as the real
- * ones do. Lean then reads the test's `.proof.lean` command by command (`commandsProgram`), and one Lean run checks every
+ * ones do. Lean then reads the test's `.proof.lean` command by command (`leanCommandsProgram`), and one Lean run checks every
  * refuted SPOT: after the proof file's imports and commands, without its `prove_correct` blocks (each cut whole, with the
  * commands that scope it with `in`), each refuted SPOT's `prove_correct` tries the attempts in turn (grind; simp with the
  * contracts the scratch types state, and decide; each SPOT's own script, with the SPOT's name changed to the refuted
@@ -1832,11 +1754,11 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
     const at = (line: number | undefined) => line === undefined ? show(ownFile("proof")) : `${show(ownFile("proof"))}:${line}`;
     const program = join(folder, "PddKitCommands.lean");
     const reading = join(folder, `${stem}.proof.lean`);
-    await writeFile(program, commandsProgram.join("\n"));
+    await writeFile(program, leanCommandsSource);
     await writeFile(reading, text);
     // Lean reads the header's imports of the test's own modules as the scratch copy's, and imports the copy's def when the header doesn't.
     const imports = (["types", "spec", "def"] as const).map(part => `${own}.${part}=${stem}.${part}`);
-    const commands = await run([lean.lake, "env", lean.lean, "--run", program, proveCorrectKind, reading, `${stem}.def`, ...imports], pkg, { ...leanEnv, LC_ALL: "C" });
+    const commands = await run((await options.helpers.command("PddKitCommands", lean, program, [proveCorrectKind, reading, `${stem}.def`, ...imports])).argv, pkg, { ...leanEnv, LC_ALL: "C" });
     // Each line Lean printed that the reader can't read is unread on the ledger, so the account isn't justified, and a
     // reading in part is no input for the check: a SPOT Lean then proves would say nothing.
     const commandsRead = options.ledger.readWhole(readLeanCommands(commands.stdout), `Lean's reading of ${show(ownFile("proof"))}`, options.lines);

@@ -1151,6 +1151,15 @@ jobs:
             ~/.cache/mathlib
           key: lemmascript-lake-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core/src/backends/lemmascript/pins.ts') }}
 
+      # The native Lean audit and command reader, built as pdd-kit tool lemmascript install builds them but without its
+      # install lock, which needs the native module this job doesn't build, in about 10 to 40 seconds. The gate runs each only when its SHA-256 is the one pdd-kit pins, and through lean --run otherwise,
+      # with the same account, so a build that fails or runs out of time costs only speed: a speed-up, not a check.
+      - name: Build the native Lean audit and command reader the trust gate runs
+        if: steps.touched.outputs.units != '0'
+        continue-on-error: true
+        timeout-minutes: 10
+        run: node packages/core/scripts/lean-helpers.ts install
+
       - name: 'Run the committed .github/pdd-kit/trust-gate.mjs over every committed unit'
         run: |
           /bin/sh -c 'set -eu

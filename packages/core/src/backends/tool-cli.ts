@@ -540,6 +540,7 @@ async function runBackendTool(backend: ProofBackend, name: string, args: readonl
       },
       together: backend.commands.checksTogether === true,
       ...backend.commands.sources === undefined ? {} : { sources: async (files, project, signal) => (await sourcesOf(backend, files, project, signal))! },
+      note: line => io.err(`${line}\n`),
     });
     io.out(`${typeof result === "string" ? result : result.text}\n`);
     const exitCode = typeof result === "string" ? 0 : result.exitCode;

@@ -215,7 +215,7 @@ test("mutate names a run's files and inputs, and the spec-quality gate judges it
     const report = JSON.parse(await readFile(out, "utf8")) as { files: unknown; inputs: unknown; root: string };
     // What the run measured of the machine and the check's time differs from run to run, so it isn't compared: the time
     // limit too, which without --timeout is ten times the unmutated check's time.
-    const measured = /^(Check: |Ran \d+ at a time|Time limit: )/;
+    const measured = /^(Check: |Ran \d+ at a time|Time limit: |Fixed costs: )/;
     const verdict = printed.split(out).join("<report>").split("\n").filter(line => !measured.test(line)).join("\n");
     return { out, text: [verdict, JSON.stringify({ files: report.files, inputs: report.inputs, root: report.root })].join("\n") };
   };

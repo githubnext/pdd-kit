@@ -209,8 +209,9 @@ spec and SPOTs does not prove a function body. Report each planning stub as unfi
 Run the backend's check: the spec must type-check, each correct example must follow from it and each
 false twin must be rejected for the intended reason. Then mutation-test the spec with the backend's
 `mutate` and `spec-quality` tools as its skill says: a mutant that survives is a clause nothing pins.
-Iterate with `mutate --sample <n>`, which stops at the first survivor, and run the full set once before
-`spec-quality`, which reads only a full run.
+Iterate with `mutate --sample <n>`, which stops at the first survivor. After your last fix, run the full
+set directly, without a sample first: `spec-quality` reads only a full run, and every run first checks the
+unmutated files again, which `mutate` times before any mutant.
 
 ## 5. Get independent review
 
