@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 
 import { spawnProgramSync, thisNode } from "../packages/core/src/program-launch.ts";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
+import { needsNativeAddon } from "../packages/core/test/support/native-addon.ts";
 import { benchTable, median, mountFrom, readGroups, type BenchResult } from "./support/trial-bench.ts";
 
 // Lines of /proc/self/mountinfo as WSL 2 writes them: the Linux disk, with an optional field before the separator, a
@@ -103,13 +105,41 @@ test("the load counter counts the TypeScript files PDD Kit's loader reads itself
     const out = join(folder, "count.json");
     const entry = join(import.meta.dirname, "..", "packages", "core", "bin", "pdd-kit.mjs");
     const plain = spawnProgramSync(thisNode, [entry, "--version"], { encoding: "utf8" });
-    const counted = spawnProgramSync(thisNode, ["--import", join(import.meta.dirname, "support", "load-count.mjs"), entry, "--version"], { env: { ...process.env, PDD_KIT_LOAD_COUNT: out }, encoding: "utf8" });
+    const counted = spawnProgramSync(thisNode, ["--import", pathToFileURL(join(import.meta.dirname, "support", "load-count.mjs")).href, entry, "--version"], { env: { ...process.env, PDD_KIT_LOAD_COUNT: out }, encoding: "utf8" });
     assert.deepEqual({ status: counted.status, stdout: counted.stdout, stderr: counted.stderr }, { status: 0, stdout: plain.stdout, stderr: plain.stderr });
     const count = JSON.parse(readFileSync(out, "utf8")) as { files: number; typescript: number; urls: string[] };
     assert.ok(count.urls.some(url => url.endsWith("/packages/core/src/cli.ts")), "cli.ts, which the loader reads itself, is counted");
     assert.ok(count.urls.some(url => url.endsWith("/packages/core/bin/pdd-kit.mjs")), "the entry is counted");
     assert.equal(count.files, count.urls.length);
     assert.equal(count.typescript, count.urls.filter(url => url.endsWith(".ts")).length);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("a benchmark of a linked project changes neither the project nor a folder that was already beside it", { skip: needsNativeAddon }, () => {
+  const folder = temporary("pdd-kit-bench-folders-");
+  try {
+    const project = join(folder, "trial");
+    const link = join(folder, "linked");
+    const record = join(project, ".pdd-kit", "state", "progress.json");
+    mkdirSync(join(project, ".pdd-kit", "state"), { recursive: true });
+    mkdirSync(join(project, "src"));
+    writeFileSync(join(project, "src", "refunds.proof.lean"), "");
+    const recorded = `${JSON.stringify({ version: 1, setup: [], plans: [{ slug: "refunds/refund_amount", step: "ship.build", backends: ["lemmascript"], tries: { review: 0, attack: 0 }, history: [{ step: "ship.build", at: "2026-12-22T00:00:00.000Z" }] }] })}\n`;
+    writeFileSync(record, recorded);
+    symlinkSync(project, link, "junction");
+    for (const beside of [`${project}.bench`, `${link}.bench`]) {
+      mkdirSync(beside);
+      writeFileSync(join(beside, "keep"), "mine");
+    }
+    const before = readdirSync(folder).sort();
+    const ran = spawnProgramSync(thisNode, [join(import.meta.dirname, "support", "pdd-status-trial.ts"), link, "--bench", "--only", "progress", "--runs", "1"], { env: process.env, encoding: "utf8", timeout: 120_000 });
+    assert.equal(ran.status, 0, `${ran.stdout}${ran.stderr}`);
+    assert.match(ran.stdout, /\| progress record ship\.ci \(no evidence\) \|/);
+    assert.equal(readFileSync(record, "utf8"), recorded);
+    for (const beside of [`${project}.bench`, `${link}.bench`]) assert.ok(existsSync(join(beside, "keep")), `${beside} is left alone`);
+    assert.deepEqual(readdirSync(folder).sort(), before, "the benchmark's own copy is gone");
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

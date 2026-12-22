@@ -1,7 +1,7 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { loadavg } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 import { lscPin } from "../../packages/core/src/backends/lemmascript/pins.ts";
@@ -15,10 +15,10 @@ pdd-kit tools and a real LemmaScript proof. Each recorded step is one git commit
 \`git log --stat\` in the project maps each step to the files it wrote.
 
 With --bench it measures verification's fixed costs on that project instead: it builds the project
-when <dir> is empty, else reuses it as it is, copies it to <dir>.bench (on the same filesystem), and
+when <dir> is empty, else reuses it as it is, copies it to a new <dir>.bench-XXXXXX (on the same filesystem), and
 runs each command there several times, printing the medians as a Markdown table with the machine,
 the filesystems and the load average around each group. <dir> itself is left unchanged, and
-<dir>.bench is removed at the end.
+that copy is removed at the end.
 
 Usage:
   node tests/support/pdd-status-trial.ts <dir> [--force] [--skip-mutation]
@@ -694,7 +694,7 @@ async function main() {
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
-const loadCounter = join(here, "load-count.mjs");
+const loadCounter = pathToFileURL(join(here, "load-count.mjs")).href;
 const trustApi = join(here, "trust-api.ts");
 const seed = "pdd-kit";
 
@@ -719,13 +719,14 @@ async function bench() {
   if (!existsSync(join(root, ".pdd-kit", "state", "progress.json")) || !existsSync(join(root, "src", "refunds.proof.lean"))) {
     stop(`${root} isn't a finished pdd-status-trial project: give an empty folder to build one there, or --force to build it again.`);
   }
-  const folder = `${root}.bench`;
+  const source = realpathSync(root);
+  const folder = mkdtempSync(`${source}.bench-`);
+  process.once("exit", () => rmSync(folder, { recursive: true, force: true }));
   const project = join(folder, "project");
   const work = join(folder, "scratch");
   const agentHome = join(folder, "home");
-  rmSync(folder, { recursive: true, force: true });
   step(`Benchmark: a copy of ${root} in ${project}`);
-  cpSync(root, project, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
+  cpSync(source, project, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
   mkdirSync(work);
   mkdirSync(agentHome);
   const started = performance.now();
@@ -857,7 +858,6 @@ async function bench() {
     date: new Date().toISOString(), project: root, pddKit: { entry: pddKitEntry, version: pddKitVersion }, runs, verificationRuns, groups,
     machine: context, loadAverage, totalSeconds: (performance.now() - started) / 1000, commands: measured, mutation,
   };
-  rmSync(folder, { recursive: true, force: true });
   if (jsonOut !== undefined) {
     mkdirSync(dirname(jsonOut), { recursive: true });
     writeFileSync(jsonOut, `${JSON.stringify(result, null, 2)}\n`);
