@@ -260,6 +260,29 @@ test("closed terminal streams end the watch and restore the previous raw mode", 
   }
 });
 
+test("in a running watch, g switches between the checklist and the graph, and Tab moves to the next plan in either", native, async t => {
+  const plan = record.plans[0]!;
+  const root = await project(t, { ...record, plans: [plan, { ...plan, slug: "payouts" }] });
+  const input = terminalInput();
+  const output = terminalOutput();
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  const closed = runProgress("watch", ["--project", root], { out: () => {}, err: () => {} }, utf8Terminal, stop.signal, input.stream, output.stream);
+  /** Once the last draw shows `slug`'s plan, in the view whose `g` cue names the other view, `other`. */
+  const shows = (slug: string, other: "graph" | "checklist") => eventually(() => output.last().includes(`PDD Kit · ${slug} (`) && output.last().includes(`g ${other}`), t);
+  await shows("refunds", "graph");
+  input.stream.write("g");
+  await shows("refunds", "checklist");
+  input.stream.write("\t");
+  await shows("payouts", "checklist");
+  input.stream.write("g");
+  await shows("payouts", "graph");
+  input.stream.write("\t");
+  await shows("refunds", "graph");
+  input.stream.write("q");
+  assert.equal(await closed, 0);
+});
+
 const script = process.platform === "linux" ? resolveProgram("script") : undefined;
 const noPty = needsNativeAddon || (script === undefined ? "util-linux script, which runs the command under a pseudo-terminal, isn't on this host" : false);
 
