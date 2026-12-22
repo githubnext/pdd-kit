@@ -138,20 +138,32 @@ function fakeTrial(project: string): string {
   return recorded;
 }
 
-test("a benchmark stopped by SIGTERM removes its copy before it exits", { skip: needsNativeAddon || (process.platform === "win32" ? "Windows has no SIGTERM to send" : false) }, async t => {
+test("a benchmark stopped by SIGTERM stops its command, waits for it to end, then removes its copy and exits", { skip: process.platform === "win32" ? "Windows has no SIGTERM to send" : false }, async t => {
   const folder = temporary("pdd-kit-bench-stopped-");
   try {
     const project = join(folder, "trial");
     mkdirSync(project);
     fakeTrial(project);
-    const child = spawnProgram(thisNode, [join(import.meta.dirname, "support", "pdd-status-trial.ts"), project, "--bench", "--only", "progress"], { env: process.env });
-    let out = "";
-    child.stdout.on("data", (chunk: Buffer) => { out += chunk.toString(); });
-    await eventually(() => out.includes("== progress show and record"), { signal: t.signal });
+    // A pdd-kit that runs until a signal stops it, then takes a moment to clean up in its folder, as pdd-kit waits
+    // for its tools, and says whether the copy was still there when it ended.
+    const started = join(folder, "started");
+    const ended = join(folder, "ended");
+    const entry = join(folder, "fake-pdd-kit.mjs");
+    writeFileSync(entry, `import { existsSync, writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(started)}, process.cwd());
+setInterval(() => undefined, 1000);
+process.on("SIGTERM", () => setTimeout(() => {
+  writeFileSync(${JSON.stringify(ended)}, existsSync(process.cwd()) ? "the copy was there" : "the copy was gone");
+  process.exit(0);
+}, 200));
+`);
+    const child = spawnProgram(thisNode, [join(import.meta.dirname, "support", "pdd-status-trial.ts"), project, "--bench", "--only", "progress", "--pdd-kit", entry], { env: process.env });
+    await eventually(() => existsSync(started), { signal: t.signal });
     assert.equal(readdirSync(folder).filter(name => name.startsWith("trial.bench-")).length, 1, "the copy is there while it runs");
     child.kill("SIGTERM");
     assert.deepEqual(await untilExit(child, { signal: t.signal }), { code: 143, signal: null });
-    assert.deepEqual(readdirSync(folder), ["trial"]);
+    assert.equal(readFileSync(ended, "utf8"), "the copy was there");
+    assert.deepEqual(readdirSync(folder).filter(name => name.startsWith("trial.bench-")), []);
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

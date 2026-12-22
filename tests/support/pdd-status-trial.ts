@@ -701,9 +701,13 @@ const seed = "pdd-kit";
 
 /** The command the benchmark is running, which a signal that stops the benchmark stops too. */
 let running: ChildProcess | undefined;
+/** Whether a signal is stopping the benchmark, which then starts no more commands. */
+let stopping = false;
 
 /** Runs `program` and times it, wall time from its start until it has ended and its output is read. */
 function timed(program: ResolvedProgram, commandArgs: readonly string[], cwd: string, env: NodeJS.ProcessEnv, input = ""): Promise<Ran & { seconds: number }> {
+  // Stopping: the signal's handler exits once the command that was running has ended.
+  if (stopping) return new Promise(() => undefined);
   const started = performance.now();
   const child = spawnProgram(program, commandArgs, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
   running = child;
@@ -741,13 +745,21 @@ async function bench() {
   const folder = mkdtempSync(`${source}.bench-`);
   const removeCopy = () => rmSync(folder, { recursive: true, force: true });
   process.once("exit", removeCopy);
-  // A stop by a signal ends the process without its exit event: the command running is stopped and the copy removed
-  // first.
+  // A stop by a signal ends the process without its exit event. The benchmark starts no more commands, passes the
+  // signal to the one running and waits until it has ended (pdd-kit waits for its own tools to end first), and only
+  // then removes the copy. A second signal while it waits changes nothing.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-    process.once(signal, () => {
-      running?.kill(signal);
-      removeCopy();
-      process.exit(128 + constants.signals[signal]);
+    process.on(signal, () => {
+      if (stopping) return;
+      stopping = true;
+      const exit = () => {
+        removeCopy();
+        process.exit(128 + constants.signals[signal]);
+      };
+      const child = running;
+      if (child === undefined || child.exitCode !== null || child.signalCode !== null) return exit();
+      child.once("close", exit);
+      child.kill(signal);
     });
   }
   // A sibling of a mount point is on the filesystem above it: a copy there would measure another filesystem.
