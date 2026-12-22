@@ -11,7 +11,7 @@ import { spawnProgramSync, thisNode } from "../src/program-launch.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
 const cliBin = join(import.meta.dirname, "..", "bin", "pdd-kit.mjs");
-const counter = join(import.meta.dirname, "support", "load-count.mjs");
+const counter = pathToFileURL(join(import.meta.dirname, "support", "load-count.mjs")).href;
 const passingPlan = join(import.meta.dirname, "fixtures", "progress", "passing-plan.md");
 
 /**

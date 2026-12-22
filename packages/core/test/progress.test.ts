@@ -536,7 +536,7 @@ registerHooks({ resolve(specifier, context, next) {
     assert.equal(refused.stderr, "pdd-kit tool progress couldn't run: evidence.ts can't be loaded\n");
     assert.equal(await readFile(progressFile(root), "utf8"), before);
   }
-  const gate = spawnProgramSync(thisNode, ["--import", join(import.meta.dirname, "..", "bin", "load-typescript.mjs"), "--import", blocker, "--input-type=module", "-e", `
+  const gate = spawnProgramSync(thisNode, ["--import", pathToFileURL(join(import.meta.dirname, "..", "bin", "load-typescript.mjs")).href, "--import", blocker, "--input-type=module", "-e", `
     const { recordGateSteps } = await import(${JSON.stringify(pathToFileURL(join(import.meta.dirname, "..", "src", "progress", "record-steps.ts")).href)});
     await recordGateSteps(${JSON.stringify(root)}, { gate: "ready", backend: "verus" }).then(() => console.log("recorded"), error => console.log(error.message));`], { encoding: "utf8", timeout: 60_000 });
   assert.equal(gate.stdout, "evidence.ts can't be loaded\n", gate.stderr);
