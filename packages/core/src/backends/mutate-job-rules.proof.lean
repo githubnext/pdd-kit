@@ -45,3 +45,7 @@ prove_correct reportedLength by
 prove_correct stoppedReason by
   velvet_vcgen [stoppedReason] with (expose_names; try finish)
   all_goals (try unfold Pure.stoppedReason); all_goals (try grind)
+
+prove_correct budgetDeadline by
+  velvet_vcgen [budgetDeadline] with (expose_names; try finish)
+  all_goals (try unfold Pure.budgetDeadline); all_goals (try omega)

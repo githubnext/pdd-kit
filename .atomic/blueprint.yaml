@@ -77,6 +77,8 @@ knowledge:
       pdd-kit tool lemmascript install
       pdd-kit tool lemmascript trust packages/setup/src/install-summary.ts packages/setup/src/install-summary.test.ts
       For isolated mutation runs, restore the package's local .lake/package-overrides.json in each copy before lake build.
+      A new worktree has no packages/core/.lake/package-overrides.json, so trust on packages/core's own units fails with "package directory not found: .../.pdd-kit/vendor/LemmaScript": copy it from a checkout that has one (it points at the tools folder's lemmascript-lake).
+      Regenerate a rules unit's .types.lean/.def.lean after editing it: eval "$(node bin/pdd-kit.mjs tool env)"; cd packages/core && lsc gen --backend=lean src/<unit>.ts && lsc gen --backend=lean src/<unit>.test.ts
       node --import ./packages/core/test/support/hermetic.ts --test --test-force-exit tests/unit-shards.test.ts tests/unit-times-refresh.test.ts tests/pr-legs.test.ts
       Refresh weights only from a completed full test run on main: node .github/scripts/unit-times-refresh.ts RUN_ID githubnext/pdd-kit
       The --touched proof step keeps owned definitions and the imports that the same trust check must verify. The timings file counts each owner once.

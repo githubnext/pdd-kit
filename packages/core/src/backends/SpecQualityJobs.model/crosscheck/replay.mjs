@@ -8,7 +8,7 @@
 // Prints one line per trace, then the summary {"cases", "edge_cases", "disagreements", "replayed", "examples"}, where
 // replayed counts the traces TLC judged.
 import { spawn } from "node:child_process";
-import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { workerCount } from "../../mutate-job-rules.ts";
@@ -115,7 +115,11 @@ async function mutate(world, run) {
   const { code, signal } = await closed;
   const finished = Date.now();
   const lines = readFileSync(join(trace, "log"), "utf8").split("\n").filter(Boolean);
-  const late = at => run.budget !== undefined && at >= begun + run.budget * 1000;
+  // The budget counts from the first mutant, after the unmutated check: from when that check marked the run ready, which
+  // is no later, so an entry before the budget could have run out is never read as late.
+  const ready = join(trace, "ready");
+  const budgetFrom = existsSync(ready) ? statSync(ready).mtimeMs : begun;
+  const late = at => run.budget !== undefined && at >= budgetFrom + run.budget * 1000;
   const log = [];
   for (const line of lines) {
     const [at, kind, tree, id, attempt] = line.split(" ");

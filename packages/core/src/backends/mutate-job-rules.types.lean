@@ -67,4 +67,7 @@ def stoppedReason (reported : Int) (planned : Int) (survivors : Int) (budgetOut 
       else
         StopReason.sample
 
+def budgetDeadline (budget : Int) (begun : Int) (mutantsFrom : Int) : Int :=
+  mutantsFrom + budget
+
 end Pure

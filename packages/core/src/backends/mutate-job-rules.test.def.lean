@@ -150,3 +150,13 @@ method spotNotStopped  returns (res : StopReason)
   ensures ensures_1: (res = StopReason.none : Prop)
   do
     return Pure.spotNotStopped
+
+method spotBudgetAfterBaseline  returns (res : Int)
+  ensures ensures_1: (res = 70000 : Prop)
+  do
+    return Pure.spotBudgetAfterBaseline
+
+method spotBudgetFromStart  returns (res : Int)
+  ensures ensures_1: (res = 6000 : Prop)
+  do
+    return Pure.spotBudgetFromStart

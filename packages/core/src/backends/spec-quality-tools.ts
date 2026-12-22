@@ -17,7 +17,7 @@ import {
 import { pathFrom, realPathAsStored } from "../workflows/lib/repository-paths.ts";
 import { equivalenceReviewSchema, type EquivalenceReview } from "../workflows/lib/verdicts.ts";
 import { containedFolder } from "./contained-writes.ts";
-import { checkOutcome, reportedLength, rerunsAlone, stoppedReason, takesNext, workerCount } from "./mutate-job-rules.ts";
+import { budgetDeadline, checkOutcome, reportedLength, rerunsAlone, stoppedReason, takesNext, workerCount } from "./mutate-job-rules.ts";
 import { programOnPath } from "./path-program.ts";
 import { posixSh, shArgv } from "./sh.ts";
 import { UsageError, type ToolHelp } from "./tool-help.ts";
@@ -473,6 +473,8 @@ export function mutantJobs(load: CheckLoad, mutants: number, cores = availablePa
 }
 
 const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+/** `ms` milliseconds in seconds, to a tenth. */
+const secondsText = (ms: number) => (ms / 1000).toFixed(1);
 
 /**
  * A finished check's outcome: survived when it exited 0, unviable when it exited 125, as git bisect run's checks do for a
@@ -525,6 +527,7 @@ const mutateHelp = (backend: string): ToolHelp => {
             `A mutant whose check exits 125 is unviable, as git bisect run's checks exit for a version they can't test: ${backend}'s own command does when its tool refuses to read the mutated files, before any contract is checked. An unviable mutant is neither killed nor survived, and counts toward no score.`,
 
             "Partial runs (--sample or --budget) reuse outcomes cached in --work and stop at the first survivor. Run the full set once without either flag before calling spec-quality.",
+            "Every run, full or partial, first copies the project and runs the unmutated check (25 s for spec and 60 s for code on a small LemmaScript unit), and prints what that took and how many outcomes the cache holds before any mutant runs. So after your last fix, run the full set directly: a partial run just before it pays that again and settles nothing the full run doesn't.",
         ],
         arguments: [
             { term: "<file>…", description: "One or more project-relative regular files to mutate." },
@@ -541,9 +544,9 @@ const mutateHelp = (backend: string): ToolHelp => {
             { term: "--seed <seed>", description: "Seed controlling mutant selection order. Default: pdd-kit." },
             { term: "--shard <k>/<n>", description: "Runs only part k of n of the run's mutants: those at places k, k + n, k + 2n… in seed order, counting from 1, so n machines can share one run, each with the same --seed and --max. Give spec-quality the n reports together: it reads them as the one run. Not with --sample or --budget." },
             { term: "--timeout <seconds>", description: "Per-mutant wall-clock timeout in seconds (> 0, at most 2147483), used as given. Default: 10x the unmutated check's duration, at least 60; the unmutated check may reuse a build cache a mutant can't, so give one for a slow rebuild." },
-            { term: "--jobs <count>", description: "Parallel mutant workers (whole number >= 1). Default: sized from idle CPU cores and free memory. Use 1 when the check writes a fixed external path." },
+            { term: "--jobs <count>", description: "Parallel mutant workers (whole number >= 1). Default: as many as the CPU cores left idle by the unmutated check take, and as fit in free memory with 1.5 times what it took; never more than the mutants left. On a large machine more workers can finish sooner, but each check runs slower: on a 16-core machine, a LemmaScript unit's 17 spec mutants on 8 workers instead of the default 5 gave the same outcomes and finished 16 to 19 s sooner of 133 s, while each surviving mutant's check took 44 s instead of 35 s and peak memory rose about 40%. A run never uses more workers than mutants, so a code run of 4 sites gains nothing past 4. --jobs is part of the cache's key, so keep it the same across partial runs. Use 1 when the check writes a fixed external path." },
             { term: "--sample <count>", description: "Fast-iteration limit: test at most <count> mutants, reuse --work cache, and stop at the first survivor." },
-            { term: "--budget <seconds>", description: "Fast-iteration time budget in seconds (> 0, at most 2147483): reuse --work cache and stop at the first survivor." },
+            { term: "--budget <seconds>", description: "Fast-iteration time budget in seconds (> 0, at most 2147483) for the mutants: reuse --work cache and stop at the first survivor. It counts from the first mutant, so the copy and the unmutated check, which the run prints first, come on top." },
         ],
         exitCodes: [
             { term: "0", description: "Ran and printed the mutation summary." },
@@ -834,7 +837,6 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const order = mutantOrder(all, seed).slice(0, max).filter((_, place) => shard === undefined || place % shard.of === shard.index - 1);
         const iterating = sample !== undefined || budget !== undefined;
         const tried = sample === undefined ? order : order.slice(0, sample);
-        const deadline = budget === undefined ? undefined : begun + budget;
         const snapshot = join(scratch, "snapshot");
         const ownLinks = await copyProject(root, snapshot, out);
         await ownFolder(snapshot);
@@ -887,6 +889,8 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         // left; the first that fails stops the run. The slowest sets each mutant's time limit, and the heaviest how many
         // run at once.
         let baselineMs = 0;
+        /** What every unmutated check took together, which the run spends before any mutant whatever its options. */
+        let baselineTotalMs = 0;
         const loads: CheckLoad[] = [];
         for (const command of given === undefined ? checks : [undefined]) {
             await freshTree(snapshot, treeOf(1));
@@ -896,6 +900,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
                 throw new Error([`the check fails on the unmutated files (exit ${result.exit_code ?? "by signal"}), so no mutant can be judged. Fix the check first.`, `$ ${command?.line ?? given!}`, printedTail(tail(`${result.stdout}${result.stderr}`, 4_000))].join("\n"));
             }
             baselineMs = Math.max(baselineMs, measure.ms);
+            baselineTotalMs += measure.ms;
             loads.push(measure.load);
         }
         const load: CheckLoad = {
@@ -932,6 +937,21 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             await rename(temporary, join(cacheDirectory, `${key}.json`));
         };
         const workers = workerCount(jobs, tried.length, reusable.size);
+        // What the run spent before its first mutant, which every run pays whatever its --sample or --budget: the copy, the
+        // unmutated check and the cache's keys. Told before any mutant runs, so a caller sees it while the mutants run.
+        // Never before the run began, even when the system clock was set back meanwhile.
+        const mutantsFrom = Math.max(begun, Date.now());
+        const fixedCosts = `${secondsText(mutantsFrom - begun)} s before the first mutant, ${checks.length > 1 ? `the ${checks.length} unmutated checks` : "the unmutated check"} ${secondsText(baselineTotalMs)} s of it`;
+        const toCheck = tried.length - reusable.size;
+        context?.note?.(`Mutate ${kind}: ${fixedCosts}. ${iterating ? `The cache in --work holds ${reusable.size} of the ${tried.length} mutants' outcomes, so ${toCheck} ${toCheck === 1 ? "is" : "are"} left to check` : `A full run reads no cache: it checks all ${tried.length} mutants itself`}, ${workers} at a time, each in ${Math.round(perMutant / 100) / 10} s at most${budget === undefined ? "" : `. The --budget of ${budgetArgument} s starts now`}.`);
+        // The budget counts from here: what came before the mutants never spends it. The proved rule reads whole
+        // milliseconds, so a --budget given past a thousandth of a second is rounded up to the next one.
+        let deadline: number | undefined;
+        if (budget !== undefined) {
+            const budgetMs = Math.ceil(budget);
+            if (!Number.isSafeInteger(budgetMs) || !Number.isSafeInteger(begun) || !Number.isSafeInteger(mutantsFrom)) throw new Error(`the --budget of ${budgetArgument} s or the clock isn't a whole number of milliseconds mutate can time.`);
+            deadline = budgetDeadline(budgetMs, begun, mutantsFrom);
+        }
 
         type Result = { outcome: ReportedMutant["outcome"]; cached: boolean };
         /**
@@ -1073,13 +1093,14 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             ...timedOut.length ? [`Timed out, even run alone (each counts as killed; the gate refuses a run where more than ${specQualityThresholds.timeoutShare * 100}% did, so raise --timeout if many did):`, ...timedOut.map(listed)] : [],
             ...unviable.length ? [`Unviable: the check exited 125, as when the backend's tool refuses to read the mutated files, so no contract judged them; they count toward no score, and the gate refuses a kind where more than ${specQualityThresholds.unviableShare * 100}% are:`, ...unviable.map(listed)] : [],
             ...errors.length ? ["Ended abnormally, even run alone (a signal, or an exit status of 128 or more), which says nothing about the mutant; the gate refuses this run, so make the check exit 1 to 127 when it fails (125 when it can't check the mutant):", ...errors.map(listed)] : [],
-            ...stopped === undefined && survivors.length ? ["While you fix them, rerun with --sample <n> or --budget <seconds>, which stop at the first survivor; then run the full set once more before the gate."] : [],
+            ...stopped === undefined && survivors.length ? ["While you fix them, rerun with --sample <n> or --budget <seconds>, which stop at the first survivor. After your last fix, run the full set once more, directly, before the gate: a partial run just before it pays for the unmutated check again."] : [],
             `Check: ${given ?? (checks.length === 1 ? `the backend's own ${kind === "code" ? "prove command" : "check"} for the files, the one knowledge names` : `the backend's own ${kind === "code" ? "prove command" : "check"} for each file, the one knowledge names for it: ${checks.length} commands`)} (in ${within}, ${baselineMs} ms unmutated, ${perMutant / 1000} s per mutant at most). Seed ${seed}.`,
             ...toldHow === undefined ? [] : [`Sources: ${toldHow}.`],
             limit === undefined
                 ? `Time limit: ${Math.round(perMutant / 100) / 10} s per mutant, ten times the unmutated check's ${(baselineMs / 1000).toFixed(1)} s and at least 60 s; a mutant that rebuilds what the unmutated check found already built may need --timeout.`
                 : `Time limit: ${Math.round(perMutant / 100) / 10} s per mutant (--timeout).`,
             `Ran ${workers} at a time${jobsArgument !== undefined ? " (--jobs)" : `: the unmutated check kept ${load.cores.toFixed(1)} cores busy and took ${gib(load.memory)}, with ${load.idleCores.toFixed(1)} cores idle and ${gib(load.freeMemory)} available`}${rerun ? `; ${rerun} that timed out or ended abnormally beside others ran again alone` : ""}.${iterating ? ` ${cached} of ${reported.length} outcomes reused from --work's cache.` : ""}`,
+            `Fixed costs: ${fixedCosts}${iterating ? "" : "; a full run reads no cache"}${budget === undefined ? "" : `; the --budget of ${budgetArgument} s counted from the first mutant`}.`,
             `Report: ${resolve(out)}`,
         ].join("\n");
     },

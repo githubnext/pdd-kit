@@ -182,3 +182,17 @@ prove_correct spotJobsEqualMutants by
   have h := workerCount_spec 3 3 0
   simp at h
   omega
+
+prove_correct spotBudgetAfterBaseline by
+  velvet_vcgen [spotBudgetAfterBaseline] with (expose_names; try finish)
+  unfold Pure.spotBudgetAfterBaseline
+  have h := budgetDeadline_spec 10000 0 60000
+  simp at h
+  omega
+
+prove_correct spotBudgetFromStart by
+  velvet_vcgen [spotBudgetFromStart] with (expose_names; try finish)
+  unfold Pure.spotBudgetFromStart
+  have h := budgetDeadline_spec 5000 1000 1000
+  simp at h
+  omega

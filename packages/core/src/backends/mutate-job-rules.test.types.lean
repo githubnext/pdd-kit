@@ -36,6 +36,9 @@ opaque reportedLength (outcomes : Array Outcome) (has : Array Bool) (iterating :
 opaque stoppedReason (reported : Int) (planned : Int) (survivors : Int) (budgetOut : Bool) : StopReason
 @[grind] axiom stoppedReason_spec (reported : Int) (planned : Int) (survivors : Int) (budgetOut : Bool) : (reported ≥ planned → stoppedReason reported planned survivors budgetOut = StopReason.none) ∧ (reported < planned → survivors > 0 → stoppedReason reported planned survivors budgetOut = StopReason.survivor) ∧ (reported < planned → survivors ≤ 0 → budgetOut → stoppedReason reported planned survivors budgetOut = StopReason.budget) ∧ (reported < planned → survivors ≤ 0 → ¬(budgetOut) → stoppedReason reported planned survivors budgetOut = StopReason.sample)
 
+opaque budgetDeadline (budget : Int) (begun : Int) (mutantsFrom : Int) : Int
+@[grind] axiom budgetDeadline_spec (budget : Int) (begun : Int) (mutantsFrom : Int) : (begun ≤ mutantsFrom) → (budgetDeadline budget begun mutantsFrom = mutantsFrom + budget) ∧ (budgetDeadline budget begun mutantsFrom - begun ≥ budget)
+
 namespace Pure
 
 def spotExitZeroSurvives  : Outcome :=
@@ -130,5 +133,11 @@ def spotStopSample  : StopReason :=
 
 def spotNotStopped  : StopReason :=
   stoppedReason 5 5 1 true
+
+def spotBudgetAfterBaseline  : Int :=
+  budgetDeadline 10000 0 60000
+
+def spotBudgetFromStart  : Int :=
+  budgetDeadline 5000 1000 1000
 
 end Pure

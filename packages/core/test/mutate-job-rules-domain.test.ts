@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { checkOutcome, reportedLength, rerunsAlone, stoppedReason, takesNext, workerCount, type Outcome } from "../src/backends/mutate-job-rules.ts";
+import { budgetDeadline, checkOutcome, reportedLength, rerunsAlone, stoppedReason, takesNext, workerCount, type Outcome } from "../src/backends/mutate-job-rules.ts";
 
 // The proofs read numbers as integers. mutate hands these rules exit codes, which are whole numbers (Windows ones up to
 // 2^32 - 1); a --jobs of at least 1; counts and positions, which are whole numbers from 0; and an iteration run's first
@@ -60,3 +60,18 @@ test("stoppedReason names what the old expression named", () => {
     assert.equal(reason === "none" ? undefined : reason, old);
   }
 });
+
+// budgetDeadline replaced `begun + budget`, which let the copy and the unmutated check spend the budget: it counts from
+// the first mutant instead. Its contract holds on the clock's real values, where Date.now() is past 2^40, and on a
+// --budget's edges: its seconds rounded up to a millisecond, from 1 to the longest a timer keeps.
+test("budgetDeadline is the budget after the mutants' start, on Date.now()'s values and a --budget's edges", () => {
+  const now = 1_766_366_400_000;
+  for (const budget of [1, 1000, 1235, 2_147_483_000]) for (const begun of [0, now]) for (const before of [0, 1, 60_000, 2_147_483_647]) {
+    const mutantsFrom = begun + before;
+    const deadline = budgetDeadline(budget, begun, mutantsFrom);
+    assert.equal(deadline - mutantsFrom, budget, JSON.stringify([budget, begun, before]));
+    assert.ok(deadline - begun >= budget);
+    assert.ok(Number.isSafeInteger(deadline));
+  }
+});
+
