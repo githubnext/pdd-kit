@@ -5287,12 +5287,12 @@ const leanHelperPin = {
     toolchain: leanToolchainPin.toolchain,
     sources: {
         lakefile: "11d4a7951542ff521e499e247322c96eec892f288aef078a257944497aa25f89",
-        PddKitAudit: "7a6a5517d1a1a1bb01847c42835ca61786408fa065b54332f49ed20beb5dfc5a",
+        PddKitAudit: "8a2630326ef7428be64289fd0bc0a1400bdadcb4c84527dd6d1b43229834a06a",
         PddKitCommands: "e8c4405ce391a2e7e1510e011142eeec7643eb14a364b0a0738bb1bd64a59fe4",
     },
     binaries: {
         "linux-x64": {
-            PddKitAudit: "ab12d81bfdfedd3a850a717c0a13bfd994e5a7b29e97395dbcbbf6bbda51b496",
+            PddKitAudit: "1068989133e2ad24e6aa95232e50e7ac75b28e13ad195046e95b6508b4f25b26",
             PddKitCommands: "79fd4ef61c152cda33bbfba3148a7bd70e9735a9301185ed8ca517feb70980a0",
         },
     },

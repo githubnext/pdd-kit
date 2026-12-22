@@ -23,10 +23,10 @@ the lines that run would print, then `{"replayed":<request>}` once the kernel ac
 last request `{"requests":<count>}`. The imports the requests' first modules start with are imported once for all of
 them, and each request's environment is made from them, used only when it is the one its own import makes; the
 toolchain's modules are imported once for each list of them the requests reach. A run whose requests start with no
-import in common, or a request whose environment isn't the one its own import makes, exits 4 before printing its
-frame, so that each request is audited in a run of its own instead, which frees what it imported when it ends. It
-stops at the first request the kernel rejects, exiting 3, so a reader credits the frames only after the run exits 0
-with its last line.
+import in common but `Init`, which Lean adds to every header, or a request whose environment isn't the one its own
+import makes, exits 4 before printing its frame, so that each request is audited in a run of its own instead, which
+frees what it imported when it ends. It stops at the first request the kernel rejects, exiting 3, so a reader credits
+the frames only after the run exits 0 with its last line.
 -/
 import Lean
 open Lean Meta
@@ -245,10 +245,11 @@ def importedAlone (env : Environment) (imports : Array Import) : Bool := Id.run 
 Audits each request's modules in turn, each framed by its own lines. The imports every request's first module starts
 with are imported once, and each request's environment is made on top of them, used only when it is the one an import
 of its modules alone makes (`importedAlone`). Lean's toolchain modules, the kernel's base, are imported once for each
-distinct list of them. Exits 4 when the requests start with no import in common, or a request's environment isn't the
-one its own import makes: each request is then audited in a run of its own, which frees what it imported when it
-ends, where this run would keep every request's imports until its end. Stops at the first request the kernel rejects,
-exiting 3.
+distinct list of them. Exits 4 when the requests start with no import in common but `Init`, or a request's environment
+isn't the one its own import makes: each request is then audited in a run of its own, which frees what it imported when
+it ends, where this run would keep every request's imports until its end. Lean adds `Init` to every header but a
+`prelude` module's, so sharing it alone saves little, and requests that each go on to import much would add up. Stops at
+the first request the kernel rejects, exiting 3.
 -/
 def auditBatch (args : Args) : IO UInt32 := do
   let requests := args.requests.map (·.map String.toName)
@@ -258,8 +259,8 @@ def auditBatch (args : Args) : IO UInt32 := do
         throw <| IO.userError "import failed, trying to import module with anonymous name"
   let starts ← requests.mapM fun request => headerImports request[0]!
   let common := starts.foldl (init := starts[0]!) commonStart
-  if common.isEmpty then
-    IO.eprintln "the requests' first modules start with no import in common: audit each in a run of its own"
+  if common.all (·.module == `Init) then
+    IO.eprintln "the requests' first modules start with no import in common but Init: audit each in a run of its own"
     return 4
   let (_, shared) ← withImporting (importModulesCore common).run
   let mut bases : Array (Array Name × Kernel.Environment) := #[]
