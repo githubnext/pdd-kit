@@ -414,6 +414,23 @@ test("PAL's include path holds each C file's folder and the folder each quoted i
     assert.deepEqual((await Promise.all(folders.map(async dir => relative(realRoot, await realpath(dir)) || "."))).sort(), ["include", "src", "vendor"], "the survey's PAL run finds the same folders");
 });
 
+test("PAL's include path holds a header's folder whose name git would quote", { skip: skipOnWindows }, async t => {
+    const root = temporary("pdd-kit-pal-quoted-");
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const files: Record<string, string> = { "src/ringbuf.c": "#include \"ringbuf.h\"\n", "inclúde/ringbuf.h": "#pragma once\n" };
+    for (const [path, text] of Object.entries(files)) {
+        await mkdir(join(root, path, ".."), { recursive: true });
+        await writeFile(join(root, path), text);
+    }
+    execFileSync("git", ["init", "-q", root]);
+    // git's default, set here so a user's own setting can't hide the quoting.
+    execFileSync("git", ["config", "core.quotepath", "true"], { cwd: root });
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    const folders = await includeFolders([join(root, "src", "ringbuf.c")], signal());
+    const realRoot = await realpath(root);
+    assert.deepEqual((await Promise.all(folders.map(async dir => relative(realRoot, await realpath(dir)).normalize("NFC")))).sort(), ["inclúde", "src"]);
+});
+
 test("CI checks every C file that includes pal.h directly or through a header that does, however deep, so a library whose prototypes carry the contracts in its own header isn't skipped", { skip: skipOnWindows }, async t => {
     const root = temporary("pdd-kit-pal-files-");
     t.after(() => rm(root, { recursive: true, force: true }));

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { processFailure, runProcess, shellQuote } from "../../workflows/lib/processes.ts";
 import { programOnPath } from "../path-program.ts";
+import { completeGitList } from "../../readers/git-list.ts";
 import { isBuiltCheckout, toolsHome } from "../install.ts";
 import type { ToolPin, Unit } from "../types.ts";
 import { printedPath, printedText } from "../../workflows/lib/printed-path.ts";
@@ -104,8 +105,9 @@ export async function includeFolders(files: readonly string[], signal: AbortSign
     const top = await runProcess([git, "rev-parse", "--show-toplevel"], { cwd: dirname(files[0]!), signal, timeoutMs: 60_000 });
     if (top.exit_code !== 0) return [...found];
     const root = top.stdout.trim();
-    const listed = await runProcess([git, "ls-files", "--", "*.h"], { cwd: root, signal, timeoutMs: 60_000 });
-    const headers = listed.stdout.split("\n").filter(Boolean);
+    // -z, since git otherwise quotes a name with a character outside ASCII, and no include would find it.
+    const listed = await runProcess([git, "ls-files", "-z", "--", "*.h"], { cwd: root, signal, timeoutMs: 60_000, env: { ...process.env, LC_ALL: "C" } });
+    const headers = completeGitList(listed.stdout);
     const seen = new Set<string>();
     let todo = [...files];
     while (todo.length) {
