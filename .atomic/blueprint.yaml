@@ -93,6 +93,8 @@ knowledge:
     contents: |
       node tests/support/pdd-status-trial.ts ~/dev/sandbox/pdd-status-trial [--force] [--skip-mutation]
       Builds a TypeScript refunds project there and records every /pdd-status step with the real tools and a real LemmaScript proof, one git commit per step. About 5 minutes with --skip-mutation, much longer with mutation testing. Then: cd <dir> && pdd-kit tool progress watch.
+      node tests/support/pdd-status-trial.ts <dir> --bench [--only hooks,progress,plan,report,trust,mutation] [--skip-mutation] [--json out.json] [--pdd-kit <checkout>/bin/pdd-kit.mjs]
+      Benchmarks verification's fixed costs on a copy of a finished trial project (<dir>.bench, same filesystem; <dir> is left as it is): medians, files loaded per hook and progress command, the machine, filesystems and load average per group. About 9 minutes with --skip-mutation; --only hooks takes under a minute. Check uptime first: other work on the machine shows in the numbers. To compare branches, run it on the same <dir> with --pdd-kit naming each checkout.
   - name: trust-gate
     contents: |
       node packages/core/scripts/trust-gate.ts

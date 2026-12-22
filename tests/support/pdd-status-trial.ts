@@ -1,50 +1,113 @@
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { loadavg } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
 import { lscPin } from "../../packages/core/src/backends/lemmascript/pins.ts";
 import { isReleaseTag } from "../../packages/core/src/release-rules.ts";
 import { resolveProgram, spawnProgramSync, thisNode, type ResolvedProgram } from "../../packages/core/src/program-launch.ts";
 import { sessionEnvironment } from "../../packages/core/src/session.ts";
+import { benchGroups, benchTable, machine, median, readGroups, type BenchGroup, type BenchResult, type Measured, type MutationRun } from "./trial-bench.ts";
 
 const usage = `Builds a small TypeScript project and walks it through every step /pdd-status shows, with the real
 pdd-kit tools and a real LemmaScript proof. Each recorded step is one git commit, so
 \`git log --stat\` in the project maps each step to the files it wrote.
 
+With --bench it measures verification's fixed costs on that project instead: it builds the project
+when <dir> is empty, else reuses it as it is, copies it to <dir>.bench (on the same filesystem), and
+runs each command there several times, printing the medians as a Markdown table with the machine,
+the filesystems and the load average around each group. <dir> itself is left unchanged, and
+<dir>.bench is removed at the end.
+
 Usage:
   node tests/support/pdd-status-trial.ts <dir> [--force] [--skip-mutation]
+  node tests/support/pdd-status-trial.ts <dir> --bench [--only <groups>] [--runs <n>] [--verification-runs <n>]
+      [--json <file>] [--pdd-kit <entry>] [--force] [--skip-mutation]
 
 Arguments:
   <dir>  Where to build the project, such as ~/dev/sandbox/pdd-status-trial.
 
 Options:
-  --force          Delete <dir> first when it already holds files.
-  --skip-mutation  Skip mutation testing, which runs lake once per mutant.
-  -h, --help       Prints this help text and exits.`;
+  --force                    Delete <dir> first when it already holds files, and build it again.
+  --skip-mutation            Skip mutation testing, which runs lake once per mutant (several minutes).
+  --bench                    Measure the groups below instead of only building the project.
+  --only <groups>            With --bench, only these groups, comma-separated: ${benchGroups.join(", ")}.
+  --runs <n>                 With --bench, runs of each hook, progress and plan command. Default: 5.
+  --verification-runs <n>    With --bench, runs of each report and trust account. Default: 3.
+  --json <file>              With --bench, also write every measurement, as JSON, to <file>.
+  --pdd-kit <entry>          The pdd-kit to run: bin/pdd-kit.mjs of a PDD Kit checkout. Default: this
+                             checkout's.
+  -h, --help                 Prints this help text and exits.
 
-const pddKitEntry = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "bin", "pdd-kit.mjs");
-const key = "refunds/refund_amount";
-const unit = ["src/refunds.ts", "src/refunds.test.ts"];
+The groups, run on the copy in this order:
+  hooks     progress hook gemini and copilot, progress status-line claude and copilot, each with the
+            setup the project recorded and with none, and the files each loads
+  progress  progress show, progress record of a step with no evidence and of setup.ready, which reads
+            its receipt, and the files each loads
+  plan      plan check of the plan, and the files it loads
+  report    lemmascript report and report --axioms
+  trust     the trust account through the command line, which leaves receipts, and through the API
+  mutation  spec mutation on the planning snapshot and code mutation on the finished code, once each
+            with seed pdd-kit, with each mutant's outcome; left out by --skip-mutation
 
-const args = process.argv.slice(2);
-if (args.includes("-h") || args.includes("--help")) {
+With --skip-mutation and the default runs it takes about 9 minutes on a 16-core machine; mutation
+adds about 5. To compare two branches, run it on the same <dir> with --pdd-kit naming each checkout's
+bin/pdd-kit.mjs.`;
+
+function usageError(problem: string): never {
+  console.error(`${problem}\n\n${usage}`);
+  process.exit(2);
+}
+
+const parsed = (() => {
+  try {
+    return parseArgs({
+      args: process.argv.slice(2), allowPositionals: true, strict: true,
+      options: {
+        force: { type: "boolean" }, "skip-mutation": { type: "boolean" }, bench: { type: "boolean" }, help: { type: "boolean", short: "h" },
+        only: { type: "string" }, runs: { type: "string" }, "verification-runs": { type: "string" }, json: { type: "string" }, "pdd-kit": { type: "string" },
+      },
+    });
+  } catch (error) {
+    return usageError((error as Error).message);
+  }
+})();
+if (parsed.values.help) {
   console.log(usage);
   process.exit(0);
 }
-const unknown = args.find(arg => arg.startsWith("-") && !["--force", "--skip-mutation"].includes(arg));
-if (unknown !== undefined) {
-  console.error(`unknown option ${unknown}\n\n${usage}`);
-  process.exit(2);
+const [target, ...extra] = parsed.positionals;
+if (target === undefined) usageError("name the folder to build the project in");
+if (extra.length) usageError(`one folder, not ${parsed.positionals.join(" ")}`);
+const benchmark = parsed.values.bench === true;
+for (const option of ["only", "runs", "verification-runs", "json", "pdd-kit"] as const) {
+  if (parsed.values[option] !== undefined && !benchmark) usageError(`--${option} goes with --bench`);
 }
-const target = args.find(arg => !arg.startsWith("-"));
-if (target === undefined) {
-  console.error(`name the folder to build the project in\n\n${usage}`);
-  process.exit(2);
-}
+const count = (option: "runs" | "verification-runs", fallback: number) => {
+  const given = parsed.values[option];
+  if (given === undefined) return fallback;
+  return /^[1-9]\d*$/.test(given) ? Number(given) : usageError(`--${option} takes a whole number from 1, not ${given}`);
+};
+const runs = count("runs", 5);
+const verificationRuns = count("verification-runs", 3);
+const skipMutationGiven = parsed.values["skip-mutation"] === true;
+const named = parsed.values.only === undefined ? benchGroups.filter(group => group !== "mutation" || !skipMutationGiven) : readGroups(parsed.values.only);
+if ("problem" in named) usageError(named.problem);
+if (skipMutationGiven && named.includes("mutation")) usageError("--only mutation and --skip-mutation contradict each other");
+const groups: BenchGroup[] = named;
+const jsonOut = parsed.values.json === undefined ? undefined : resolve(parsed.values.json);
+
+const pddKitEntry = resolve(parsed.values["pdd-kit"] ?? join(dirname(fileURLToPath(import.meta.url)), "..", "..", "bin", "pdd-kit.mjs"));
+if (!existsSync(pddKitEntry)) usageError(`--pdd-kit ${pddKitEntry} doesn't exist: name a checkout's bin/pdd-kit.mjs`);
+const key = "refunds/refund_amount";
+const unit = ["src/refunds.ts", "src/refunds.test.ts"];
+
 const root = resolve(target);
 const scratch = `${root}.scratch`;
-const force = args.includes("--force");
-const skipMutation = args.includes("--skip-mutation");
+const force = parsed.values.force === true;
+// The benchmark measures mutation itself, on a copy: building the project for it runs none.
+const skipMutation = skipMutationGiven || benchmark;
 
 const agentVariables = /^(ATOMIC_|PI_|CLAUDE|CODEX_|COPILOT_|GEMINI_|OPENCODE|DROID_|FACTORY_|KIRO_|AMP_)/;
 const environment: NodeJS.ProcessEnv = {
@@ -62,10 +125,10 @@ function stop(problem: string): never {
 
 const git: ResolvedProgram = resolveProgram("git") ?? stop("git isn't in any absolute folder of PATH");
 
-function run(program: ResolvedProgram, commandArgs: readonly string[], options: { allowFailure?: boolean } = {}): Ran {
+function run(program: ResolvedProgram, commandArgs: readonly string[], options: { allowFailure?: boolean; cwd?: string } = {}): Ran {
   const shown = [program === thisNode ? "node" : program === git ? "git" : program, ...commandArgs].join(" ");
   console.log(`  $ ${shown}`);
-  const result = spawnProgramSync(program, commandArgs, { cwd: root, env: environment, encoding: "utf8", maxBuffer: 1 << 28 });
+  const result = spawnProgramSync(program, commandArgs, { cwd: options.cwd ?? root, env: environment, encoding: "utf8", maxBuffer: 1 << 28 });
   const out = `${result.stdout ?? ""}${result.stderr ?? ""}`;
   const status = result.status ?? 1;
   if (status !== 0 && !options.allowFailure) {
@@ -630,8 +693,181 @@ async function main() {
   console.log(`\nProject: ${root}\nScratch (mutation reports): ${scratch}\nOpen the panel: cd ${root} && pdd-kit tool progress watch`);
 }
 
+const here = dirname(fileURLToPath(import.meta.url));
+const loadCounter = join(here, "load-count.mjs");
+const trustApi = join(here, "trust-api.ts");
+const seed = "pdd-kit";
+
+function timed(program: ResolvedProgram, commandArgs: readonly string[], cwd: string, env: NodeJS.ProcessEnv, input = ""): Ran & { seconds: number } {
+  const started = performance.now();
+  const result = spawnProgramSync(program, commandArgs, { cwd, env, input, encoding: "utf8", maxBuffer: 1 << 28 });
+  const seconds = (performance.now() - started) / 1000;
+  return { seconds, status: result.status ?? 1, out: `${result.stdout ?? ""}${result.stderr ?? ""}` };
+}
+
+const quiet = (program: ResolvedProgram, commandArgs: readonly string[], cwd: string) => {
+  const result = spawnProgramSync(program, commandArgs, { cwd, env: environment, encoding: "utf8" });
+  return result.status === 0 ? result.stdout.trim() : undefined;
+};
+
+const tail = (out: string) => out.trim().split("\n").slice(-5).map(line => `    ${line}`).join("\n");
+
+/** The core package of the PDD Kit checkout `entry` starts: `packages/core`, whether `entry` is the root's bin/pdd-kit.mjs or the package's own. */
+const coreOf = (entry: string) => existsSync(join(dirname(entry), "..", "src", "backends")) ? resolve(dirname(entry), "..") : resolve(dirname(entry), "..", "packages", "core");
+
+async function bench() {
+  if (!existsSync(join(root, ".pdd-kit", "state", "progress.json")) || !existsSync(join(root, "src", "refunds.proof.lean"))) {
+    stop(`${root} isn't a finished pdd-status-trial project: give an empty folder to build one there, or --force to build it again.`);
+  }
+  const folder = `${root}.bench`;
+  const project = join(folder, "project");
+  const work = join(folder, "scratch");
+  const agentHome = join(folder, "home");
+  rmSync(folder, { recursive: true, force: true });
+  step(`Benchmark: a copy of ${root} in ${project}`);
+  cpSync(root, project, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
+  mkdirSync(work);
+  mkdirSync(agentHome);
+  const started = performance.now();
+  // The tools the project's Lake package uses, as `lemmascript install` wrote them, and the temporary folder its
+  // commands get.
+  const overrides = (() => {
+    try {
+      return JSON.parse(readFileSync(join(project, ".lake", "package-overrides.json"), "utf8")) as { packages?: { name?: string; dir?: string }[] };
+    } catch {
+      return {};
+    }
+  })();
+  const tools = overrides.packages?.find(entry => entry.name === "LemmaScript")?.dir;
+  const context = machine({ project, tools, temporary: environment.TMPDIR || "/tmp" });
+  const checkout = dirname(pddKitEntry);
+  const commit = quiet(git, ["-C", checkout, "rev-parse", "--short", "HEAD"], checkout);
+  const changed = quiet(git, ["-C", checkout, "status", "--porcelain", "--untracked-files=no"], checkout);
+  const pddKitVersion = commit === undefined ? "unknown" : `${commit}${changed ? " with uncommitted changes" : ""}`;
+
+  // No update lookup, so no command waits on the network; an agent's commands get a home of their own, with no status
+  // line command of the agent's own for setup to have kept.
+  const env = { ...environment, PDD_KIT_NO_UPDATE_CHECK: "1" };
+  const agentEnv = { ...env, HOME: agentHome, USERPROFILE: agentHome };
+  const measured: Measured[] = [];
+  const loadAverage: BenchResult["loadAverage"] = [];
+  const inGroup = (group: BenchGroup, title: string, work: () => void) => {
+    if (!groups.includes(group)) return;
+    step(title);
+    const before = loadavg();
+    work();
+    loadAverage.push({ group, before, after: loadavg() });
+  };
+  const measure = (name: string, group: BenchGroup, words: readonly string[], options: { env: NodeJS.ProcessEnv; input?: string; agentOrProgress?: boolean }) => {
+    const commandArgs = [pddKitEntry, "tool", ...words];
+    // A hook or progress command runs once unmeasured first, and its files are counted on one more run; a report or a
+    // trust account takes long enough that its first run is as warm as the rest.
+    if (options.agentOrProgress) timed(thisNode, commandArgs, project, options.env, options.input);
+    const seconds: number[] = [];
+    const exitCodes: number[] = [];
+    for (let index = 0; index < (options.agentOrProgress ? runs : verificationRuns); index++) {
+      const ran = timed(thisNode, commandArgs, project, options.env, options.input);
+      seconds.push(ran.seconds);
+      exitCodes.push(ran.status);
+      if (ran.status !== 0 && exitCodes.filter(code => code !== 0).length === 1) console.log(tail(ran.out));
+    }
+    let files: Measured["files"];
+    if (options.agentOrProgress) {
+      const out = join(work, "load-count.json");
+      rmSync(out, { force: true });
+      timed(thisNode, ["--import", loadCounter, ...commandArgs], project, { ...options.env, PDD_KIT_LOAD_COUNT: out }, options.input);
+      if (existsSync(out)) {
+        const counted = JSON.parse(readFileSync(out, "utf8")) as { files: number; typescript: number };
+        files = { files: counted.files, typescript: counted.typescript };
+      }
+    }
+    const entry: Measured = { name, group, command: `pdd-kit tool ${words.join(" ")}`, seconds, exitCodes, median: median(seconds), min: Math.min(...seconds), max: Math.max(...seconds), ...files === undefined ? {} : { files } };
+    measured.push(entry);
+    console.log(`  ${name}: median ${entry.median.toFixed(2)} s of ${seconds.map(value => value.toFixed(2)).join(", ")}${files === undefined ? "" : `, ${files.files} files loaded`}${exitCodes.some(code => code !== 0) ? `, exit codes ${exitCodes.join(" ")}` : ""}`);
+  };
+
+  const progressPath = join(project, ".pdd-kit", "state", "progress.json");
+  const recorded = readFileSync(progressPath, "utf8");
+  const session = "pdd-kit-bench";
+  const agentCalls: [string, string[], unknown][] = [
+    ["progress hook gemini", ["progress", "hook", "gemini"], { session_id: session, cwd: project, hook_event_name: "AfterTool" }],
+    ["progress hook copilot", ["progress", "hook", "copilot"], { sessionId: session, cwd: project, toolName: "bash" }],
+    ["progress status-line claude", ["progress", "status-line", "claude"], { session_id: session, cwd: project, workspace: { current_dir: project, project_dir: project } }],
+    ["progress status-line copilot", ["progress", "status-line", "copilot"], { session_id: session, cwd: project, workspace: { current_dir: project } }],
+  ];
+  inGroup("hooks", "Agents' hooks and status lines, with and without the setup the project recorded", () => {
+    for (const [name, words, payload] of agentCalls) measure(`${name}, setup recorded`, "hooks", words, { env: agentEnv, input: JSON.stringify(payload), agentOrProgress: true });
+    writeFileSync(progressPath, `${JSON.stringify({ ...JSON.parse(recorded), setup: [] })}\n`);
+    for (const [name, words, payload] of agentCalls) measure(`${name}, no setup recorded`, "hooks", words, { env: agentEnv, input: JSON.stringify(payload), agentOrProgress: true });
+    writeFileSync(progressPath, recorded);
+  });
+  inGroup("progress", "progress show and record", () => {
+    measure("progress show", "progress", ["progress", "show"], { env, agentOrProgress: true });
+    measure("progress record ship.ci (no evidence)", "progress", ["progress", "record", key, "ship.ci"], { env, agentOrProgress: true });
+    measure("progress record --setup setup.ready (reads its receipt)", "progress", ["progress", "record", "--setup", "lemmascript", "setup.ready"], { env, agentOrProgress: true });
+    writeFileSync(progressPath, recorded);
+  });
+  inGroup("plan", "plan check", () => measure("plan check", "plan", ["plan", "check", `plans/${key}.md`], { env, agentOrProgress: true }));
+  inGroup("report", "lemmascript report and report --axioms", () => {
+    measure("lemmascript report", "report", ["lemmascript", "report", ...unit], { env });
+    measure("lemmascript report --axioms", "report", ["lemmascript", "report", ...unit, "--axioms"], { env });
+  });
+  inGroup("trust", "The trust account, through the command line and through the API", () => {
+    measure("lemmascript trust, command line with receipts", "trust", ["lemmascript", "trust", ...unit], { env });
+    const apiSeconds: number[] = [];
+    const apiExits: number[] = [];
+    for (let index = 0; index < verificationRuns; index++) {
+      const out = join(work, "trust-api.json");
+      rmSync(out, { force: true });
+      const ran = timed(thisNode, [trustApi, coreOf(pddKitEntry), out, ...unit], project, env);
+      const result = existsSync(out) ? JSON.parse(readFileSync(out, "utf8")) as { ms: number; exitCode: number } : undefined;
+      if (result === undefined) console.log(tail(ran.out));
+      apiSeconds.push(result === undefined ? Number.NaN : result.ms / 1000);
+      apiExits.push(result?.exitCode ?? ran.status);
+    }
+    measured.push({ name: "lemmascript trust, API (no start, no receipts)", group: "trust", command: `node tests/support/trust-api.ts ${unit.join(" ")}`, seconds: apiSeconds, exitCodes: apiExits, median: median(apiSeconds), min: Math.min(...apiSeconds), max: Math.max(...apiSeconds) });
+    console.log(`  lemmascript trust, API: median ${median(apiSeconds).toFixed(2)} s of ${apiSeconds.map(value => value.toFixed(2)).join(", ")}${apiExits.some(code => code !== 0) ? `, exit codes ${apiExits.join(" ")}` : ""}`);
+  });
+
+  const mutation: MutationRun[] = [];
+  inGroup("mutation", "Mutation: spec on the planning snapshot, code on the finished code", () => {
+    // Spec mutation runs before the proof exists, as the workflow runs it: on the commit plan.check recorded.
+    const planning = join(folder, "planning");
+    cpSync(project, planning, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
+    const planCheck = run(git, ["log", "--format=%H %s"], { cwd: planning }).out.split("\n").find(line => / plan\.check: /.test(line))?.split(" ")[0];
+    if (planCheck === undefined) stop("the project's history has no plan.check commit to run spec mutation on");
+    run(git, ["checkout", "-q", "--detach", planCheck], { cwd: planning });
+    const mutate = (kind: MutationRun["kind"], cwd: string, snapshot: string, inputs: readonly string[]) => {
+      const out = join(work, `mutation-${kind}.json`);
+      const ran = timed(thisNode, [pddKitEntry, "tool", "lemmascript", "mutate", "--kind", kind, "--seed", seed, "--work", join(work, `work-${kind}`), "--out", out, ...inputs.flatMap(input => ["--input", input]), "src/refunds.ts"], cwd, env);
+      if (ran.status !== 0) console.log(tail(ran.out));
+      const report = existsSync(out) ? JSON.parse(readFileSync(out, "utf8")) as { jobs?: number; generated?: number; killed?: number; timed_out?: number; unviable?: number; mutants?: { id: string; outcome: string }[] } : undefined;
+      const mutants = (report?.mutants ?? []).map(({ id, outcome }) => ({ id, outcome }));
+      mutation.push({
+        kind, snapshot, seconds: ran.seconds, exitCode: ran.status, seed, mutants,
+        ...report === undefined ? {} : { jobs: report.jobs, generated: report.generated, killed: report.killed, timedOut: report.timed_out, unviable: report.unviable, survived: mutants.filter(mutant => mutant.outcome === "survived").length },
+      });
+      console.log(`  mutation ${kind}: ${ran.seconds.toFixed(1)} s, ${report?.generated ?? 0} mutants, exit ${ran.status}`);
+    };
+    mutate("spec", planning, `plan.check (${planCheck.slice(0, 7)})`, ["src/refunds.test.ts", "src/refunds.test.proof.lean"]);
+    mutate("code", project, "finished code", ["src/refunds.proof.lean", "src/refunds.test.ts", "src/refunds.test.proof.lean"]);
+  });
+
+  const result: BenchResult = {
+    date: new Date().toISOString(), project: root, pddKit: { entry: pddKitEntry, version: pddKitVersion }, runs, verificationRuns, groups,
+    machine: context, loadAverage, totalSeconds: (performance.now() - started) / 1000, commands: measured, mutation,
+  };
+  rmSync(folder, { recursive: true, force: true });
+  if (jsonOut !== undefined) {
+    mkdirSync(dirname(jsonOut), { recursive: true });
+    writeFileSync(jsonOut, `${JSON.stringify(result, null, 2)}\n`);
+  }
+  console.log(`\n${benchTable(result)}${jsonOut === undefined ? "" : `\nEvery measurement: ${jsonOut}\n`}`);
+}
+
 try {
-  await main();
+  if (!benchmark || force || !existsSync(root) || readdirSync(root).length === 0) await main();
+  if (benchmark) await bench();
 } catch (error) {
   console.error(`\npdd-status-trial stopped: ${(error as Error).message}`);
   process.exit(1);
