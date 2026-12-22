@@ -1,16 +1,13 @@
 import { createHash } from "node:crypto";
 import { progressHookHelp, progressStatusLineHelp, runAgentProgress } from "./agent-cli.ts";
 import { chatLink, chatPlaceHere, parseChatReference, placeTime } from "./chat-place.ts";
-import { coreReaders, findChatPlace, readerContext } from "./chat-find.ts";
-import { previewFound, previewSpans, previewOf, type Preview } from "./chat-preview.ts";
-import { stepFiles } from "./step-files.ts";
+import type { Preview } from "./chat-preview.ts";
 import { planDecisions } from "./decisions.ts";
 import { changeProgress, declarePlans, isPlanKey, progressRoot, readProgress, RecordBusy, RecordUnreadable, type ProgressRecord, type StepClaim, type StepTarget } from "./progress-record.ts";
 import { withClaim } from "./record-steps.ts";
 import { isStep } from "./progress-rules.ts";
 import { focusPlan, layoutRows, progressChecklist, progressChecklistRows, progressLine, progressPercent, progressWaitingOn, terminalStyle, type BackendTitles, type ChecklistRow, type Openable } from "./render.ts";
-import { watchPanel, watchRefusal, type WatchInput, type WatchOutput } from "./watch.ts";
-import { mermaidGraph, printedGraphWidth, progressGraph } from "./graph.ts";
+import type { WatchInput, WatchOutput } from "./watch.ts";
 import { drawings, type Drawing } from "./graph-view.ts";
 import { currentSelection } from "./watch-rules.ts";
 import { formatToolHelp, readOptions, type ToolHelp } from "../backends/tool-help.ts";
@@ -314,17 +311,21 @@ async function show(args: readonly string[], io: Io, titles: BackendTitles): Pro
     const tty = process.stdout.isTTY === true;
     const style = terminalStyle(process.env, tty);
     const columns = width ?? (tty ? process.stdout.columns || undefined : undefined);
-    const shown: Record<Format, () => string> = {
-      line: () => progressLine(progress, titles, columns, style),
-      checklist: () => progressChecklist(progress, titles, { width: columns, style, footnote: true, ...decisions === undefined ? {} : { decisions } }).join("\n"),
-      graph: () => progressGraph(progress, titles, { width: columns ?? printedGraphWidth, style, drawing: drawing as Drawing }).join("\n"),
-      mermaid: () => mermaidGraph(progress, titles) ?? "",
-      json: () => JSON.stringify({
+    // The graph's drawings and the previews --links names are loaded only for the format that shows them.
+    const shown: Record<Format, () => Promise<string>> = {
+      line: async () => progressLine(progress, titles, columns, style),
+      checklist: async () => progressChecklist(progress, titles, { width: columns, style, footnote: true, ...decisions === undefined ? {} : { decisions } }).join("\n"),
+      graph: async () => {
+        const { printedGraphWidth, progressGraph } = await import("./graph.ts");
+        return progressGraph(progress, titles, { width: columns ?? printedGraphWidth, style, drawing: drawing as Drawing }).join("\n");
+      },
+      mermaid: async () => (await import("./graph.ts")).mermaidGraph(progress, titles) ?? "",
+      json: async () => JSON.stringify({
         line: progressLine(progress, titles, width), checklist: progressChecklist(progress, titles), percent: plan === undefined ? null : progressPercent(plan.step), waitingOn: progressWaitingOn(progress), record: progress,
-        ...decisions === undefined ? {} : { opens: openRows(progressChecklistRows(progress, titles, { decisions })) },
+        ...decisions === undefined ? {} : { opens: await openRows(progressChecklistRows(progress, titles, { decisions })) },
       }, null, 2),
     };
-    const printed = shown[format as Format]();
+    const printed = await shown[format as Format]();
     if (printed !== "") io.out(`${printed}\n`);
     return 0;
   } catch (error) {
@@ -340,10 +341,13 @@ const openTargets = (rows: readonly ChecklistRow[]) => rows.flatMap(row => row.o
 
 const targetDigest = (target: Openable) => createHash("sha256").update(JSON.stringify(target)).digest("hex");
 
-const openRows = (rows: readonly ChecklistRow[]) => openTargets(rows).map((target, at) => {
-  const { title, place } = previewOf(target);
-  return { number: at + 1, kind: target.kind, label: title, chat: place !== undefined, digest: targetDigest(target) };
-});
+async function openRows(rows: readonly ChecklistRow[]) {
+  const { previewOf } = await import("./chat-preview.ts");
+  return openTargets(rows).map((target, at) => {
+    const { title, place } = previewOf(target);
+    return { number: at + 1, kind: target.kind, label: title, chat: place !== undefined, digest: targetDigest(target) };
+  });
+}
 
 async function open(args: readonly string[], io: Io, titles: BackendTitles, signal: AbortSignal): Promise<number> {
   const command = "pdd-kit tool progress open";
@@ -367,6 +371,7 @@ async function open(args: readonly string[], io: Io, titles: BackendTitles, sign
   }
   try {
     const root = await rootOf(options);
+    const [{ previewFound, previewOf, previewSpans }, { coreReaders, findChatPlace, readerContext }] = await Promise.all([import("./chat-preview.ts"), import("./chat-find.ts")]);
     let preview: Preview;
     if (what!.startsWith("pdd-chat:")) {
       const place = parseChatReference(what!);
@@ -389,6 +394,7 @@ async function open(args: readonly string[], io: Io, titles: BackendTitles, sign
         io.err("The selected row changed. Run pdd-kit tool progress show --format checklist --links again.\n");
         return 1;
       }
+      const { stepFiles } = await import("./step-files.ts");
       preview = previewOf(target, await stepFiles(root, target, signal).catch(() => undefined));
     }
     if (preview.chat.state === "loading") preview = previewFound(preview, await findChatPlace(preview.place, readerContext(root, signal)), coreReaders);
@@ -415,6 +421,7 @@ async function watch(args: readonly string[], io: Io, signal: AbortSignal, input
     io.err(`${command} takes no arguments.\nRun ${command} --help for what it shows.\n`);
     return 2;
   }
+  const { watchPanel, watchRefusal } = await import("./watch.ts");
   const refused = watchRefusal(input, output);
   if (refused !== undefined) {
     io.err(`${refused}\n`);

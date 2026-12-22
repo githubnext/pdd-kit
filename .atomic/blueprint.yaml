@@ -18,6 +18,11 @@ maintenance:
 knowledge:
   - name: lint
     contents: npm run typecheck
+  - name: load-counts
+    contents: |
+      node --import ./packages/core/test/support/hermetic.ts --test --test-force-exit packages/core/test/cli-load-counts.test.ts
+      PDD_KIT_LOAD_COUNT=/tmp/count.json node --import ./packages/core/test/support/load-count.mjs packages/core/bin/pdd-kit.mjs tool progress hook gemini </dev/null
+      The counter writes {files, typescript, urls} on exit. It counts in the resolve hook, so the TypeScript files the loader reads itself count too. Lower a ceiling in cli-load-counts.test.ts when a command loads fewer files.
   - name: test
     contents: |
       npm test

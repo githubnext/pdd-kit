@@ -1,10 +1,11 @@
 /**
  * `pdd-kit tool progress status-line` and `hook`, which agents run every few seconds or after each tool: this module
  * loads only what draws the line, never the backends or the evidence a record needs, so the pdd-kit command starts
- * them without loading the rest of pdd-kit tool.
+ * them without loading the rest of pdd-kit tool. Its help loads nothing more, for progress-cli.ts, and the line's code
+ * loads when an agent runs it.
  */
 import { formatToolHelp, readOptions, type ToolHelp } from "../backends/tool-help.ts";
-import { hookAgents, progressHook, readAgentInput, statusLine, statusLineAgents, type HookAgent, type StatusLineAgent } from "./agent-progress.ts";
+import type { HookAgent, StatusLineAgent } from "./agent-progress.ts";
 
 type Io = { out(text: string): void; err(text: string): void };
 
@@ -48,11 +49,12 @@ export const progressHookHelp: ToolHelp = {
 export async function runAgentProgress(kind: "status-line" | "hook", args: readonly string[], io: Io, stdin: NodeJS.ReadableStream & { isTTY?: boolean }, signal: AbortSignal): Promise<number> {
   const command = `pdd-kit tool progress ${kind}`;
   const help = kind === "status-line" ? progressStatusLineHelp : progressHookHelp;
-  const agents: readonly string[] = kind === "status-line" ? statusLineAgents : hookAgents;
   if (args.some(arg => arg === "-h" || arg === "--help")) {
     io.out(`${formatToolHelp(help)}\n`);
     return 0;
   }
+  const { hookAgents, progressHook, readAgentInput, statusLine, statusLineAgents } = await import("./agent-progress.ts");
+  const agents: readonly string[] = kind === "status-line" ? statusLineAgents : hookAgents;
   const read = readOptions(command, args, help);
   if ("problem" in read) {
     io.err(`${read.problem}\n`);

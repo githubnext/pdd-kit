@@ -14,6 +14,8 @@ import { betaGamma } from "./fixtures/backends/clean/beta-gamma/index.ts";
 import { alpha as brokenAlpha } from "./fixtures/backends/broken/alpha/index.ts";
 import { otherId } from "./fixtures/backends/broken/other-id/index.ts";
 import { skillsRoot } from "./support/repo.ts";
+import { registryTitles } from "../src/progress/backend-titles.ts";
+import { backendTitles } from "../src/progress/view.ts";
 
 const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
 const signal = new AbortController().signal;
@@ -36,6 +38,10 @@ test("the registry passes every registry rule, and lists Verus, LemmaScript, pul
     assert.deepEqual(registry.map(backend => backend.id), ["verus", "lemmascript", "pulse-c", "pulse-csharp", "gobra", "tla"]);
     assert.deepEqual(registryProblems(registry), []);
     assert.deepEqual(registryProblems(backends), []);
+});
+
+test("the titles the progress commands show without loading the backends are the registry's, in its order", () => {
+    assert.deepEqual(Object.entries(registryTitles), Object.entries(backendTitles(registry)));
 });
 
 test("a backend's claim is read as a language key: one that isn't is reported, with the key it normalizes to", () => {

@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import type { ProofBackend } from "../backends/types.ts";
 import { printedText } from "../workflows/lib/printed-path.ts";
+import { registryTitles } from "./backend-titles.ts";
 import { progressFile, progressRoot, readProgress, RecordUnreadable, type PlanProgress } from "./progress-record.ts";
 import { completionDelay } from "./completion-delay.ts";
 import { chatLink, type Agent } from "./chat-place.ts";
@@ -24,15 +25,6 @@ import { printedGraphWidth } from "./graph.ts";
 /** The short name people know each backend by: its title up to the first comma, such as Verus. */
 export const backendTitles = (backends: readonly ProofBackend[]): BackendTitles =>
   Object.fromEntries(backends.map(backend => [backend.id, backend.title.split(",")[0]!.trim()]));
-
-/**
- * The titles of pdd-kit's own backends. The registry is loaded only when this is called, since it loads every backend,
- * which an agent's status line command, run every few seconds, would wait for on each run.
- */
-async function registryTitles(): Promise<BackendTitles> {
-  const { registry } = await import("../backends/registry.ts");
-  return backendTitles(registry);
-}
 
 /** What an agent integration draws: the status line, the checklist, and what is happening now and next. */
 export interface ProgressView { root: string; line: string; checklist: string[]; groups: ProgressGroup[]; title?: string; percent?: number; now?: string; nowTone?: Tone; next?: string; plan?: string; plans?: PlanSummary[] }
@@ -73,7 +65,7 @@ async function snapshot(root: string, options: ViewOptions = {}): Promise<{ rend
     const record = chosen !== undefined && read.active?.kind !== "quick" && read.plans.some(plan => plan.slug === chosen) ? { ...read, active: { kind: "plan" as const, slug: chosen } } : read;
     if (record.plans.length === 0 && record.setup.length === 0 && record.quick === undefined) return undefined;
     // Only a backend's setup names it, so a record with none needs no titles.
-    const titles = record.setup.length === 0 ? {} : await registryTitles();
+    const titles = record.setup.length === 0 ? {} : registryTitles;
     const plan = focusPlan(record);
     const title = progressTitle(record);
     const { now, next, tone } = progressNowNext(record, titles);

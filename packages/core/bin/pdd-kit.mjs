@@ -21,12 +21,19 @@ if (request.command === "tool") {
       stop.abort(new Error(`pdd-kit tool was stopped by ${name}`));
     });
   }
-  // An agent runs a status line every few seconds and a hook after each tool, within a time limit of its own: they load
-  // only what draws the line, not every backend.
-  const forAgent = backend === "progress" && (tool === "status-line" || tool === "hook");
-  const exitCode = forAgent
-    ? await (await import("../src/progress/agent-cli.ts")).runAgentProgress(tool, rest, io, process.stdin, stop.signal)
-    : await (await import("../src/backends/tool-cli.ts")).runTool(backend, tool, rest, io, stop.signal);
+  // An agent runs a status line every few seconds and a hook after each tool, within a time limit of its own, and the
+  // skills record each step: the progress commands load only what they run, not every backend.
+  const run = async () => {
+    if (backend === "progress" && (tool === "status-line" || tool === "hook")) {
+      return await (await import("../src/progress/agent-cli.ts")).runAgentProgress(tool, rest, io, process.stdin, stop.signal);
+    }
+    if (backend === "progress") {
+      const { registryTitles } = await import("../src/progress/backend-titles.ts");
+      return await (await import("../src/progress/progress-cli.ts")).runProgress(tool, rest, io, registryTitles, stop.signal);
+    }
+    return await (await import("../src/backends/tool-cli.ts")).runTool(backend, tool, rest, io, stop.signal);
+  };
+  const exitCode = await run();
   process.exitCode = stoppedBy === undefined ? exitCode : 128 + constants.signals[stoppedBy];
 } else if (request.command === "mcp") {
   const { runMcpServer } = await import("../src/mcp/server.ts");

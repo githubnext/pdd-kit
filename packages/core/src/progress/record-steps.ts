@@ -1,14 +1,22 @@
-import { evidenceRefusal } from "./evidence.ts";
+import type { evidenceRefusal } from "./evidence.ts";
 import { applyClaim, changeProgress, claimRefusal, keepsProgress, planFile, readProgress, readProjectFile, type ProgressRecord, type StepClaim, type StepTarget } from "./progress-record.ts";
 import { isStep } from "./progress-rules.ts";
-import { gateStep, planGate } from "./step-rules.ts";
+import { evidenceNeeded, gateStep, planGate } from "./step-rules.ts";
+
+/**
+ * Why the project's files contradict `claim`, as evidence.ts's evidenceRefusal says, which is loaded, with the plan
+ * check and the receipts it reads, only for a step whose evidence evidenceNeeded says must be checked. When it can't be
+ * loaded, this throws, so the step isn't recorded.
+ */
+const evidenceOf: typeof evidenceRefusal = async (root, record, claim, signal) =>
+  evidenceNeeded(claim.target.kind, claim.step) === "" ? undefined : await (await import("./evidence.ts")).evidenceRefusal(root, record, claim, signal);
 
 /**
  * `record` with `claim` applied at time `at`, or why it is refused: the claim's rules first, then its evidence in the
  * project at `root`. Every step enters the record this way, whether a skill claims it or a gate's run does.
  */
 export async function withClaim(root: string, record: ProgressRecord, claim: StepClaim, at: string, signal?: AbortSignal): Promise<ProgressRecord | { refused: string }> {
-  const refused = claimRefusal(record, claim) ?? await evidenceRefusal(root, record, claim, signal);
+  const refused = claimRefusal(record, claim) ?? await evidenceOf(root, record, claim, signal);
   return refused === undefined ? applyClaim(record, claim, at) : { refused };
 }
 

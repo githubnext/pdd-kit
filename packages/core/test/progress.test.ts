@@ -10,7 +10,9 @@ import { registerHooks } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setImmediate as settle } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 
+import { spawnProgramSync, thisNode } from "../src/program-launch.ts";
 import { registry } from "../src/backends/registry.ts";
 import { checkedTargets, receiptTargets, runTool } from "../src/backends/tool-cli.ts";
 import type { ToolHelp } from "../src/backends/tool-help.ts";
@@ -513,6 +515,35 @@ test("setup.ready needs a passing ready check through pdd-kit", native, async t 
   await issueReceipt(root, "verus", "ready", 0);
   assert.equal((await progress(root, "record", "--setup", "verus", "setup.ready")).out, "⊢ PDD · Verus is set up\n");
   assert.equal((await progress(root, "record", "--setup", "nope", "setup.ready")).code, 2);
+});
+
+test("a step whose evidence code can't be loaded isn't recorded, by record or by a gate, and a step that needs no evidence doesn't load it", native, async t => {
+  const root = await project(t, true);
+  const record = { ...atAttack("refunds"), setup: [{ backend: "verus", step: "setup.connect" as const, at }] };
+  await seed(root, record);
+  const before = await readFile(progressFile(root), "utf8");
+  // Fails every import of evidence.ts, the way a missing or broken file would.
+  const blocker = `data:text/javascript,${encodeURIComponent(`import { registerHooks } from "node:module";
+registerHooks({ resolve(specifier, context, next) {
+  const found = next(specifier, context);
+  if (found.url.endsWith("/progress/evidence.ts")) throw new Error("evidence.ts can't be loaded");
+  return found;
+} });`)}`;
+  const cli = (...words: string[]) => spawnProgramSync(thisNode, ["--import", blocker, join(import.meta.dirname, "..", "bin", "pdd-kit.mjs"), "tool", "progress", ...words], { cwd: root, encoding: "utf8", timeout: 60_000 });
+  for (const words of [["record", "refunds", "proved"], ["record", "--setup", "verus", "setup.ready"]]) {
+    const refused = cli(...words);
+    assert.equal(refused.status, 1, refused.stdout);
+    assert.equal(refused.stderr, "pdd-kit tool progress couldn't run: evidence.ts can't be loaded\n");
+    assert.equal(await readFile(progressFile(root), "utf8"), before);
+  }
+  const gate = spawnProgramSync(thisNode, ["--import", join(import.meta.dirname, "..", "bin", "load-typescript.mjs"), "--import", blocker, "--input-type=module", "-e", `
+    const { recordGateSteps } = await import(${JSON.stringify(pathToFileURL(join(import.meta.dirname, "..", "src", "progress", "record-steps.ts")).href)});
+    await recordGateSteps(${JSON.stringify(root)}, { gate: "ready", backend: "verus" }).then(() => console.log("recorded"), error => console.log(error.message));`], { encoding: "utf8", timeout: 60_000 });
+  assert.equal(gate.stdout, "evidence.ts can't be loaded\n", gate.stderr);
+  assert.equal(await readFile(progressFile(root), "utf8"), before);
+  const repaired = cli("record", "refunds", "prove.repair");
+  assert.equal(repaired.status, 0, repaired.stderr);
+  assert.equal((await readProgress(root)).plans[0]!.step, "prove.repair");
 });
 
 test("inline work shows as a quick check until it is done", native, async t => {
