@@ -160,20 +160,7 @@ prove_correct rawStringEnd by
 prove_correct spanEndAt by
   velvet_vcgen [spanEndAt, charAt, isAsciiWordChar, opensByteLiteral, charLiteralLength] with (expose_names; try finish)
   all_goals (subst_vars; unfold Pure.spanRule; simp only [])
-  · rw [ite_eq_left ((and_cond _ _).mp if_cond)]
-  · rw [ite_eq_right (fun h => if_cond ((and_cond _ _).mpr h)), ite_eq_left ((and_cond _ _).mp if_cond_1)]
-  · rw [ite_eq_right (fun h => if_cond ((and_cond _ _).mpr h)), ite_eq_right (fun h => if_cond_1 ((and_cond _ _).mpr h)),
-      ite_eq_left ((rbc_cond _ _ _).mp if_cond_2), ite_eq_left if_cond_3]
-  · rw [ite_eq_right (fun h => if_cond ((and_cond _ _).mpr h)), ite_eq_right (fun h => if_cond_1 ((and_cond _ _).mpr h)),
-      ite_eq_left ((rbc_cond _ _ _).mp if_cond_2), ite_eq_right if_cond_3, ite_eq_left if_cond_4]
-  · rw [ite_eq_right (fun h => if_cond ((and_cond _ _).mpr h)), ite_eq_right (fun h => if_cond_1 ((and_cond _ _).mpr h)),
-      ite_eq_left ((rbc_cond _ _ _).mp if_cond_2), ite_eq_right if_cond_3, ite_eq_right if_cond_4]
-  · rw [ite_eq_right (fun h => if_cond ((and_cond _ _).mpr h)), ite_eq_right (fun h => if_cond_1 ((and_cond _ _).mpr h)),
-      ite_eq_right (fun h => if_cond_2 ((rbc_cond _ _ _).mpr h)), ite_eq_left if_cond_3, if_cond_3]
-  · rw [ite_eq_right (fun h => if_cond ((and_cond _ _).mpr h)), ite_eq_right (fun h => if_cond_1 ((and_cond _ _).mpr h)),
-      ite_eq_right (fun h => if_cond_2 ((rbc_cond _ _ _).mpr h)), ite_eq_right if_cond_3, ite_eq_left if_cond_4]
-  · rw [ite_eq_right (fun h => if_cond ((and_cond _ _).mpr h)), ite_eq_right (fun h => if_cond_1 ((and_cond _ _).mpr h)),
-      ite_eq_right (fun h => if_cond_2 ((rbc_cond _ _ _).mpr h)), ite_eq_right if_cond_3, ite_eq_right if_cond_4]
+  all_goals (split_ifs <;> simp_all)
 
 set_option maxHeartbeats 4000000 in
 prove_correct rustSpans by

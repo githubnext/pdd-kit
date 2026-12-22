@@ -215,10 +215,13 @@ method spanEndAt (chars : Array String) («at» : Nat) returns (res : SpanEnd)
     if c = "/" && next = "*" then
       let _t10 ← blockCommentEnd chars «at»
       return { «end» := _t10, comment := true, lineComment := false }
-    let _t12 ← charAt chars («at» - 1)
-    let _t11 ← isAsciiWordChar _t12
-    let wordCharBefore := _t11
-    if (c = "r" || c = "b" || c = "c") && !(«at» > 0 && wordCharBefore) then
+    let mut _branch0 : Bool := «at» > 0
+    if _branch0 then
+      let _t12 ← charAt chars («at» - 1)
+      let _t11 ← isAsciiWordChar _t12
+      _branch0 := _t11
+    let wordCharBefore := _branch0
+    if (c = "r" || c = "b" || c = "c") && !(wordCharBefore) then
       let _t13 ← rawStringEnd chars «at»
       let raw := _t13
       if raw > 0 then
