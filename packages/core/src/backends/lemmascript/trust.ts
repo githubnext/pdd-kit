@@ -20,7 +20,9 @@
  *   which proves it there (a function it defines: an extern there is an assumption, not a proof); and any TRUSTED
  *   comment that sits on no `//@ extern`;
  * - such an import whose definition gives a parameter or the result another type than the importing file's opaque (a
- *   `//@ type` line, as `nat` for a `number`), whose axiom then holds for values the proof never covered.
+ *   `//@ type` line, as `nat` for a `number`), whose axiom then holds for values the proof never covered;
+ * - a node or a `//@` clause read of a file outside the faithful subset (faithful.ts), as report and CI's clause check
+ *   read them, and a file whose clauses can't be read.
  *
  * The account is a ledger's (src/trust/ledger.ts): each file is a source; each function lsc extracts, each refuted SPOT
  * and Lean's audit of each file's modules is an obligation (`lemmascriptObligations`), whose evidence is Lean's own
@@ -54,6 +56,7 @@ import type { LscReport } from "./lsc.ts";
 import { lscReason } from "./lsc-gen.ts";
 import { lscHome, lscPackage } from "./lsc-package.ts";
 import { lscPin } from "./pins.ts";
+import { faithfulClauseProblemsIn, faithfulProblemsIn } from "./faithful.ts";
 import { soundnessProblems, type SoundnessLsc, type SoundnessProblem } from "./soundness.ts";
 import { printedTail } from "../../workflows/lib/printed-path.ts";
 
@@ -1041,6 +1044,17 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       for (const problem of found) {
         const line = `UNSOUND    ${show(resolve(root, problem.file))}${problem.line === undefined ? "" : `:${problem.line}`}  ${problem.check}: ${problem.detail}`;
         if (!seen.has(line)) { seen.add(line); fail(line); }
+      }
+    }
+    // The faithful subset (faithful.ts), on every file this gate credits, its code and its //@ clauses, as report and
+    // CI's clause check read them: a node or clause read outside it is one lsc's Lean computes otherwise than Node, so
+    // a proof can hold what the TypeScript falsifies. A file whose clauses can't be read is unchecked, never passed.
+    for (const file of files) {
+      const at = (line: number | undefined) => `${show(file)}${line === undefined ? "" : `:${line}`}`;
+      for (const problem of faithfulProblemsIn(file)) fail(`UNFAITHFUL ${at(problem.line)}  ${problem.detail}`);
+      for (const problem of await faithfulClauseProblemsIn(file, root, { report: reports.get(file)! }, asked.run)) {
+        if (problem.unread) lines.push(ledger.incomplete(`PROBLEM    ${at(problem.line)}  ${problem.detail}`));
+        else fail(`UNFAITHFUL ${at(problem.line)}  ${problem.detail}`);
       }
     }
   }

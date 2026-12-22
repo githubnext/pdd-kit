@@ -80,8 +80,11 @@ if (command === "version") {
     console.log(`Generated: ${resolve(cwd, path)}`);
   }
 } else if (command === "info" && rest.includes("--typed")) {
-  // Like the real lsc's Typed IR summary: the unit's types, none unless the fixture names some.
-  console.log(JSON.stringify(entry?.info ?? { schema: 1, typeDecls: [], functions: [] }));
+  // Like the real lsc's Typed IR summary: the unit's types, none unless the fixture names some, and each function its
+  // report names, each clause split at && as lsc splits it and each conjunct `true`, which the faithful subset admits.
+  const conjuncts = (clauses = []) => clauses.flatMap(clause => clause.split("&&")).map(() => ({ kind: "bool", value: true, ty: { kind: "bool" } }));
+  const functions = (entry?.report?.functions ?? []).map(({ name, requires, ensures }) => ({ name, requires: conjuncts(requires), ensures: conjuncts(ensures), body: [] }));
+  console.log(JSON.stringify(entry?.info ?? { schema: 1, typeDecls: [], functions }));
 } else if (command === "claimcheck" && rest.includes("--claims-only")) {
   // Like the real lsc, which forwards to lemmascript-claimcheck, whose file is its leading positional: a flag first is "no file".
   if (rest[0]?.startsWith("--")) {

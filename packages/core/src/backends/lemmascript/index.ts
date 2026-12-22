@@ -13,7 +13,7 @@ import { posixSh } from "../sh.ts";
 import { sh } from "../../shell-lines.ts";
 import type { CheckStep, Command, ProjectLayout, ProofBackend, ToolPin, Translator, Unit } from "../types.ts";
 import { lemmascriptCheckoutLines } from "./checkout.ts";
-import { lscInstallLines, lscPin, pinnedLscLines } from "./lsc.ts";
+import { lscInstallLines, lscPin, pinnedLscLines, runLsc } from "./lsc.ts";
 import { verifierInstall, verifierInstallCommand } from "../verifier-archives.ts";
 import { installLemmaScript, pinnedLakeOverrides } from "./verifiers.ts";
 import { faithfulClauseProblemsIn } from "./faithful.ts";
@@ -287,7 +287,7 @@ function checkStep(unit: Pick<Unit, "source" | "files">): CheckStep {
       let refused = false;
       let unread = false;
       for (const file of [...new Set(files.map(file => resolve(root, file)))]) {
-        const problems = await faithfulClauseProblemsIn(file, dirname(file), undefined, signal);
+        const problems = await faithfulClauseProblemsIn(file, dirname(file), undefined, args => runLsc(args, dirname(file), signal));
         signal.throwIfAborted();
         const shown = printedPath(pathFrom(root, file));
         for (const problem of problems) {

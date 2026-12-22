@@ -26,7 +26,7 @@ model if a state machine, else a trusted boundary with tests; the plan says why.
 
 Keep every part of a unit's files in the faithful subset: the TypeScript the pinned `lsc` translates to Lean that computes what
 `node` computes, each form backed by a test that runs both on the same inputs. `report` prints an `UNFAITHFUL` line for anything
-else, with the rewrite that brings it in, such as a guard that shows an index is in range before an element read. An `ASSUMES`
+else, and the trust gate refuses it, with the rewrite that brings it in, such as a guard that shows an index is in range before an element read. An `ASSUMES`
 line names the `//@ requires`, `//@ invariant` or callee's `//@ ensures` lines a node's faithful verdict rests on: the node is faithful if the
 unit's proofs show they hold. The
 `//@` clauses count too, as `lsc` parses them: in a clause, put the bound before an element read (`i < xs.length ==> xs[i] === …`), and
@@ -171,8 +171,8 @@ annotations, the hand-written Lean's markers, and `NO PROOF` for each function w
 
 The prove command and CI end with the trust gate: `pdd-kit tool lemmascript trust` in prove, and in CI the committed
 `.github/pdd-kit/trust-gate.mjs` with `PddKitAudit.lean` beside it, which `pdd-kit tool lemmascript trust-gate` writes. It
-fails on every construct the backend's soundness checks refuse, with an `UNSOUND` line for each, since a unit can change after
-the backend took it. It fails, too, unless every function `lsc extract` reads has a theorem `<f>.spec` stating its generated `<f>.spec_triple`, the one
+fails on every construct the backend's soundness checks refuse, with an `UNSOUND` line for each, and on every node or `//@`
+clause read outside the faithful subset, with an `UNFAITHFUL` line for each, since a unit can change after the backend took it. It fails, too, unless every function `lsc extract` reads has a theorem `<f>.spec` stating its generated `<f>.spec_triple`, the one
 `prove_correct <f>` proves; there is no `//@ skip` but a refuted SPOT's, no refuted SPOT that Lean proves with its
 `//@ skip` off, and no `//@ verify` that leaves a function out; `lake build` of the files' modules, which the gate
 runs first, so it never audits what an earlier build left, passes with no `sorry`; Lean's audit of the modules finds no
