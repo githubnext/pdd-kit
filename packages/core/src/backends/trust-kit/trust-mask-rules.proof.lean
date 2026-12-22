@@ -307,13 +307,16 @@ prove_correct attributeLineFlags by
     | (rw [TrustMaskRules.attr_past code k _ _ _ _ (by omega)] at invariant_2
        simp only [List.size_toArray, List.length_nil] at invariant_2
        omega)
-    | refine (TrustMaskRules.flags_push _ _ _ _ _ ?_ invariant_2 invariant_3 invariant_4).1
-    | refine (TrustMaskRules.flags_push _ _ _ _ _ ?_ invariant_2 invariant_3 invariant_4).2.2
-    | refine TrustMaskRules.flags_push_prefix _ _ _ _ ?_ ?_ invariant_3 invariant_4
-    | refine (TrustMaskRules.flags_skip _ _ _ _ ?_ invariant_2 invariant_4).1
-    | refine (TrustMaskRules.flags_skip _ _ _ _ ?_ invariant_2 invariant_4).2
+    | refine (TrustMaskRules.flags_push_rest _ _ _ _ _ ?_ invariant_2 invariant_3 invariant_4).1
+    | refine (TrustMaskRules.flags_push_rest _ _ _ _ _ ?_ invariant_2 invariant_3 invariant_4).2.2
+    | (have := TrustMaskRules.attr_nonempty code k state depth sawCode allInside (by omega)
+       simp only [Array.size_push]
+       omega)
+    | refine TrustMaskRules.flags_push_prefix _ _ _ _ ?_ ?_ invariant_3 (TrustMaskRules.of_extract _ _ _ invariant_4)
+    | refine (TrustMaskRules.flags_skip_rest _ _ _ _ ?_ invariant_2 invariant_4).1
+    | refine (TrustMaskRules.flags_skip_rest _ _ _ _ ?_ invariant_2 invariant_4).2
   all_goals
-    clear invariant_2 invariant_3 invariant_4
+    clear invariant_2 invariant_3 invariant_4 invariant_5
     try clear ensures_2
     rw [Pure.attributeLinesRule]
     simp only [show ¬ k > code.length by omega, ↓reduceIte]
@@ -346,8 +349,9 @@ prove_correct maskText by
   case invariant_13 => simp
   case invariant_14 => simp
   case invariant_15 => intro c hc; simp at hc
-  case invariant_16 => intro c hc; simp
+  case invariant_16 => simp
   case invariant_17 => intro c hc; simp at hc
+  case invariant_18 => simp
   -- the end: every character read
   case ensures_3 =>
     have hk : k = text.length := by omega
@@ -448,7 +452,7 @@ prove_correct maskText by
     · have hc' : c = starts.size := by omega
       subst hc'
       rw [TrustMaskRules.push_get_last]
-      have h16 := invariant_16 0 (by rw [hrule, TrustMaskRules.cons_size]; omega)
+      have h16 := TrustMaskRules.of_extract _ _ _ invariant_16 0 (by rw [hrule, TrustMaskRules.cons_size]; omega)
       rw [hrule, TrustMaskRules.cons_get_zero] at h16
       simp only [Nat.add_zero] at h16
       rw [← h16]
@@ -458,10 +462,14 @@ prove_correct maskText by
         #[k] ++ Pure.lineCommentsRule text cLike csharp (k + 1) a.end a.lineStart := by
       rw [TrustMaskRules.comments_token text cLike csharp k tokenEnd lineStart h_loop if_cond]
       simp only [hlc, ↓reduceIte, ← ensures_1, ← ensures_6]
-    intro c hc
-    have h16 := invariant_16 (c + 1) (by rw [hrule, TrustMaskRules.cons_size]; omega)
-    rw [hrule, TrustMaskRules.cons_get_succ _ _ _ hc] at h16
-    rw [h16, Array.size_push, show starts.size + 1 + c = starts.size + (c + 1) by omega]
+    apply TrustMaskRules.to_extract
+    · rw [hrule, TrustMaskRules.cons_size] at invariant_14
+      simp only [Array.size_push]
+      omega
+    · intro c hc
+      have h16 := TrustMaskRules.of_extract _ _ _ invariant_16 (c + 1) (by rw [hrule, TrustMaskRules.cons_size]; omega)
+      rw [hrule, TrustMaskRules.cons_get_succ _ _ _ hc] at h16
+      rw [h16, Array.size_push, show starts.size + 1 + c = starts.size + (c + 1) by omega]
   case invariant_17 =>
     have hlc : (Pure.spanRule text k cLike csharp lineStart).lineComment = true := by rw [← ensures_5]; exact if_cond_1
     have hrule : Pure.lineCommentsRule text cLike csharp k tokenEnd lineStart =
@@ -475,13 +483,22 @@ prove_correct maskText by
       exact invariant_17 c hlt
     · have hc' : c = starts.size := by omega
       subst hc'
-      have h16 := invariant_16 0 (by rw [hrule, TrustMaskRules.cons_size]; omega)
+      have h16 := TrustMaskRules.of_extract _ _ _ invariant_16 0 (by rw [hrule, TrustMaskRules.cons_size]; omega)
       rw [hrule, TrustMaskRules.cons_get_zero] at h16
       simp only [Nat.add_zero] at h16
       have he : (ends.push a.end)[starts.size]! = a.end := by rw [← invariant_6, TrustMaskRules.push_get_last]
       have hl : (lines.push (line : Int))[starts.size]! = line := by rw [← invariant_7, TrustMaskRules.push_get_last]
       rw [← h16, he, hl, ensures_1, TrustMaskRules.span_lineComment_end text k cLike csharp lineStart hlc, invariant_11]
       simp
+  case invariant_18 =>
+    have hlc : (Pure.spanRule text k cLike csharp lineStart).lineComment = true := by rw [← ensures_5]; exact if_cond_1
+    have hrule : Pure.lineCommentsRule text cLike csharp k tokenEnd lineStart =
+        #[k] ++ Pure.lineCommentsRule text cLike csharp (k + 1) a.end a.lineStart := by
+      rw [TrustMaskRules.comments_token text cLike csharp k tokenEnd lineStart h_loop if_cond]
+      simp only [hlc, ↓reduceIte, ← ensures_1, ← ensures_6]
+    rw [hrule, TrustMaskRules.cons_size] at invariant_14
+    simp only [Array.size_push]
+    omega
   -- a token starts here and is no line comment
   case invariant_2 =>
     rw [String.length_append, invariant_2, TrustMaskRules.ite_char_length text k h_loop]
