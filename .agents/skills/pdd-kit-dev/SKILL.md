@@ -92,8 +92,11 @@ node bin/pdd-kit.mjs tool lemmascript trust packages/core/src/NAME.ts packages/c
 ```
 
 Replace `NAME` with the unit's path under `src/`. The check passes when it ends with `trust account: justified` and
-exits 0. It takes minutes, and an edit while it runs can spoil the result, so finish editing first. Commit the
-regenerated `.types.lean` and `.def.lean` files. A new unit also needs its entries in the package's `lakefile.lean`.
+exits 0. Never skip `lsc gen`: `trust` proves the Lean files on disk, so with old ones it can pass code that breaks its
+contract. If `node bin/pdd-kit.mjs tool lemmascript report FILE` prints `DIFFERS`, they are old.
+
+The check takes minutes, and an edit while it runs can spoil the result, so finish editing first. Commit the regenerated
+`.types.lean` and `.def.lean` files. A new unit also needs its entries in the package's `lakefile.lean`.
 
 For another checker, `node bin/pdd-kit.mjs tool BACKEND knowledge FILE` prints the commands. The `knowledge` list in
 [`.atomic/blueprint.yaml`](../../../.atomic/blueprint.yaml) has tested commands and known problems for each area,
@@ -131,7 +134,8 @@ npm test
 ## 6. Open the pull request
 
 1. If someone who uses PDD Kit can notice the change,
-   [add a changelog entry](../../../CONTRIBUTING.md#add-a-changelog-entry).
+   [add a changelog entry](../../../CONTRIBUTING.md#add-a-changelog-entry). It ends with a link to the issue or the pull
+   request. If there's no issue, add the link as soon as the pull request has a number.
 2. Follow [Open a pull request](../../../CONTRIBUTING.md#open-a-pull-request), and write it as
    [pdd-voice](../../../apps/skills/core/pdd-voice/SKILL.md) says.
 3. Under "How you tested it", give each command and its result. Keep three things apart: what a checker proved, what
