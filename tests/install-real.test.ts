@@ -15,12 +15,12 @@ const repo = fileURLToPath(new URL("..", import.meta.url));
 const scratch = realpathSync.native(temporary("pdd-kit-install-real-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
-/** A copy of the files git tracks here, without node_modules or anything else a build left behind. */
+/** A copy of the files git tracks here, links as links, without node_modules or anything else a build left behind. */
 function copyCheckout(to: string) {
   const tracked = spawnSync("git", ["ls-files", "-z"], { cwd: repo, encoding: "utf8" }).stdout.split("\0").filter(Boolean);
   for (const file of tracked) {
     mkdirSync(dirname(join(to, file)), { recursive: true });
-    cpSync(join(repo, file), join(to, file));
+    cpSync(join(repo, file), join(to, file), { recursive: true, verbatimSymlinks: true });
   }
 }
 
