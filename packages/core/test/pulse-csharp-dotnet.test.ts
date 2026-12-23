@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chmod, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { absolutePathLines } from "../src/backends/path-program.ts";
@@ -542,6 +542,75 @@ async function shellPalcs(root: string, checkout: string, log: string, env: Node
   const ran = spawnSync(posixSh, ["-c", [`d="${checkout}"`, ...palcsLines, `palcs -o "${join(root, "out")}" A.cs`].join("\n")], { cwd: root, env, encoding: "utf8" });
   return { status: ran.status, stderr: ran.stderr, log: (await readFile(log, "utf8")).trim() };
 }
+
+/**
+ * The CI step's own script, run in a git repository holding `files`, with stand-ins for palcs and the committed trust
+ * gate, whose `pulse-csharp-files` lists each .cs file in the project's folder: how it ended, and each run of palcs and
+ * the gate as the arguments it got.
+ */
+async function ciStep(t: { after(fn: () => Promise<void>): void }, files: Record<string, string>) {
+  const root = await realpath(temporary("pdd-kit-palcs-ci-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { checkout, log, home } = await palcsStandIns(root);
+  await mkdir(join(checkout, ".git"));
+  await writeFile(join(checkout, ".git", "HEAD"), palcsPin.version);
+  const logged = `require("node:fs").appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(1)) + "\\n")`;
+  await writeFile(join(home, "dotnet"), [
+    "#!/bin/sh",
+    `[ "$1" = --list-sdks ] && { echo "10.0.405 [${home}/sdk]"; exit 0; }`,
+    `exec node -e '${logged}' palcs "$@"`,
+    "",
+  ].join("\n"));
+  const project = join(root, "project");
+  const gate = [
+    'import { appendFileSync, readdirSync } from "node:fs";',
+    'import { dirname, join, resolve } from "node:path";',
+    "const [backend, ...rest] = process.argv.slice(2);",
+    'if (backend === "pulse-csharp-files") {',
+    "  const folder = dirname(resolve(rest[0]));",
+    '  console.log(readdirSync(folder).filter(name => name.endsWith(".cs")).sort().map(name => join(folder, name)).join("\\n"));',
+    `} else appendFileSync(${JSON.stringify(log)}, JSON.stringify(["gate", ...rest]) + "\\n");`,
+  ].join("\n");
+  for (const [name, text] of Object.entries({ ...files, ".github/pdd-kit/trust-gate.mjs": gate })) {
+    await mkdir(dirname(join(project, name)), { recursive: true });
+    await writeFile(join(project, name), text);
+  }
+  for (const args of [["init", "-q"], ["add", "-A"]]) assert.equal(spawnSync("git", args, { cwd: project }).status, 0, args.join(" "));
+  const { pulseCsharp } = await import("../src/backends/pulse-csharp/index.ts");
+  const script = pulseCsharp.ci!.steps[0]!.run.argv[2]!;
+  await writeFile(log, "");
+  const ran = spawnSync(posixSh, ["-c", script], {
+    cwd: project, encoding: "utf8",
+    env: { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH}`, HOME: root, PDD_KIT_TOOLS_HOME: join(root, "tools"), PDD_KIT_PALCS_HOME: checkout },
+  });
+  const runs = (await readFile(log, "utf8")).split("\n").filter(Boolean).map(line => JSON.parse(line) as string[]);
+  return { project, status: ran.status, stderr: ran.stderr, runs };
+}
+
+test("CI passes palcs and the trust gate each C# file as one name, whatever characters its path has", { skip: skipOnWindows }, async t => {
+  for (const folder of ["App", "My App", "Aplicación", "App [v2]*"]) {
+    const names = [`${folder}/My Queue.cs`, `${folder}/Stack.cs`];
+    const { project, status, stderr, runs } = await ciStep(t, {
+      [`${folder}/${folder}.csproj`]: "<Project />",
+      ...Object.fromEntries(names.map(name => [name, "using PalLang;\n"])),
+    });
+    assert.equal(status, 0, `${folder}: ${stderr}`);
+    const files = names.map(name => join(project, name));
+    const [palcs, gate] = runs;
+    assert.equal(runs.length, 2, folder);
+    assert.equal(palcs![0], "palcs", folder);
+    assert.deepEqual(palcs!.slice(-2), files, `${folder}: palcs`);
+    assert.deepEqual(gate!.slice(gate!.indexOf("--project")), ["--project", `${folder}/${folder}.csproj`, ...files], `${folder}: the gate`);
+  }
+});
+
+test("CI fails on a C# file that names PalLang and that no project compiles, whatever characters its path has", { skip: skipOnWindows }, async t => {
+  for (const lost of ["Old/Lost.cs", "Old Code/Lost.cs", "Código/Lost.cs"]) {
+    const { status, stderr } = await ciStep(t, { "App/App.csproj": "<Project />", "App/Stack.cs": "using PalLang;\n", [lost]: "using PalLang;\n" });
+    assert.equal(status, 1, `${lost} went unchecked`);
+    assert.ok(stderr.includes(`${lost} names PalLang, and no project that references Pal.Annotations compiles it`), stderr);
+  }
+});
 
 /** A folder holding a stand-in for the system's dotnet, which lists the pinned SDK and logs each run to `log`. */
 async function systemDotnet(root: string, log: string) {

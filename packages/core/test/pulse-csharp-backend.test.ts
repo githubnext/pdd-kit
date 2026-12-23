@@ -322,7 +322,7 @@ test("the [Lemma] check reads a file with CRLF line ends as C# does: a raw PAL o
 
 test("the [Lemma] check fails an attribute holding a character outside ASCII, or a form feed or a vertical tab before its member, and ends the run at a member however white space before or after its first word is written, naming the file and line in any locale", { skip: skipOnWindows }, async () => {
     const script = csharp.ci.steps[0]!.run.argv[2]!;
-    const line = /^ *(LC_ALL=C awk '[^']*' \$files <\/dev\/null)$/m.exec(script)?.[1];
+    const line = /^ *(LC_ALL=C awk '[^']*' "\$@" <\/dev\/null)$/m.exec(script)?.[1];
     assert.ok(line, "the gate runs awk under LC_ALL=C");
     const folder = join(fixtures, "pulse-csharp", "lemmas");
     const hiddenAt = "an attribute, or the gap before its member, holds a character outside ASCII, a form feed or a vertical tab, which C# may read as white space and this check does not; write it with spaces";
@@ -352,18 +352,18 @@ test("the [Lemma] check fails an attribute holding a character outside ASCII, or
     for (const locale of ["C", "C.UTF-8"]) {
         for (const [name, lines] of cases) {
             const file = join(folder, name);
-            const out: string = await execFileAsync("sh", ["-c", line], { env: { ...process.env, LANG: locale, LC_ALL: locale, files: file } })
+            const out: string = await execFileAsync("sh", ["-c", line, "sh", file], { env: { ...process.env, LANG: locale, LC_ALL: locale } })
                 .then(() => "", (error: { code: number; stdout: string }) => { assert.equal(error.code, 1, name); return error.stdout; });
             assert.deepEqual(out.split("\n").filter(Boolean), lines.map(([at, message]) => `${file}:${at}: ${message}`), `${locale} ${name}`);
         }
         for (const name of ["bad_line_separator_after_comment.cs", "bad_next_line_after_comment.cs", "bad_carriage_return_after_comment.cs"]) {
             const file = join(folder, name);
-            const out: string = await execFileAsync("sh", ["-c", line], { env: { ...process.env, LANG: locale, LC_ALL: locale, files: file } })
+            const out: string = await execFileAsync("sh", ["-c", line, "sh", file], { env: { ...process.env, LANG: locale, LC_ALL: locale } })
                 .then(() => "", (error: { code: number; stdout: string }) => { assert.equal(error.code, 1, name); return error.stdout; });
             assert.deepEqual(out.split("\n").filter(Boolean), [`${file}:1: a line holds a character C# reads as a line break (a carriage return inside the line, U+0085, U+2028 or U+2029), which this check does not; break the line with a newline`], `${locale} ${name}`);
         }
         for (const name of ["ok_non_ascii_in_literal_and_comment.cs", "ok_non_ascii_outside_attributes.cs", "ok_non_ascii_in_member_body.cs", "ok_non_ascii_member_type.cs", "ok_two_lines.cs", "ok_member_opens_bracket_non_ascii.cs"]) {
-            await execFileAsync("sh", ["-c", line], { env: { ...process.env, LANG: locale, LC_ALL: locale, files: join(folder, name) } });
+            await execFileAsync("sh", ["-c", line, "sh", join(folder, name)], { env: { ...process.env, LANG: locale, LC_ALL: locale } });
         }
     }
 });
@@ -456,10 +456,10 @@ test("the [Lemma] check credits only Conditional itself or System.Diagnostics.Co
 
 test("CI installs pal-csharp and, for each project that references Pal.Annotations, checks every [Lemma] is erased from a normal build and verifies the files MSBuild compiles for it, failing on a C# file naming PalLang that no such project compiles", () => {
     const script = csharp.ci.steps[0]!.run.argv[2]!;
-    assert.match(script, /for p in \$\(git ls-files '\*\.csproj'\); do\n {2}files="\$\(node \.github\/pdd-kit\/trust-gate\.mjs pulse-csharp-files "\$p"\)"/, "a project's files are what MSBuild compiles for it, not what a grep finds");
-    assert.match(script, /LC_ALL=C awk '[^']*Conditional[^']*' \$files <\/dev\/null/);
+    assert.match(script, /tracked '\*\.csproj' "\$top\/projects"\n[^]*while IFS= read -r p <&3; do\n {2}files="\$\(node \.github\/pdd-kit\/trust-gate\.mjs pulse-csharp-files "\$p"\)"/, "a project's files are what MSBuild compiles for it, not what a grep finds");
+    assert.match(script, /LC_ALL=C awk '[^']*Conditional[^']*' "\$@" <\/dev\/null/);
     assert.match(script, /--report_assumes warn --message_format json/);
-    assert.match(script, /node \.github\/pdd-kit\/trust-gate\.mjs pulse-csharp --out "\$w\/out" --palcs "\$d" --project "\$p" \$files/, "the gate compares palcs's reading with the project's Release build");
+    assert.match(script, /node \.github\/pdd-kit\/trust-gate\.mjs pulse-csharp --out "\$w\/out" --palcs "\$d" --project "\$p" "\$@"/, "the gate compares palcs's reading with the project's Release build");
     assert.match(script, /names PalLang, and no project that references Pal\.Annotations compiles it/);
     assert.ok(!script.includes("pdd-kit "), "CI needs no pdd-kit command");
 });
