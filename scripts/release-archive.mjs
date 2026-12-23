@@ -18,15 +18,16 @@ import { basename, join, sep } from "node:path";
 import { archiveDifferences as differencesOf, mentionedMarkersIn, shippedPath } from "../packages/core/src/release-rules.ts";
 
 /**
- * The repository's files a release ships: everything but CI, tests, the native module's Rust sources and packages, the
- * tool set's build scripts (scripts/tools), which only CI runs, and PDD Kit's proofs of itself (the Lake packages, the
+ * The repository's files a release ships: everything but CI, tests, the skills for developing PDD Kit (.agents/skills,
+ * and .claude's links to them), the native module's Rust sources and packages, the tool set's build scripts
+ * (scripts/tools), which only CI runs, and PDD Kit's proofs of itself (the Lake packages, the
  * Lean modules lsc generates and the proofs beside the proved code, its proof tests, the plans and the TLA+ models),
  * which only CI checks. A Lean file the code runs, such as lean-kit's PddKitAudit.lean, ships.
  */
 export const archivePathspecs = [
   ".",
   ":(exclude).github/workflows", ":(exclude).github/dependabot.yml", ":(exclude).github/CODEOWNERS", ":(exclude).github/pdd-kit",
-  ":(exclude)adr", ":(exclude)tests", ":(exclude)CLAUDE.md",
+  ":(exclude)adr", ":(exclude)tests", ":(exclude).agents/skills", ":(exclude).claude",
   ":(exclude,glob)packages/*/test/**", ":(exclude,glob)apps/*/test/**",
   ":(exclude)packages/natives/src", ":(exclude)packages/natives/npm",
   ":(exclude)packages/natives/build.rs", ":(exclude)packages/natives/Cargo.toml", ":(exclude)packages/natives/Cargo.lock",

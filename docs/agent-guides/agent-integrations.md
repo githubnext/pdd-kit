@@ -210,7 +210,7 @@ Before you start, open an issue, as [Contributing](../../CONTRIBUTING.md#before-
    <details>
    <summary>Find the folder where the agent starts a server</summary>
 
-   Read the agent's docs or source at a release, as [AGENTS.md](../../AGENTS.md#hard-rules) asks. To see it in the agent on macOS or Linux, add a temporary server to the plugin's MCP file.
+   Read the agent's docs or source at a release, as the [hard rules](../../CONTRIBUTING.md#hard-rules) ask. To see it in the agent on macOS or Linux, add a temporary server to the plugin's MCP file.
 
    The server makes a new private folder, `~/.pdd-kit-probe`, and stops if that folder is already there. In the folder, it writes the folder that it starts in, and the names of its environment variables. It writes no values, because a variable can hold a credential. In Copilot CLI's format, the MCP file then has this shape:
 

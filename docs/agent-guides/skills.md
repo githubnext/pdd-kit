@@ -11,6 +11,16 @@ Each skill is a folder, [`apps/skills/core/<name>/`](../../apps/skills/core/), t
 
 The plugins that install from a Git marketplace carry committed copies of these folders. `npm run sync:skill-copies` writes the copies (see [Skill copies in plugins](project-and-development.md#skill-copies-in-plugins)).
 
+### Skills for developing PDD Kit
+
+[`.agents/skills/`](../../.agents/skills/) holds the skills for people who change this repository, such as `pdd-kit-dev`. Agents load them only in a checkout, and no release ships them. To add one, create `.agents/skills/NAME/SKILL.md`, and link it for Claude Code, which reads only `.claude/skills/`:
+
+```bash
+ln -s ../../.agents/skills/NAME .claude/skills/NAME
+```
+
+These skills link to the guides instead of repeating them. `tests/skills.test.ts` checks their format, their links to files and headings, and the Claude Code link.
+
 ## Add a skill
 
 To add a skill, follow these steps:

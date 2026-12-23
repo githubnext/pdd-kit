@@ -110,7 +110,7 @@ The airlock is `record_step`. Everything after it trusts the record because ever
 **An event-sourced state machine with an evidence-checked write door and a pure renderer.**
 - `progress-rules.ts` is pure: legal transitions, refusals, labels. It names the steps and milestones and asks `step-rules.ts`, which holds each decision on plain values and is proved with LemmaScript, as the repository proves its other `*-rules.ts` modules.
 - One effectful writer (`progress-store.ts`) holds the lock and replaces the file atomically.
-- Rendering is pure and lives in core, so all ten integrations show the same words and stay thin adapters (AGENTS.md, "One core, thin adapters").
+- Rendering is pure and lives in core, so all ten integrations show the same words and stay thin adapters (CONTRIBUTING.md, "One core, thin adapters").
 
 ### 4.3 Key Components and File Ownership
 
@@ -320,7 +320,7 @@ The checklist opens on what's happening now and what's next, and every step carr
 - **User settings:** only `offer_status_line` and `restore_status_line` edit them, only after a yes, with `--dry-run` support. Uninstall restores only a value that still matches what setup wrote.
 - **Untrusted folders:** Claude Code and Droid show nothing until the folder is trusted; the status line shows "No verification in progress" rather than an error when there's no record.
 - **No secrets:** the record holds steps, slugs and timestamps, and no file contents. Receipts hold hashes, not contents.
-- **Tests:** temporary `HOME`, `PDD_KIT_TOOLS_HOME` and agent configuration folders, as AGENTS.md requires.
+- **Tests:** temporary `HOME`, `PDD_KIT_TOOLS_HOME` and agent configuration folders, as CONTRIBUTING.md requires.
 
 ## 8. Implementation Phases and Test Plan
 
@@ -350,7 +350,7 @@ Each item is one vertical red-green-refactor slice through a public door.
 **Phase 4: opt-in status lines (Claude Code, Droid, Copilot CLI).**
 15. Setup asks; "no" writes nothing; `--dry-run` prints the edit.
 16. Existing status line → wrapper prints both; uninstall restores the original statusLine value.
-17. Checked against each agent at a named release (AGENTS.md, "Check each agent's format against the agent"): Claude Code 2.1.341 `statusLine` (a plugin can't set it), Droid 1.32.4 `statusLine` (`droid statusline-probe`), Copilot CLI 1.0.125 `statusLine` (`copilot help config`).
+17. Checked against each agent at a named release (CONTRIBUTING.md, "Check each agent's format against the agent"): Claude Code 2.1.341 `statusLine` (a plugin can't set it), Droid 1.32.4 `statusLine` (`droid statusline-probe`), Copilot CLI 1.0.125 `statusLine` (`copilot help config`).
 
 **Phase 5: OpenCode, Amp, Codex, Gemini and Copilot hooks.**
 18. OpenCode 2.x slot and 1.x slot draw the line; checked against v2.5.1 and v1.19.6. OpenCode 1.x reads TUI plugins only from `tui.json`, so setup adds the plugin there too.

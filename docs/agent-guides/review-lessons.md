@@ -34,7 +34,7 @@ A refusal names the line that caused it, which may be in another package.
 
 - **Pass paths as data, never as command text.** An agent substitutes variables such as Gemini CLI's `${extensionPath}` into a hook's command without escaping them. Quotes don't make that safe: a path that holds a quote, `$(…)` or a backtick runs as code. Hand the path to the command through the environment or stdin instead.
 - **Write for every shell that the agent may use.** Claude Code on Windows runs a status line with Git Bash, or with PowerShell when Git Bash is missing. Gemini CLI runs a hook in bash, or in PowerShell on Windows. A word in single quotes followed by more words parses in bash but fails in PowerShell. cmd.exe still expands `%NAME%` inside double quotes. Check the command in each shell, with a test that runs the exact string the agent runs.
-- **Check the agent's own release, not its docs alone.** See "Check each agent's format against the agent" in [AGENTS.md](../../AGENTS.md#hard-rules).
+- **Check the agent's own release, not its docs alone.** See "Check each agent's format against the agent" in [Hard rules](../../CONTRIBUTING.md#hard-rules).
 
 ## A person's settings and secrets
 

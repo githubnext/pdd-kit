@@ -188,7 +188,7 @@ function remind(root: string, base: string) {
   }
   for (const workspace of packagesMissingFragments(changed.records)) {
     const folder = posix.join(workspace, "changelog.d");
-    console.log(`::warning title=Changelog::If users can notice this change, add ${printedPath(folder)}/<name>.md (see AGENTS.md, Changelog).`);
+    console.log(`::warning title=Changelog::If users can notice this change, add ${printedPath(folder)}/<name>.md (see CONTRIBUTING.md, Add a changelog entry).`);
   }
 }
 

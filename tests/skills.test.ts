@@ -1,22 +1,28 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   agentOnlyFrontmatterFields, brokenLinks, findings, frontmatterFields, headingAnchor, listSkills, matchingLines, parseSkillFrontmatter,
-  singleAgentTerms, skillFiles, skillsRoot, type Finding,
+  singleAgentTerms, skillFiles, skillsRoot, type Finding, type Skill,
 } from "./support/skills.ts";
+
+const repoRoot = fileURLToPath(new URL("..", import.meta.url));
+
+/** The skills for developing PDD Kit itself: agents read them in a checkout, and no release ships them. */
+const developmentSkills = () => listSkills(join(repoRoot, ".agents"));
 
 /** The workflow every agent gets: these skills are the core's doors, so each must be there. */
 const workflowSkills = ["create-plan-artifact", "pdd-kit-manual", "pdd-plan", "pdd-prove", "pdd-setup", "pdd-ship", "pdd-voice", "pl-research"];
 
-test("every skill's frontmatter follows the Agent Skills format, so every agent loads it", async () => {
-  const skills = await listSkills();
-  assert.ok(skills.length > 0, "apps/skills holds no skill");
+/** What in each skill's folder name, frontmatter or length breaks the Agent Skills format, naming files from `root`. */
+function formatProblems(skills: readonly Skill[], root: string): string[] {
   const problems: string[] = [];
   for (const { name, skillPath, frontmatter, body } of skills) {
-    const where = skillPath.slice(skillsRoot.length + 1);
+    const where = skillPath.slice(root.length + 1);
     const allowed = (key: string) => frontmatterFields.has(key) || (where.split(/[\\/]/)[0] === ".agent-only" && agentOnlyFrontmatterFields.has(key));
     for (const key of Object.keys(frontmatter)) if (!allowed(key)) problems.push(`${where}: unknown frontmatter field "${key}"`);
     if (frontmatter.name !== name) problems.push(`${where}: name "${String(frontmatter.name)}" isn't its folder's name "${name}"`);
@@ -34,7 +40,35 @@ test("every skill's frontmatter follows the Agent Skills format, so every agent 
     const lines = body.split("\n").length;
     if (lines > 500) problems.push(`${where}: ${lines} lines, over the 500 the format recommends; move detail into references/`);
   }
-  assert.deepEqual(problems, []);
+  return problems;
+}
+
+test("every skill's frontmatter follows the Agent Skills format, so every agent loads it", async () => {
+  const skills = await listSkills();
+  assert.ok(skills.length > 0, "apps/skills holds no skill");
+  assert.deepEqual(formatProblems(skills, skillsRoot), []);
+});
+
+test("every skill for developing PDD Kit follows the format, and its links reach a file and heading in the repository", async () => {
+  const skills = await developmentSkills();
+  assert.ok(skills.some(skill => skill.name === "pdd-kit-dev"), ".agents/skills has no pdd-kit-dev");
+  assert.deepEqual(formatProblems(skills, join(repoRoot, ".agents")), []);
+  const broken: string[] = [];
+  for (const { dir } of skills) {
+    for (const file of await skillFiles(dir)) if (file.endsWith(".md")) broken.push(...await brokenLinks(repoRoot, join(dir.slice(repoRoot.length), file)));
+  }
+  assert.deepEqual(broken, []);
+});
+
+test("Claude Code, which reads only .claude/skills, gets a link to each skill for developing PDD Kit", async () => {
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" });
+  // Git's index, not the file: a Windows checkout without symbolic links holds the link's target as text.
+  const links = git("ls-files", "-s", "-z", "--", ".claude/skills").split("\0").filter(Boolean).map(entry => {
+    const [, mode, blob, path] = /^(\d+) ([0-9a-f]+) \d\t([\s\S]+)$/.exec(entry)!;
+    return { path, mode, target: git("cat-file", "blob", blob!) };
+  });
+  const names = (await developmentSkills()).map(skill => skill.name);
+  assert.deepEqual(links, names.map(name => ({ path: `.claude/skills/${name}`, mode: "120000", target: `../../.agents/skills/${name}` })));
 });
 
 test("the workflow skills are all there", async () => {

@@ -34,12 +34,14 @@ pdd-kit/
 ├── research/               # Evidence and proof strategies for the same modules, starting at __research__.md
 ├── scripts/                # install.sh, install.ps1 and install.cmd, the release scripts, and build helpers
 ├── tests/                  # Tests that cover more than one package: manifests, skills, installers
-├── docs/agent-guides/      # The topic guides; AGENTS.md is their map
+├── docs/agent-guides/      # The topic guides; CONTRIBUTING.md links each one by task
 ├── adr/                    # Architecture decision records
 ├── .claude-plugin/marketplace.json   # Claude Code marketplace: apps/claude-code-plugin/.plugin-root
 ├── .github/plugin/marketplace.json   # Copilot CLI marketplace: apps/copilot/.plugin-root
 ├── .factory-plugin/marketplace.json  # Droid marketplace: apps/droid-plugin/.plugin-root
-└── .agents/plugins/marketplace.json  # Codex marketplace: apps/codex/.plugin-root
+├── .agents/plugins/marketplace.json  # Codex marketplace: apps/codex/.plugin-root
+├── .agents/skills/         # Skills for developing PDD Kit itself; no release ships them
+└── .claude/skills/         # A link to each of them, for Claude Code
 ```
 
 ## Skill copies in plugins

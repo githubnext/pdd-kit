@@ -47,6 +47,15 @@ test("PDD Kit's proofs of itself stay out of a release archive, and the Lean fil
   assert.ok(!proof(kept[0]!), "PddKitAudit.lean doesn't count as one");
 });
 
+test("the skills for developing PDD Kit stay out of a release archive, and Codex's marketplace beside them ships", () => {
+  const listed = (...pathspecs: string[]) => execFileSync("git", ["ls-files", "-z", "--", ...pathspecs], { cwd: repo, encoding: "utf8" }).split("\0").filter(Boolean);
+  const development = (file: string) => file.startsWith(".agents/skills/") || file.startsWith(".claude/");
+  assert.ok(listed().some(development), "the development skills are tracked, so the check has something to check");
+  const shippedFiles = listed(...archivePathspecs);
+  assert.deepEqual(shippedFiles.filter(development), []);
+  assert.ok(shippedFiles.includes(".agents/plugins/marketplace.json"));
+});
+
 test("the tool set's build scripts stay out of a release archive: only CI runs them", () => {
   const shippedFiles = execFileSync("git", ["ls-files", "-z", "--", ...archivePathspecs], { cwd: repo, encoding: "utf8" }).split("\0");
   const tools = execFileSync("git", ["ls-files", "-z", "--", "scripts/tools"], { cwd: repo, encoding: "utf8" }).split("\0").filter(file => file !== "");

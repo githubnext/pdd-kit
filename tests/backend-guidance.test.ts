@@ -36,7 +36,7 @@ test("C# setup reserves #if PAL for ghost declarations Release need not resolve,
   assert.equal(pulseCsharp.setup.layout.specModule, "<project>/PalSpecs.cs");
 });
 
-/** The rule every backend skill states, in the words AGENTS.md uses for code. */
+/** The rule every backend skill states, as the hard rules in CONTRIBUTING.md do for code. */
 const rule = /supports is checked against the installed tool: run it on a small probe, or read its source; never docs, memory or a list/;
 
 test("what Verus supports is checked against the installed verifier, by a probe or its source, never docs, memory or a list", async () => {

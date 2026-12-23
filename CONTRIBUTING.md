@@ -57,6 +57,12 @@ npm run ensure --workspace @githubnext/pdd-kit-natives # prints "PDD Kit's nativ
 
 Keep PDD Kit's version at `0.0.0` in the checkout. Run `node scripts/release-version.mjs` to check it. Only the [release workflow](docs/agent-guides/releasing.md) sets the version in the archives, from a tag such as `0.0.1`.
 
+## Work with a coding agent
+
+The repository has a skill for coding agents, [`pdd-kit-dev`](.agents/skills/pdd-kit-dev/SKILL.md). It takes a change from the first test to the pull request, and uses this checkout's own PDD Kit to plan and prove it. To use it, start your agent in the checkout and ask it to use the `pdd-kit-dev` skill.
+
+Most agents find the skill in `.agents/skills/`. Claude Code finds it through a symbolic link in `.claude/skills/`. If your agent doesn't list the skill, ask it to read `.agents/skills/pdd-kit-dev/SKILL.md`. That can happen on Windows, where Git writes the link as a text file unless symbolic links are turned on.
+
 ## Run the tests
 
 Run the same checks as continuous integration (CI):
@@ -111,6 +117,20 @@ The skills are in `apps/skills/core/`, and each agent's integration is in `apps/
 
 For every folder, see the [repository map](docs/agent-guides/project-and-development.md#repository-map). For how the parts work together, see [Architecture](docs/agent-guides/architecture.md).
 
+## Hard rules
+
+Every change to the code or the skills follows these rules:
+
+- **One core, thin adapters.** Put shared behavior in `packages/core` and skills in `apps/skills/core`. Keep agent names and tool versions out of shared skills.
+- **Keep TLA+ models beside their source.** Put each unit's modules, configurations and `crosscheck/` in `<Module>.model/` at the nearest common source owner.
+- **Check each agent's format against the agent.** Verify manifests, hooks, and settings against a released version.
+- **Check language support** with the pinned tool or its exact source, not documentation, memory, or lists.
+- **In `supports()`, run the tool on existing files only.** Report errors. Reject code the tool translates incorrectly.
+- **Keep [pins](docs/agent-guides/core.md#pins-live-in-code-only) in code.** Install the exact version. If installation fails, stop. Report the tool, version, error, and download hosts.
+- **Start programs by absolute path** through [program-launch.ts](packages/core/src/program-launch.ts).
+- **Isolate tests.** Use temporary directories for `HOME`, `PDD_KIT_TOOLS_HOME`, and agent settings.
+- **Leave out AI attribution** in commits, tags, release notes, and pull requests.
+
 ## Common tasks
 
 Find your task in this table:
@@ -136,7 +156,7 @@ npm test
 
 Commit the plugins' copies with the skill. `npm test` fails while a copy differs from its skill.
 
-Every change also follows the hard rules in [AGENTS.md](AGENTS.md).
+Every change also follows the [hard rules](#hard-rules).
 
 ### Run mutation testing in CI
 
