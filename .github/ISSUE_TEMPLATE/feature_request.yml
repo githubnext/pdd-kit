@@ -1,6 +1,6 @@
 name: Feature request
 description: Suggest a new capability, an agent integration, or a change to a skill or a proof backend.
-labels: [enhancement]
+labels: [enhancement, needs-triage]
 body:
   - type: markdown
     attributes:

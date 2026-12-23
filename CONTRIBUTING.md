@@ -11,6 +11,29 @@ This guide is for developers who change PDD Kit's code, skills or docs. It shows
 - **A bug fix or a small docs change:** open a pull request.
 - **A new feature or agent integration, or a change in how a skill or proof backend behaves:** open an [issue](https://github.com/githubnext/pdd-kit/issues) first. Agree on the approach before you write code.
 
+## Who can do what
+
+You don't need write access to contribute. In this table, maintainers are the people who have write access to the repository:
+
+| Action | Who can do it |
+| --- | --- |
+| Open an issue, or comment on one | Anyone with a GitHub account |
+| Open a pull request from a fork, or review one | Anyone with a GitHub account |
+| Approve the CI run of a first-time contributor's pull request | Maintainers |
+| Add or remove a label by hand | Maintainers |
+| Merge a pull request | Maintainers |
+
+The issue forms label each new issue for you, with `needs-triage` and either `bug` or `enhancement`. If a label is wrong or missing, say so in a comment, and a maintainer can change it.
+
+These labels show where an issue stands:
+
+| Label | What it means |
+| --- | --- |
+| `needs-triage` | A maintainer hasn't reviewed the issue yet. The maintainer who reviews it removes the label. |
+| `needs-info` | The issue needs more detail from its author before work can start. |
+| `help wanted` | Maintainers would welcome a pull request. |
+| `good first issue` | The issue suits someone new to the code. |
+
 ## Prepare a checkout
 
 You need these tools:
@@ -202,7 +225,8 @@ For external contributions, credit the author inside the parentheses after the p
 
 1. Keep it to one change, with tests for each behavior that it adds or fixes and a [changelog entry](#add-a-changelog-entry) if the behavior ships.
 1. Write the title in [Conventional Commits](https://www.conventionalcommits.org) form, for example `fix(install): keep an existing PATH entry`.
-1. Complete the pull request template: what changed, why, and how you tested it.
+1. Push your branch. If you don't have write access, first run `gh repo fork --remote` in your checkout. It creates your fork as the remote `origin` and renames this repository's remote to `upstream`.
+1. Open the pull request against `main`, and complete the pull request template: what changed, why, and how you tested it.
 1. Make sure that every required check passes, and resolve each review thread.
 
 A maintainer reviews the pull request and adds it to the merge queue, for example with `gh pr merge --auto --squash --match-head-commit SHA`. The queue merges each pull request onto the newest `main`, together with the others ahead of it, and runs the required checks on that result. It squash-merges the pull request only when they pass, so two changes that pass on their own but break together never reach `main`.
