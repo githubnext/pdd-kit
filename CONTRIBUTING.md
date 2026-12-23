@@ -223,7 +223,8 @@ For external contributions, credit the author inside the parentheses after the p
 
 ## Open a pull request
 
-1. Keep it to one change, with tests for each behavior that it adds or fixes and a [changelog entry](#add-a-changelog-entry) if the behavior ships.
+1. Keep it to one change, with tests for each behavior that it adds or fixes and a [changelog entry](#add-a-changelog-entry) if the behavior ships. For a bug fix, include a test that fails on `main` and passes with your change.
+1. Read [Lessons from code review](docs/agent-guides/review-lessons.md), and check your change against it. It lists the mistakes that reviewers have caught more than once.
 1. Write the title in [Conventional Commits](https://www.conventionalcommits.org) form, for example `fix(install): keep an existing PATH entry`.
 1. Push your branch. If you don't have write access, first run `gh repo fork --remote` in your checkout. It creates your fork as the remote `origin` and renames this repository's remote to `upstream`.
 1. Open the pull request against `main`, and complete the pull request template: what changed, why, and how you tested it.

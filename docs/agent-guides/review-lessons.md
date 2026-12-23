@@ -1,6 +1,6 @@
 # Lessons from code review
 
-This guide is for coding agents and maintainers. It lists mistakes that reviewers have caught more than once, so a change avoids them before it is pushed. Each lesson says what to do, why, and how to check it. When a review finds a new kind of mistake that could happen again, add it here in the same change.
+This guide is for contributors, coding agents and maintainers. It lists mistakes that reviewers have caught more than once, so a change avoids them before it is pushed. Each lesson says what to do, why, and how to check it. When a review finds a new kind of mistake that could happen again, add it here in the same change.
 
 ## Before you push
 
