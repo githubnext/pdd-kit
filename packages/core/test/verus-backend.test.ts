@@ -734,8 +734,34 @@ test("setup installs the pinned Verus and the Rust channel it names, which nothi
     assert.deepEqual(verus.ci.install.map(step => step.run), verus.setup.install);
     const ready = verus.setup.ready;
     assert.equal(ready.cwd, undefined, "from the project root, wherever its crates are");
-    assert.match(ready.argv[2]!, /for manifest in \$\("\$git" ls-files 'Cargo\.toml' '\*\/Cargo\.toml' 2>\/dev\/null\); do\n {2}system_run grep -q '\^\\\[package\\\.metadata\\\.verus\\\]' "\$manifest" \|\| continue\n {2}found=1\ndone/, "every crate set up for Verus counts, and none runs");
+    assert.match(ready.argv[2]!, /"\$git" ls-files -z -- 'Cargo\.toml' '\*\/Cargo\.toml' [^\n]*\nwhile IFS= read -r manifest; do\n[^\n]*\n {2}system_run grep -q -e '\^\\\[package\\\.metadata\\\.verus\\\]' -- "\$manifest" \|\| continue\n {2}found=1\ndone/, "every crate set up for Verus counts, and none runs");
     assert.match(ready.argv[2]!, /no crate sets \[package\.metadata\.verus\] yet: run pdd-kit tool verus scaffold --crate <dir>/);
+});
+
+test("the ready check finds a crate set up for Verus whatever characters its path has", { skip: posixLayouts.skip }, async t => {
+    const root = temporary("pdd-kit-verus-ready-paths-");
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const tools = join(root, "tools");
+    const bundle = join(tools, "verus", verusRelease.version, ".verus", here);
+    await mkdir(bundle, { recursive: true });
+    await writeFile(join(bundle, "verus"), "#!/bin/sh\n", { mode: 0o755 });
+    await writeFile(join(bundle, "version.json"), `{ "commit": "${verusRelease.commit}" }\n`);
+    const ready = async (name: string, folder: string, manifest: string) => {
+        const dir = join(root, name);
+        await mkdir(join(dir, folder), { recursive: true });
+        await writeFile(join(dir, folder, "Cargo.toml"), manifest);
+        execFileSync("git", ["init", "-q"], { cwd: dir });
+        execFileSync("git", ["add", "-A"], { cwd: dir });
+        const [sh, ...args] = shArgv(verus.setup.ready.argv, dir);
+        return spawnSync(sh!, args, { cwd: dir, encoding: "utf8", env: { ...process.env, PDD_KIT_TOOLS_HOME: tools } });
+    };
+    for (const [at, folder] of ["crate", "my crate", "cálculo", "crate [v2]*"].entries()) {
+        const ran = await ready(`set-up-${at}`, folder, "[package.metadata.verus]\nverify = true\n");
+        assert.equal(ran.status, 0, `${folder}: ${ran.stderr}`);
+        const plain = await ready(`plain-${at}`, folder, "[package]\n");
+        assert.equal(plain.status, 1, folder);
+        assert.match(plain.stderr, /no crate sets \[package\.metadata\.verus\] yet/);
+    }
 });
 
 test("proofs live in place: a unit's contract is on its own function, the crate holds one spec module, each assumption carries its TRUSTED comment where it is written, and the proof-oriented tests are the crate's own tests", () => {

@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
-import { chmod, cp, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -1862,6 +1862,45 @@ test("a unit's Lean files are named as lsc names them, after the first //@ lean-
             fails("lean_unit src/renamed.def.lean", /^src\/named\.ts can't be read/m, "nor is a .def.lean's source then not found");
             await chmod(join(dir, "src", "named.ts"), 0o644);
         }
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test("the ready check builds every Lake package beside a package.json, whatever characters its path has, and fails when one doesn't build or git can't list them", { skip: skipWithoutShell }, async () => {
+    const dir = temporary("pdd-kit-ready-packages-");
+    try {
+        // A stand-in lake that names the folder of each build, and fails in one that holds a file named broken.
+        const elan = await fakeElanHome("#!/bin/sh\n[ \"$1\" = build ] || exit 0\necho \"built $(basename \"$PWD\")\"\n[ ! -e broken ]\n");
+        const script = ls.setup.ready.argv[2]!.replace(pinnedLscLines.join("\n"), () => "lsc() { :; }");
+        assert.notEqual(script, ls.setup.ready.argv[2], "a stand-in for lsc");
+        const ready = async (folders: string[], broken?: string, env: NodeJS.ProcessEnv = {}) => {
+            const project = await realpath(await mkdtemp(join(dir, "project-")));
+            for (const folder of folders) {
+                await mkdir(join(project, folder), { recursive: true });
+                for (const [name, text] of [["package.json", "{}\n"], ["lakefile.lean", ""], ["lean-toolchain", "leanprover/lean4:v4.34.0\n"], ...folder === broken ? [["broken", ""]] : []]) await writeFile(join(project, folder, name!), text!);
+            }
+            execFileSync("git", ["init", "-q"], { cwd: project });
+            execFileSync("git", ["add", "-A"], { cwd: project });
+            const ran = spawnSync(posixSh, ["-c", script], { cwd: project, encoding: "utf8", env: { ...process.env, ELAN_HOME: elan, ...env } });
+            return { code: ran.status, built: ran.stdout.split("\n").filter(line => line.startsWith("built ")).sort(), out: `${ran.stdout}${ran.stderr}` };
+        };
+        for (const folder of ["App", "My App", "Aplicación", "App [v2]*"]) {
+            const alone = await ready([folder]);
+            assert.equal(alone.code, 0, `${folder}: ${alone.out}`);
+            assert.deepEqual(alone.built, [`built ${folder}`]);
+            const second = await ready(["First", folder], folder);
+            assert.notEqual(second.code, 0, `${folder} doesn't build, and the check passed: ${second.out}`);
+        }
+        const split = await ready(["First", "My\nApp"], "My\nApp");
+        assert.notEqual(split.code, 0, split.out);
+        assert.match(split.out, /has a line break in its name/);
+        const none = await ready([]);
+        assert.equal(none.code, 1, none.out);
+        assert.match(none.out, /no Lake package beside a package\.json yet/);
+        const blind = await ready(["App"], undefined, { GIT_DIR: join(dir, "no-such-git") });
+        assert.notEqual(blind.code, 0, blind.out);
+        assert.match(blind.out, /git can't list the lakefiles it tracks/);
     } finally {
         await rm(dir, { recursive: true, force: true });
     }

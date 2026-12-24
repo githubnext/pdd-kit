@@ -330,10 +330,15 @@ const verusReady: Command = { argv: ["sh", "-c", [
   'case "$(system_run uname -s)" in MINGW* | MSYS*) git=; for program in /ucrt64/bin/git /clangarm64/bin/git /mingw64/bin/git /mingw32/bin/git /cmd/git; do if [ -x "$program" ]; then git="$program"; break; fi; done ;; *) git="$(system_program git)" || git= ;; esac',
   `[ -n "$git" ] || { echo "there is no git in the system's folders, so no crate set up for Verus could be listed" >&2; exit 1; }`,
   "found=0",
-  "for manifest in $(\"$git\" ls-files 'Cargo.toml' '*/Cargo.toml' 2>/dev/null); do",
-  "  system_run grep -q '^\\[package\\.metadata\\.verus\\]' \"$manifest\" || continue",
+  // git's names NUL-separated, so none is quoted, then one a line, so each path stays whole.
+  "manifests=\"$(\"$git\" ls-files -z -- 'Cargo.toml' '*/Cargo.toml' 2>/dev/null | system_run tr '\\000' '\\n')\"",
+  "while IFS= read -r manifest; do",
+  "  [ -n \"$manifest\" ] || continue",
+  "  system_run grep -q -e '^\\[package\\.metadata\\.verus\\]' -- \"$manifest\" || continue",
   "  found=1",
-  "done",
+  "done <<EOF",
+  "$manifests",
+  "EOF",
   "[ \"$found\" = 1 ] || { echo \"no crate sets [package.metadata.verus] yet: run pdd-kit tool verus scaffold --crate <dir>\" >&2; exit 1; }",
 ].join("\n")] };
 

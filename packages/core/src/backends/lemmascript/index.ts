@@ -191,12 +191,16 @@ const ready: Command = {
     `printf '%s' ${shellQuote(smoke)} > "$w/smoke.ts"`,
     'lsc gen --backend=lean "$w/smoke.ts"',
     "found=0",
-    `for lakefile in $(git ls-files 'lakefile.lean' '*/lakefile.lean' 'lakefile.toml' '*/lakefile.toml' 2>/dev/null); do`,
+    // git's names NUL-separated, so none is quoted, then one a line, so each path stays whole.
+    `git ls-files -z -- 'lakefile.lean' '*/lakefile.lean' 'lakefile.toml' '*/lakefile.toml' > "$w/z" || { echo "git can't list the lakefiles it tracks, so which Lake packages there are is unknown" >&2; exit 1; }`,
+    `tr -d '\\n' < "$w/z" | cmp -s - "$w/z" || { echo "a folder with a lakefile has a line break in its name, which this check can't read as one name: rename it" >&2; exit 1; }`,
+    `tr '\\000' '\\n' < "$w/z" > "$w/lakefiles"`,
+    "while IFS= read -r lakefile <&3; do",
     '  pkg="$(dirname "$lakefile")"',
     `  [ -e "$pkg/package.json" ] || [ "$pkg" = ${legacyPackage} ] || continue`,
     "  found=1",
     `  (${['cd "$pkg"', ...pinnedLeanPackageLines(), '"$LAKE" build'].join("\n")}\n  )`,
-    "done",
+    'done 3< "$w/lakefiles"',
     `[ "$found" = 1 ] || { echo "no Lake package beside a package.json yet: setup writes lakefile.lean and lean-toolchain there" >&2; exit 1; }`,
   ].join("\n")],
 };
