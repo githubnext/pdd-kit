@@ -35,6 +35,12 @@ updates:
       # Verus pin (verusRelease in packages/core/src/backends/verus/release.ts): Verus verifies the kernel with that vstd.
       - dependency-name: vstd
 
+  # The Rust that CI and the release build with.
+  - package-ecosystem: rust-toolchain
+    directory: /.github/rust
+    schedule:
+      interval: weekly
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

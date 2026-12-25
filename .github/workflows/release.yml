@@ -26,6 +26,9 @@ on:
       - "!**/*.test.ts"
       - .github/workflows/release.yml
       - .github/scripts/check-node.mjs
+      - .github/scripts/install-rust.sh
+      - .github/scripts/install-zig.sh
+      - .github/rust/**
       - packages/core/bin/load-typescript.mjs
       - scripts/release-*.mjs
       - scripts/install.*
@@ -47,6 +50,8 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      # Reads whether CI passed on the tagged commit.
+      actions: read
     outputs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
@@ -60,6 +65,21 @@ jobs:
         run: |
           echo "::error::Run this workflow by hand on a branch. A tag publishes when it is pushed, and its installs check the attestation only that push makes."
           exit 1
+
+      # Pull requests merge without a run on the combined result, so main's own run is the first to test it.
+      - name: Refuse a tag on a commit that CI hasn't passed on main
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit="$(git rev-parse HEAD)"
+          for workflow in test.yml codeql.yml; do
+            passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$commit&branch=main&status=success" --jq '[.workflow_runs[] | select(.event != "pull_request")] | length')"
+            if [ "$passed" = 0 ]; then
+              echo "::error::$workflow has no passing run for $commit on main, so nothing was released. Wait for the run or re-run its failed jobs, then re-run this workflow. If a newer push replaced the run, release a later commit that passed."
+              exit 1
+            fi
+          done
 
       - name: Check the checkout's 0.0.0 versions and the release tag
         id: version
@@ -178,8 +198,7 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          rustup toolchain install stable --profile minimal --no-self-update
-          rustup default stable
+          bash .github/scripts/install-rust.sh
           rustup target add "$TARGET"
           echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
 

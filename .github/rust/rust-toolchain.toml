@@ -1,0 +1,5 @@
+# The Rust that CI and the release build the native module with. Dependabot proposes each new version in a pull request,
+# whose checks build every release platform. rustup doesn't apply this file to anyone's checkout: it reads one only from
+# the folder a command runs in and the folders above it.
+[toolchain]
+channel = "1.101.0"

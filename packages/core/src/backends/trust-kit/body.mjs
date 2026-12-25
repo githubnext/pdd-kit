@@ -4862,15 +4862,15 @@ const targetsOf = (archives) => targets.filter(([target]) => Object.hasOwn(archi
  * the pinned one: they pick the archive from `$system` (system.ts's systemLine: `uname`, and on Linux its C library), and
  * a machine with none stops before anything is downloaded, naming the targets there are archives for; they fetch it
  * from `release` with the system's own curl (`system_program`, and Windows' own curl under Git for Windows), reading no
- * curl configuration file (`--disable`, which curl takes only as its first argument), over https, and
- * compare its SHA-256 with the pin before anything else reads it. They expect `$work`, a folder of the script's own.
+ * curl configuration file (`--disable`, which curl takes only as its first argument), over https, trying again after a
+ * short network failure, and compare its SHA-256 with the pin before anything else reads it. They expect `$work`, a folder of the script's own.
  */
 function checkedDownload(what, release, archives) {
     const rows = targetsOf(archives).map(([target, patterns]) => `${patterns}) archive=${archives[target].file} pinned=${archives[target].sha256} ;;`);
     return [
         `case "$system" in ${rows.join(" ")} *) echo "${what} has no build for this machine ($system), so nothing was installed: pdd-kit installs it on ${Object.keys(archives).join(", ")}" >&2; exit 1 ;; esac`,
         `case "$system" in MINGW* | MSYS*) curl="$(system_run cygpath -u -S)/curl.exe" ;; *) curl="$(system_program curl)" || { echo "there is no curl in the system's folders, so nothing was installed" >&2; exit 1; } ;; esac`,
-        `"$curl" --disable --proto '=https' --tlsv1.2 -sSfL -o "$work/$archive" "${release}/$archive"`,
+        `"$curl" --disable --proto '=https' --tlsv1.2 --connect-timeout 30 --retry 3 --retry-connrefused -sSfL -o "$work/$archive" "${release}/$archive"`,
         'sum="$(system_run sha256sum "$work/$archive" 2>/dev/null || system_run shasum -a 256 "$work/$archive")"',
         `[ "\${sum%% *}" = "$pinned" ] || { echo "$archive has SHA-256 \${sum%% *}, not the $pinned pdd-kit pins, so nothing was installed" >&2; exit 1; }`,
     ];
