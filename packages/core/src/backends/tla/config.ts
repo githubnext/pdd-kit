@@ -65,7 +65,7 @@ export function tlcConfig(model: TlcModel): string {
   if (problems.length) throw new Error(`The model can't be checked as written: ${problems.join("; ")}.`);
   const constants = Object.entries(model.constants ?? {});
   return [
-    ...model.fairness?.trim() ? [`\\* Fairness the temporal properties rest on: ${model.fairness.trim()}`] : [],
+    ...model.fairness?.trim() ? `Fairness the temporal properties rest on: ${model.fairness.trim()}`.split(/\r\n?|\n/).map(line => `\\* ${line}`.trimEnd()) : [],
     ...constants.length ? ["CONSTANTS", ...constants.map(([name, value]) => `    ${name} = ${value.trim()}`)] : [],
     ...model.specification?.trim() ? [`SPECIFICATION ${model.specification.trim()}`] : [`INIT ${model.init!.trim()}`, `NEXT ${model.next!.trim()}`],
     ...listed("CONSTRAINTS", model.constraints),
