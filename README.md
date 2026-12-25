@@ -41,7 +41,7 @@ On Windows, run in PowerShell:
 irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1 | iex
 ```
 
-The installer adds PDD Kit to each supported agent it finds, and tells you which ones to restart. You don't need a compiler, a GitHub account or administrator rights.
+The installer adds PDD Kit to each supported agent in your system.
 
 For the full requirements, or to choose agents, preview the changes, update or uninstall, see [Install PDD Kit](docs/getting-started/installation.md).
 
