@@ -104,6 +104,12 @@ test("TLC's output reads as pass only when it explored every state: a counterexa
     assert.equal(initial.violation, "invariant NeverInc is violated by an initial state");
     assert.deepEqual(initial.steps, [{ index: 1, action: "Initial predicate", variables: { x: "0" } }]);
 
+    // TLC words a property the initial state violates, such as the Init of a specification it should refine, the same way.
+    const property = parseTlcOutput((await output("initial-state")).replace("Invariant NeverInc", "Property Init"), { exitCode: 13 });
+    assert.ok(property.kind === "counterexample", describeTlcOutcome(property));
+    assert.equal(property.violation, "property Init is violated by an initial state");
+    assert.deepEqual(property.steps, initial.steps);
+
     const deadlock = parseTlcOutput(await output("deadlock"));
     assert.ok(deadlock.kind === "counterexample");
     assert.equal(deadlock.violation, "a deadlock is reached");
@@ -447,7 +453,7 @@ test("runTlc gives each TLC run, even two side by side, an empty java.io.tmpdir 
     assert.deepEqual(folders.filter(folder => existsSync(folder)), [], "and each is gone after its run");
 });
 
-const counter = "---- MODULE Counter ----\nEXTENDS Naturals, TLC\nCONSTANT Max\nVARIABLE x\nInit == x = 0\nNext == x < Max /\\ x' = x + 1\nSpec == Init /\\ [][Next]_x /\\ WF_x(Next)\nBounded == x <= Max\nSmall == x < 2\nReaches == <>(x = Max)\n====\n";
+const counter = "---- MODULE Counter ----\nEXTENDS Naturals, TLC\nCONSTANT Max\nVARIABLE x\nInit == x = 0\nNext == x < Max /\\ x' = x + 1\nSpec == Init /\\ [][Next]_x /\\ WF_x(Next)\nBounded == x <= Max\nSmall == x < 2\nStartsAtOne == x = 1\nReaches == <>(x = Max)\n====\n";
 
 test("real TLC: a tiny spec passes, a violated invariant gives its trace, and a simulation or a depth bound is unchecked", { timeout: 900_000 }, async t => {
     const tools = await realTlaTools(t);
@@ -459,6 +465,7 @@ test("real TLC: a tiny spec passes, a violated invariant gives its trace, and a 
         pass: { specification: "Spec", constants: { Max: "3" }, invariants: ["Bounded"], properties: ["Reaches"], checkDeadlock: false, fairness: "WF_x(Next)" },
         violated: { specification: "Spec", constants: { Max: "3" }, invariants: ["Small"], checkDeadlock: false, fairness: "none" },
         safety: { specification: "Spec", constants: { Max: "3" }, invariants: ["Bounded"], checkDeadlock: false, fairness: "none" },
+        initial: { specification: "Spec", constants: { Max: "3" }, properties: ["StartsAtOne"], checkDeadlock: false, fairness: "none" },
     } satisfies Record<string, TlcModel>;
     for (const [name, model] of Object.entries(configs)) await writeFile(join(dir, `${name}.cfg`), tlcConfig(model));
     const jar = tlaJar(tools);
@@ -471,6 +478,10 @@ test("real TLC: a tiny spec passes, a violated invariant gives its trace, and a 
     assert.ok(violated.kind === "counterexample", JSON.stringify(violated));
     assert.equal(violated.violation, "invariant Small is violated");
     assert.deepEqual(violated.steps.map(step => step.variables.x), ["0", "1", "2"]);
+    const initial = await run("initial.cfg");
+    assert.ok(initial.kind === "counterexample", JSON.stringify(initial));
+    assert.equal(initial.violation, "property StartsAtOne is violated by an initial state");
+    assert.deepEqual(initial.steps.map(step => step.variables.x), ["0"]);
     assert.equal(kind(await run("pass.cfg", ["-simulate", "num=5", "-depth", "3"])), "unchecked");
     assert.equal(kind(await run("safety.cfg", ["-dfid", "2"])), "unchecked");
     assert.equal(kind(await run("pass.cfg", ["-dfid", "2"])), "error", "TLC refuses to check liveness in a depth-bounded search, and that is no pass either");

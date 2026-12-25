@@ -28,9 +28,9 @@ export type TlcOutcome =
 
 const finalStatistics = /^(\d+) states generated, (\d+) distinct states found, (\d+) states left on queue\.$/;
 const lastStatistics = (lines: readonly string[]) => lines.map(line => finalStatistics.exec(line)).filter(match => match !== null).at(-1);
-const initialViolation = /^Error: Invariant (.+) is violated by the initial state:$/;
+const initialViolation = /^Error: (Invariant|Property) (.+) is violated by the initial state:$/;
 const violations: readonly [RegExp, (match: RegExpExecArray) => string][] = [
-  [initialViolation, match => `invariant ${match[1]} is violated by an initial state`],
+  [initialViolation, match => `${match[1]!.toLowerCase()} ${match[2]} is violated by an initial state`],
   [/^Error: Invariant (.+) is violated\.$/, match => `invariant ${match[1]} is violated`],
   [/^Error: Action property (.+) is violated\.$/, match => `action property ${match[1]} is violated`],
   [/^Error: Temporal properties were violated\.$/, () => "temporal properties are violated"],
@@ -62,7 +62,7 @@ function variablesOf(lines: readonly string[]): Record<string, string> {
   return variables;
 }
 
-/** The state TLC printed right after saying an initial state violates an invariant, which it gives with no `State 1:` header. */
+/** The state TLC printed right after saying an initial state violates an invariant or a property, which it gives with no `State 1:` header. */
 function initialStateOf(lines: readonly string[], start: number): TlcStep[] {
   const block: string[] = [];
   for (let index = start + 1; index < lines.length && lines[index] !== ""; index++) block.push(lines[index]!);
