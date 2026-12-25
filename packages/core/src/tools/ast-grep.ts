@@ -1,6 +1,6 @@
 import { Type, type Static } from "typebox";
 import { access, realpath } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { loadNativeBinding as loadNativeModule } from "@githubnext/pdd-kit-natives/binding";
@@ -9,6 +9,7 @@ import { resolveProjectRoot } from "../project-root.ts";
 import { limitLine, maxSkip, validSkip } from "./ast-grep-paging.ts";
 import { blankedBytes, byteSpan, byteWindow } from "./byte-rules.ts";
 import { printedPath } from "../workflows/lib/printed-path.ts";
+import { pathFrom, realPathAsStored, repositoryPath } from "../workflows/lib/repository-paths.ts";
 
 export { compareBytes } from "./byte-rules.ts";
 export const DEFAULT_AST_LIMIT = 50;
@@ -361,6 +362,31 @@ interface ResolvedAstScope {
   searchPath: string;
 }
 
+const isStateDirectory = (projectRelative: string): boolean =>
+  projectRelative === ".pdd-kit" || projectRelative.startsWith(".pdd-kit/");
+
+function isProjectStatePath(projectRoot: string, absolute: string, target: string): boolean {
+  if (isStateDirectory(pathFrom(projectRoot, absolute))) return true;
+  const real = repositoryPath(projectRoot, target);
+  if (real !== undefined) return isStateDirectory(real);
+  let ancestor = target;
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      realPathAsStored(ancestor);
+      const base = repositoryPath(projectRoot, ancestor);
+      if (base === undefined) return false;
+      const combined = tail.length === 0 ? base : base === "." ? tail.join("/") : `${base}/${tail.join("/")}`;
+      return isStateDirectory(combined);
+    } catch {
+      const parent = dirname(ancestor);
+      if (parent === ancestor) return false;
+      tail.unshift(basename(ancestor));
+      ancestor = parent;
+    }
+  }
+}
+
 async function validateAndResolvePaths(paths: string[], cwd: string): Promise<ResolvedAstScope> {
   if (!Array.isArray(paths) || paths.length === 0) {
     throw new ToolError("ast_grep paths must contain at least one path");
@@ -376,19 +402,18 @@ async function validateAndResolvePaths(paths: string[], cwd: string): Promise<Re
     const absolute = isAbsolute(path) ? path : resolve(cwd, path);
     scopePaths.push(path);
 
-    const projectRelative = relative(projectRoot, absolute).replace(/\\/g, "/");
-    if (projectRelative === ".pdd-kit" || projectRelative.startsWith(".pdd-kit/")) {
+    const target = hasGlob(path) ? globBase(absolute) : absolute;
+    if (isProjectStatePath(projectRoot, absolute, target)) {
       throw new ToolError("ast_grep does not search project state directories.");
     }
     if (hasGlob(path)) {
-      const base = globBase(absolute);
-      if (!(await pathExists(base))) {
+      if (!(await pathExists(target))) {
         missing.push(path);
         continue;
       }
       resolved.push(normalizeForNative(absolute));
     } else {
-      if (!(await pathExists(absolute))) {
+      if (!(await pathExists(target))) {
         missing.push(path);
         continue;
       }

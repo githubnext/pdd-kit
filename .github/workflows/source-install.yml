@@ -64,7 +64,8 @@ jobs:
       - name: Check Node.js against engines
         run: node .github/scripts/check-node.mjs
 
-      # rustup comes preinstalled on GitHub-hosted runners; the native build takes its stable toolchain.
+      # rustup comes preinstalled on GitHub-hosted runners; the native build takes its stable
+      # toolchain, as a contributor's does, so the nightly run shows a new Rust that breaks it.
       - name: Set Rust's default toolchain
         run: rustup default stable
 

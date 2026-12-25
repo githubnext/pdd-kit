@@ -37,7 +37,7 @@ tree-sitter-astro = { version = "0.1.1", package = "tree-sitter-astro-next" }
 tree-sitter-bash = "0.25"
 tree-sitter-c = "0.24"
 tree-sitter-clojure = { version = "0.2.9", package = "tree-sitter-clojure-orchard" }
-tree-sitter-c-sharp = "0.24"
+tree-sitter-c-sharp = "0.25"
 tree-sitter-cmake = "0.7.6"
 tree-sitter-cpp = "0.23"
 tree-sitter-css = "0.25"

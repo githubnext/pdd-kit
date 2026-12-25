@@ -6,8 +6,8 @@ name: dependency review
 
 on:
   pull_request:
-  # A required check, so the merge queue needs it on each group it tests. The action reads the group's base and head from
-  # the merge_group event.
+  # For a merge queue, if one is turned on: this is a required check. The action reads the group's base and head from the
+  # merge_group event.
   merge_group:
 
 concurrency:

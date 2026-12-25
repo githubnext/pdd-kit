@@ -60,7 +60,7 @@ export function rustupInstallLines(needs: "rustup" | "cargo", defaultToolchain: 
     // The address goes to curl on its standard input, as its configuration, quoted as curl's configuration quotes a value,
     // so no program's arguments ever hold any part of it.
     `url="$(printf '%s' "$root/archive/$version/$triple/rustup-init$exe$query" | system_run sed -e 's/[\\\\"]/\\\\&/g')"`,
-    `printf 'url = "%s"\\n' "$url" | "$curl" --disable --config - --proto '=https,file' --tlsv1.2 -sSfL -o "$init"`,
+    `printf 'url = "%s"\\n' "$url" | "$curl" --disable --config - --proto '=https,file' --tlsv1.2 --connect-timeout 30 --retry 3 --retry-connrefused -sSfL -o "$init"`,
     'sum="$(system_run sha256sum "$init" 2>/dev/null || system_run shasum -a 256 "$init")"',
     `[ "\${sum%% *}" = "$pinned" ] || { echo "rustup-init $version for $triple has SHA-256 \${sum%% *}, not the $pinned pdd-kit pins, so it didn't run" >&2; exit 1; }`,
     'system_run chmod +x "$init"',

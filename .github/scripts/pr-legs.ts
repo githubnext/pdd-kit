@@ -6,7 +6,7 @@ import { declaresGlobally, provesEverything, readUnitTimes, runnerPlan, runnerSe
 
 /**
  * A pull request runs some of test.yml's costlier legs only when its change can reach what they test. A push to main,
- * the merge queue, the nightly run and a run by hand run every leg, and so does a pull request whose change the plan
+ * the nightly run and a run by hand run every leg, and so does a pull request whose change the plan
  * can't read: a listing git couldn't give, a deleted file, a change to CI or the dependencies.
  */
 
