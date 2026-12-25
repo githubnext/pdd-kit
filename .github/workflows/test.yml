@@ -416,7 +416,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/zig"
           printf '%s\n' \
             'ziglang==0.15.2 --hash=sha256:806316453d1ede7174ed3fefb8e5348154629089c3bb5fe812dfd0e172fac130' \
-            'cargo-zigbuild==0.23.4 --hash=sha256:0a149a2a07b9513d422efa9cc23e1add9741f08abe86845fa418eaeb4cca7931' \
+            'cargo-zigbuild==0.25.1 --hash=sha256:629980ec64a07528b21e0493efe88780fe7faec40a473e25fcbfcff65261b76d' \
             > "$RUNNER_TEMP/zig-requirements.txt"
           "$RUNNER_TEMP/zig/bin/pip" install --quiet --require-hashes --no-deps --only-binary :all: -r "$RUNNER_TEMP/zig-requirements.txt"
           echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
