@@ -10,7 +10,7 @@
 
 PDD Kit gives your coding agent skills and tools to prove that your code does what you want. You describe the behavior. Your agent writes it as logical rules, proves that the code follows them, and adds the check to your CI.
 
-[Install](#install) · [First verification](#run-your-first-verification) · [Languages](#supported-languages) · [Agents](#supported-agents) · [Example](#example) · [How it works](#how-it-works) · [Docs](#documentation)
+[Install](#install) · [First verification task](#run-your-first-verification-task) · [Languages](#supported-languages) · [Agents](#supported-agents) · [Example](#example) · [How it works](#how-it-works) · [Docs](#documentation)
 
 ## Why prove code?
 
@@ -48,7 +48,7 @@ For the full requirements, or to choose agents, preview the changes, update or u
 > [!NOTE]
 > PDD Kit is a research prototype from [Microsoft Research](https://www.microsoft.com/en-us/research/) and [GitHub Next](https://githubnext.com). It can change significantly between [releases](https://github.com/githubnext/pdd-kit/releases).
 
-## Run your first verification
+## Run your first verification task
 
 1. Open your project in your coding agent and ask:
 
