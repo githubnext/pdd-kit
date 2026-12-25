@@ -42,6 +42,14 @@ Treat release tags and published assets as immutable. Run these commands in the 
 
    Replace `MERGE_SHA` with the merge commit from the pull request. Don't assume it's still the tip of `main`. The ancestry check must exit `0`.
 
+1. Check that the `test` and `codeql` workflows passed on that commit:
+
+   ```bash
+   gh run list -R githubnext/pdd-kit --branch main --commit "$commit"
+   ```
+
+   The release workflow refuses a tag on a commit without a passing run of each. If a job failed for a short-lived reason, re-run the failed jobs. When commits land close together, CI tests only the newest, so a commit can have a canceled run or none. In that case, release a later commit that passed.
+
 1. Check that the version is unused in `githubnext/pdd-kit`:
 
    ```bash
@@ -110,7 +118,7 @@ The job saves that tree before it builds the native module. It packs the saved t
 
 | Job | What it does |
 | --- | --- |
-| `version` | Checks the `0.0.0` versions and the tag. Writes the [notes preview](#prepare-the-changelogs) (`scripts/release-notes.mjs`) as the `release-notes` artifact. |
+| `version` | For a pushed tag, checks that `test` and `codeql` passed on its commit on `main`. Checks the `0.0.0` versions and the tag. Writes the [notes preview](#prepare-the-changelogs) (`scripts/release-notes.mjs`) as the `release-notes` artifact. |
 | `build` | Sets the version before building the native module per platform: glibc Linux with napi-rs's cross toolchain, musl Linux with zig (pinned by version and SHA-256), and Windows arm64 on its own runner. Packs, unpacks and installs each archive, then checks that `pdd-kit --version` names the version and `pdd-kit mcp` answers an `ast_grep` call (`scripts/release-smoke.mjs`). Linux arm64 is checked in an arm64 container, and musl Linux in Alpine containers. |
 | `checksums` | Writes `SHA256SUMS`, and checks that each musl and Windows arm64 archive holds what its glibc or x64 sibling holds, but its own native module. |
 | `attest` | For a pushed tag, attests each archive's build provenance, with `attestations: write`. Adds the attestation's bundle, `pdd-kit-VERSION-provenance.sigstore.json`, to the release and lists it in `SHA256SUMS`. |

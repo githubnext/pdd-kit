@@ -2875,7 +2875,7 @@ export function verusInstallLines(release: VerusRelease, only?: string): string[
     'zip="$work/verus.zip"',
     // Git for Windows' own folders hold no curl: Windows' is the system's own there.
     `case "$system" in MINGW* | MSYS*) curl="$(system_run cygpath -u -S)/curl.exe" ;; *) curl="$(system_program curl)" || { echo "there is no curl in the system's folders, so nothing was installed" >&2; exit 1; } ;; esac`,
-    `"$curl" --proto '=https,file' --tlsv1.2 -sSfL -o "$zip" "\${VERUS_RELEASES_URL:-https://github.com/verus-lang/verus/releases/download}/release/$version/verus-$version-$bundle.zip"`,
+    `"$curl" --proto '=https,file' --tlsv1.2 --connect-timeout 30 --retry 3 --retry-connrefused -sSfL -o "$zip" "\${VERUS_RELEASES_URL:-https://github.com/verus-lang/verus/releases/download}/release/$version/verus-$version-$bundle.zip"`,
     'sum="$(system_run sha256sum "$zip" 2>/dev/null || system_run shasum -a 256 "$zip")"',
     `[ "\${sum%% *}" = "$pinned" ] || { echo "verus-$version-$bundle.zip has SHA-256 \${sum%% *}, not the $pinned pdd-kit pins, so nothing was installed" >&2; exit 1; }`,
     ...findUnzipLines(),

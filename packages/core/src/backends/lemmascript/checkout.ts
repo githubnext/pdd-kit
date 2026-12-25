@@ -1,3 +1,4 @@
+import { sh } from "../../shell-lines.ts";
 import { shellQuote } from "../../workflows/lib/processes.ts";
 
 /**
@@ -85,8 +86,10 @@ export function lemmascriptCheckoutLines(vendor: string, lemmascript: { reposito
     `  entries="$(git -c submodule.recurse=false -C "$1" --git-dir=.git --work-tree=. ls-files -s)" && tree="$(git -c submodule.recurse=false -C "$1" --git-dir=.git --work-tree=. ls-tree -r "$2")" || { printf '%s\\n' "git couldn't read the state of $1, so nothing was checked out: remove it so setup clones it again." >&2; exit 1; }`,
     `  if printf '%s\\n%s\\n' "$entries" "$tree" | grep -q '^160000 '; then printf '%s\\n' "$1 holds a submodule, which no pinned checkout does, so nothing was checked out: remove it so setup clones it again." >&2; exit 1; fi`,
     "}",
+    // git removes what a failed clone wrote, so each try starts afresh.
+    'retried() { for pause in 5 20; do "$@" && return; sleep "$pause"; done; "$@"; }',
     "lemmascript_cloned=",
-    `[ -d ${q(`${checkout}/.git`)} ] || { git -c submodule.recurse=false clone --quiet --no-checkout ${q(lemmascript.repository)} ${q(checkout)}; lemmascript_cloned=1; }`,
+    sh`[ -d ${`${checkout}/.git`} ] || { retried git -c submodule.recurse=false clone --quiet --no-checkout ${lemmascript.repository} ${checkout}; lemmascript_cloned=1; }`.text,
     `no_filters ${q(checkout)}`,
     `no_gitlinks ${q(checkout)} ${commit}`,
     `lakefile_work="$(mktemp -d ${q(`${checkout}/.pdd-kit-lakefile.XXXXXX`)})"`,
@@ -123,7 +126,7 @@ export function lemmascriptCheckoutLines(vendor: string, lemmascript: { reposito
     'rm -rf "$lakefile_work"',
     "lakefile_work=",
     ...velvet === undefined ? [] : [
-      `[ -d ${q(`${velvetCheckout}/.git`)} ] || git -c submodule.recurse=false clone --quiet --no-checkout --branch ${q(velvet.branch)} ${q(velvet.repository)} ${q(velvetCheckout)}`,
+      sh`[ -d ${`${velvetCheckout}/.git`} ] || retried git -c submodule.recurse=false clone --quiet --no-checkout --branch ${velvet.branch} ${velvet.repository} ${velvetCheckout}`.text,
       `no_filters ${q(velvetCheckout)}`,
       `no_gitlinks ${q(velvetCheckout)} ${velvet.commit}`,
       `git -c submodule.recurse=false -C ${q(velvetCheckout)} --git-dir=.git --work-tree=. checkout --quiet ${velvet.commit}`,
