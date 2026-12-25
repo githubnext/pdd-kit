@@ -73,7 +73,7 @@ test("rustup-init is pinned for six platforms, each by its target triple and the
   const lines = rustupInstallLines("rustup", "none").join("\n");
   for (const init of Object.values(rustupPin.init)) assert.ok(lines.includes(`triple=${init.triple} pinned=${init.sha256} ;;`), init.triple);
   assert.ok(lines.includes('root="${RUSTUP_UPDATE_ROOT:-https://static.rust-lang.org/rustup}"'));
-  assert.ok(lines.includes(`printf 'url = "%s"\\n' "$url" | "$curl" --disable --config - --proto '=https,file' --tlsv1.2 -sSfL -o "$init"`), "curl reads no configuration file but the address on its standard input: --disable comes first, and no argument holds the address");
+  assert.ok(lines.includes(`printf 'url = "%s"\\n' "$url" | "$curl" --disable --config - --proto '=https,file' --tlsv1.2 --connect-timeout 30 --retry 3 --retry-connrefused -sSfL -o "$init"`), "curl reads no configuration file but the address on its standard input: --disable comes first, and no argument holds the address");
   assert.ok(lines.includes(`if [ -n "\${GITHUB_PATH:-}" ]; then bin="\${CARGO_HOME:-$HOME/.cargo}/bin"; if [ -n "$exe" ]; then bin="$(system_run cygpath -w "$bin")"; fi; printf '%s\\n' "$bin" >> "$GITHUB_PATH"; fi`), "a Windows runner's GITHUB_PATH gets the Windows path, as GitHub Actions reads it there");
   assert.ok(lines.includes(`version=${rustupPin.version}`));
 });

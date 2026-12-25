@@ -2,8 +2,8 @@ name: test
 
 on:
   pull_request:
-  # The merge queue tests each group of pull requests merged onto main, which is what main will hold, before it merges
-  # them. This runs the same jobs a pull request runs.
+  # The repository uses no merge queue. With this trigger, one can be turned on in the ruleset alone: it would run the
+  # same jobs a pull request runs.
   merge_group:
   push:
     branches: [main]
@@ -34,8 +34,8 @@ env:
 jobs:
   # The test files this run tests, and the runners that share them. A pull request tests the files that import a file
   # it changes, directly or through other modules, or that name one; a change to the dependencies, TypeScript's
-  # settings, CI, the native module or test support tests every file, and so do pushes to main, the merge queue and the
-  # nightly run. A file no test reaches is still typechecked. A pull request also runs some costlier legs only when its
+  # settings, CI, the native module or test support tests every file, and so do pushes to main and the nightly run.
+  # A file no test reaches is still typechecked. A pull request also runs some costlier legs only when its
   # change can reach them (.github/scripts/pr-legs.ts): the Windows test runners, how many runners share the LemmaScript
   # proofs and which units the clause check reads. Every other run runs them all.
   plan:
@@ -199,8 +199,7 @@ jobs:
       - name: Install Rust
         id: rust
         run: |
-          rustup toolchain install stable --profile minimal --no-self-update
-          rustup default stable
+          bash .github/scripts/install-rust.sh
           echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
           echo "lockfile=${{ hashFiles('packages/natives/Cargo.lock') }}" >> "$GITHUB_OUTPUT"
 
@@ -403,8 +402,7 @@ jobs:
       - name: Install Rust
         id: rust
         run: |
-          rustup toolchain install stable --profile minimal --component clippy --no-self-update
-          rustup default stable
+          bash .github/scripts/install-rust.sh --component clippy
           rustup target add ${{ matrix.target }}
           echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
           echo "lockfile=${{ hashFiles('packages/natives/Cargo.lock') }}" >> "$GITHUB_OUTPUT"
@@ -547,8 +545,7 @@ jobs:
       # rustup comes preinstalled on GitHub-hosted runners; using it directly needs no third-party action.
       - name: Install Rust
         run: |
-          rustup toolchain install stable --profile minimal --no-self-update
-          rustup default stable
+          bash .github/scripts/install-rust.sh
           rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
 
       - name: Install zig and cargo-zigbuild
@@ -703,7 +700,7 @@ jobs:
           trap '\''system_run rm -rf "$work"'\'' EXIT
           case "$system" in Linux-x86_64) archive=elan-x86_64-unknown-linux-gnu.tar.gz pinned=797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4 ;; Linux-aarch64 | Linux-arm64) archive=elan-aarch64-unknown-linux-gnu.tar.gz pinned=bcbd317af7c5b6a14c55cbaa601045f4bd2513ec36ae38cc0764bd894e270695 ;; Darwin-arm64) archive=elan-aarch64-apple-darwin.tar.gz pinned=168e74a381e01c4d6d322f04dc72ab08fec416cbfb3aaa7805f209231f61acf6 ;; Darwin-x86_64) archive=elan-x86_64-apple-darwin.tar.gz pinned=bc2d0b6e303237480fe03080469f758748775a3f84d84c979e6ecce0517f425e ;; MINGW* | MSYS*) archive=elan-x86_64-pc-windows-msvc.zip pinned=299606d5465efeb44be5601366c4867e668ca0bad96cf3d4e25654f8e271853c ;; *) echo "elan 4.5.0 has no build for this machine ($system), so nothing was installed: pdd-kit installs it on x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-apple-darwin, aarch64-apple-darwin, x86_64-pc-windows-msvc" >&2; exit 1 ;; esac
           case "$system" in MINGW* | MSYS*) curl="$(system_run cygpath -u -S)/curl.exe" ;; *) curl="$(system_program curl)" || { echo "there is no curl in the system'\''s folders, so nothing was installed" >&2; exit 1; } ;; esac
-          "$curl" --disable --proto '\''=https'\'' --tlsv1.2 -sSfL -o "$work/$archive" "https://github.com/leanprover/elan/releases/download/v4.5.0/$archive"
+          "$curl" --disable --proto '\''=https'\'' --tlsv1.2 --connect-timeout 30 --retry 3 --retry-connrefused -sSfL -o "$work/$archive" "https://github.com/leanprover/elan/releases/download/v4.5.0/$archive"
           sum="$(system_run sha256sum "$work/$archive" 2>/dev/null || system_run shasum -a 256 "$work/$archive")"
           [ "${sum%% *}" = "$pinned" ] || { echo "$archive has SHA-256 ${sum%% *}, not the $pinned pdd-kit pins, so nothing was installed" >&2; exit 1; }
           system_run mkdir "$work/elan"
@@ -740,7 +737,7 @@ jobs:
           trap '\''system_run rm -rf "$work"'\'' EXIT
           case "$system" in Linux-x86_64) archive=lean-4.34.0-linux.zip pinned=5f14e0f3762058a529b1598f4355e6787c5f155be1bcce72ae288b9c35e3adb4 ;; Linux-aarch64 | Linux-arm64) archive=lean-4.34.0-linux_aarch64.zip pinned=e66b1de1a849cc8eac59a79884462f58d4776965e40e1b4ecf7bb43fd87c612f ;; Darwin-arm64) archive=lean-4.34.0-darwin_aarch64.zip pinned=b19b8afd6327112d45305fb71a420e60ddf0ef7d7049108b03e1451df4eda88e ;; Darwin-x86_64) archive=lean-4.34.0-darwin.zip pinned=75a2a4b8e3d35680e8f51fae5a42c79702f463dd73ee1520fb61e5a9143e336c ;; MINGW* | MSYS*) archive=lean-4.34.0-windows.zip pinned=d382797e1abb1becd1b22593c059c223bf0698f6593bb9cdeddbf7fe23f54ca0 ;; *) echo "Lean 4.34.0 has no build for this machine ($system), so nothing was installed: pdd-kit installs it on x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-apple-darwin, aarch64-apple-darwin, x86_64-pc-windows-msvc" >&2; exit 1 ;; esac
           case "$system" in MINGW* | MSYS*) curl="$(system_run cygpath -u -S)/curl.exe" ;; *) curl="$(system_program curl)" || { echo "there is no curl in the system'\''s folders, so nothing was installed" >&2; exit 1; } ;; esac
-          "$curl" --disable --proto '\''=https'\'' --tlsv1.2 -sSfL -o "$work/$archive" "https://github.com/leanprover/lean4/releases/download/v4.34.0/$archive"
+          "$curl" --disable --proto '\''=https'\'' --tlsv1.2 --connect-timeout 30 --retry 3 --retry-connrefused -sSfL -o "$work/$archive" "https://github.com/leanprover/lean4/releases/download/v4.34.0/$archive"
           sum="$(system_run sha256sum "$work/$archive" 2>/dev/null || system_run shasum -a 256 "$work/$archive")"
           [ "${sum%% *}" = "$pinned" ] || { echo "$archive has SHA-256 ${sum%% *}, not the $pinned pdd-kit pins, so nothing was installed" >&2; exit 1; }
           unzip_program="$(system_program unzip)" || unzip_program=
@@ -786,8 +783,9 @@ jobs:
             entries="$(git -c submodule.recurse=false -C "$1" --git-dir=.git --work-tree=. ls-files -s)" && tree="$(git -c submodule.recurse=false -C "$1" --git-dir=.git --work-tree=. ls-tree -r "$2")" || { printf '\''%s\n'\'' "git couldn'\''t read the state of $1, so nothing was checked out: remove it so setup clones it again." >&2; exit 1; }
             if printf '\''%s\n%s\n'\'' "$entries" "$tree" | grep -q '\''^160000 '\''; then printf '\''%s\n'\'' "$1 holds a submodule, which no pinned checkout does, so nothing was checked out: remove it so setup clones it again." >&2; exit 1; fi
           }
+          retried() { for pause in 5 20; do "$@" && return; sleep "$pause"; done; "$@"; }
           lemmascript_cloned=
-          [ -d .pdd-kit/vendor/LemmaScript/.git ] || { git -c submodule.recurse=false clone --quiet --no-checkout https://github.com/midspiral/LemmaScript .pdd-kit/vendor/LemmaScript; lemmascript_cloned=1; }
+          [ -d '\''.pdd-kit/vendor/LemmaScript/.git'\'' ] || { retried git -c submodule.recurse=false clone --quiet --no-checkout '\''https://github.com/midspiral/LemmaScript'\'' '\''.pdd-kit/vendor/LemmaScript'\''; lemmascript_cloned=1; }
           no_filters .pdd-kit/vendor/LemmaScript
           no_gitlinks .pdd-kit/vendor/LemmaScript b360450d23a5b82be14dd40a7e6d861cc537b5b0
           lakefile_work="$(mktemp -d .pdd-kit/vendor/LemmaScript/.pdd-kit-lakefile.XXXXXX)"
@@ -829,7 +827,7 @@ jobs:
           mv "$lakefile_work/lakefile.lean" .pdd-kit/vendor/LemmaScript/lakefile.lean
           rm -rf "$lakefile_work"
           lakefile_work=
-          [ -d .pdd-kit/vendor/velvet/.git ] || git -c submodule.recurse=false clone --quiet --no-checkout --branch lemma2 https://github.com/namin/velvet .pdd-kit/vendor/velvet
+          [ -d '\''.pdd-kit/vendor/velvet/.git'\'' ] || retried git -c submodule.recurse=false clone --quiet --no-checkout --branch '\''lemma2'\'' '\''https://github.com/namin/velvet'\'' '\''.pdd-kit/vendor/velvet'\''
           no_filters .pdd-kit/vendor/velvet
           no_gitlinks .pdd-kit/vendor/velvet 22ed7829f4a90e786eed9b193d29fe46e61fe949
           git -c submodule.recurse=false -C .pdd-kit/vendor/velvet --git-dir=.git --work-tree=. checkout --quiet 22ed7829f4a90e786eed9b193d29fe46e61fe949
@@ -1391,7 +1389,7 @@ jobs:
           trap '\''system_run rm -rf "$work"'\'' EXIT
           init="$work/rustup-init$exe"
           url="$(printf '\''%s'\'' "$root/archive/$version/$triple/rustup-init$exe$query" | system_run sed -e '\''s/[\\"]/\\&/g'\'')"
-          printf '\''url = "%s"\n'\'' "$url" | "$curl" --disable --config - --proto '\''=https,file'\'' --tlsv1.2 -sSfL -o "$init"
+          printf '\''url = "%s"\n'\'' "$url" | "$curl" --disable --config - --proto '\''=https,file'\'' --tlsv1.2 --connect-timeout 30 --retry 3 --retry-connrefused -sSfL -o "$init"
           sum="$(system_run sha256sum "$init" 2>/dev/null || system_run shasum -a 256 "$init")"
           [ "${sum%% *}" = "$pinned" ] || { echo "rustup-init $version for $triple has SHA-256 ${sum%% *}, not the $pinned pdd-kit pins, so it didn'\''t run" >&2; exit 1; }
           system_run chmod +x "$init"
@@ -1423,7 +1421,7 @@ jobs:
           trap '\''system_run rm -rf "$work"'\'' EXIT
           zip="$work/verus.zip"
           case "$system" in MINGW* | MSYS*) curl="$(system_run cygpath -u -S)/curl.exe" ;; *) curl="$(system_program curl)" || { echo "there is no curl in the system'\''s folders, so nothing was installed" >&2; exit 1; } ;; esac
-          "$curl" --proto '\''=https,file'\'' --tlsv1.2 -sSfL -o "$zip" "${VERUS_RELEASES_URL:-https://github.com/verus-lang/verus/releases/download}/release/$version/verus-$version-$bundle.zip"
+          "$curl" --proto '\''=https,file'\'' --tlsv1.2 --connect-timeout 30 --retry 3 --retry-connrefused -sSfL -o "$zip" "${VERUS_RELEASES_URL:-https://github.com/verus-lang/verus/releases/download}/release/$version/verus-$version-$bundle.zip"
           sum="$(system_run sha256sum "$zip" 2>/dev/null || system_run shasum -a 256 "$zip")"
           [ "${sum%% *}" = "$pinned" ] || { echo "verus-$version-$bundle.zip has SHA-256 ${sum%% *}, not the $pinned pdd-kit pins, so nothing was installed" >&2; exit 1; }
           unzip_program="$(system_program unzip)" || unzip_program=
