@@ -29,6 +29,10 @@ knowledge:
       node --import ./packages/core/test/support/hermetic.ts --test --test-force-exit --test-timeout=120000 packages/core/test/chat-links.test.ts
   - name: build
     contents: npm run build:native
+  - name: native-loader-release
+    contents: |
+      After a napi-rs CLI bump, npm run build:native regenerates packages/natives/index.js and index.d.ts. Keep the emitted files unchanged; CI builds again and runs git diff --exit-code -- packages/natives/index.js packages/natives/index.d.ts.
+      Check the checkout with node scripts/release-version.mjs. In a disposable checkout, run node scripts/release-version.mjs --set 0.0.1, then save index.js and compare it byte for byte with what npm run build:native regenerates at that version.
   - name: skills
     contents: |
       npm run sync:skill-copies
