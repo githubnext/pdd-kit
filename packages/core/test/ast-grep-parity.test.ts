@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { describe, test } from "node:test";
@@ -289,5 +290,61 @@ describe("ast_grep parity contract", () => {
   test("refuses a path with any URL scheme, since an agent's own resource URLs have no file here", async () => {
     await assert.rejects(runAstGrep({ pat: "fn", paths: ["artifact://fixture/lib.rs"] }, { cwd: packageRoot }), /searches local files, not URLs: artifact:\/\/fixture\/lib\.rs/);
     await assert.rejects(runAstGrep({ pat: "fn", paths: ["file:///etc/passwd"] }, { cwd: packageRoot }), /searches local files, not URLs/);
+  });
+
+  test("refuses project state directories through a linked working folder, a symlink, or a glob", async () => {
+    const root = temporary("pdd-kit-state-dir-guard-");
+    const real = join(root, "real");
+    const linked = join(root, "linked");
+    const sibling = join(root, "sibling");
+    try {
+      await mkdir(join(real, ".git"), { recursive: true });
+      await mkdir(join(real, ".pdd-kit", "state"), { recursive: true });
+      await mkdir(join(real, "src"), { recursive: true });
+      await mkdir(join(real, ".pdd-kit-notes"), { recursive: true });
+      await mkdir(join(sibling, ".pdd-kit", "state"), { recursive: true });
+      await writeFile(join(real, ".pdd-kit", "state", "progress.json"), "{}\n", "utf8");
+      await writeFile(join(real, "src", "lib.rs"), "pub fn ok() {}\n", "utf8");
+      await writeFile(join(real, ".pdd-kit-notes", "lib.rs"), "pub fn note() {}\n", "utf8");
+      await symlink(real, linked, "junction");
+      await symlink(join(real, ".pdd-kit"), join(real, "state-link"), "junction");
+
+      const stateError = /does not search project state directories/;
+      await assert.rejects(runAstGrep({ pat: "fn", paths: [".pdd-kit"] }, { cwd: real }), stateError);
+      await assert.rejects(runAstGrep({ pat: "fn", paths: [".pdd-kit"] }, { cwd: linked }), stateError);
+      await assert.rejects(runAstGrep({ pat: "fn", paths: [".pdd-kit/state/progress.json"] }, { cwd: linked }), stateError);
+      await assert.rejects(runAstGrep({ pat: "fn", paths: [".pdd-kit/**/*.json"] }, { cwd: linked }), stateError);
+      await assert.rejects(runAstGrep({ pat: "fn", paths: [".pdd-kit/missing.json"] }, { cwd: linked }), stateError);
+      await assert.rejects(runAstGrep({ pat: "fn", paths: ["../.pdd-kit"] }, { cwd: join(linked, "src") }), stateError);
+      await assert.rejects(runAstGrep({ pat: "fn", paths: ["state-link"] }, { cwd: real }), stateError);
+      await assert.rejects(runAstGrep({ pat: "fn", paths: ["state-link/state/progress.json"] }, { cwd: real }), stateError);
+      await assert.rejects(runAstGrep({ pat: "fn", paths: ["state-link/missing.json"] }, { cwd: real }), stateError);
+      if (existsSync(join(real, ".PDD-KIT"))) {
+        await assert.rejects(runAstGrep({ pat: "fn", paths: [".PDD-KIT"] }, { cwd: real }), stateError);
+      }
+
+      // Paths that merely share the `.pdd-kit` prefix or belong to a sibling folder are not refused as project state.
+      await assert.rejects(runAstGrep({ pat: "fn", paths: [".pdd-kit-notes/missing.rs"] }, { cwd: linked }), /ast_grep path does not exist/);
+      await assert.rejects(runAstGrep({ pat: "fn", paths: ["../sibling/.pdd-kit/missing.json"] }, { cwd: linked }), /ast_grep path does not exist/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("searches a non-state folder sharing the .pdd-kit prefix under a linked working folder", { skip: needsNativeAddon }, async () => {
+    const root = temporary("pdd-kit-state-prefix-ok-");
+    const real = join(root, "real");
+    const linked = join(root, "linked");
+    try {
+      await mkdir(join(real, ".git"), { recursive: true });
+      await mkdir(join(real, ".pdd-kit-notes"), { recursive: true });
+      await writeFile(join(real, ".pdd-kit-notes", "lib.rs"), "pub fn note() {}\n", "utf8");
+      await symlink(real, linked, "junction");
+      const result = await runAstGrep({ pat: "pub fn $NAME() {}", paths: [".pdd-kit-notes/lib.rs"] }, { cwd: linked });
+      assert.equal(result.details.matchCount, 1);
+      assert.match(result.content[0].text, /meta: NAME=note/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
