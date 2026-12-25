@@ -195,6 +195,21 @@ test("a TLC configuration states every decision: constants, behavior, constraint
     assert.deepEqual(readTlcConfig("INVARIANT Safe \\* PROPERTY Hidden\n").properties, []);
 });
 
+test("every line of a configuration's fairness is a comment, so none of it is read as configuration", () => {
+    const model: TlcModel = { specification: "Spec", properties: ["Live"], checkDeadlock: true, fairness: "/\\ WF_vars(Send)\n/\\ SF_vars(Receive)\r\n\rCHECK_DEADLOCK FALSE\n" };
+    const text = tlcConfig(model);
+    assert.equal(text, [
+        "\\* Fairness the temporal properties rest on: /\\ WF_vars(Send)",
+        "\\* /\\ SF_vars(Receive)",
+        "\\*",
+        "\\* CHECK_DEADLOCK FALSE",
+        "SPECIFICATION Spec",
+        "PROPERTIES", "    Live",
+        "CHECK_DEADLOCK TRUE", "",
+    ].join("\n"));
+    assert.deepEqual(readTlcConfig(text), readTlcConfig(tlcConfig({ ...model, fairness: "none" })));
+});
+
 test("a TLC configuration names each formula as an operator of the module, as TLC's configuration reads only names", () => {
     assert.deepEqual(tlcModelProblems({ init: "Init", next: "Next", invariants: ["Safe", "x > 0"], symmetry: "Permutations(Procs)", checkDeadlock: true }), [
         "symmetry takes the name of an operator the module defines, not \"Permutations(Procs)\": TLC's configuration reads names only, so define the formula in the module (Perms == Permutations(Procs)) and name it here",
@@ -466,6 +481,7 @@ test("real TLC: a tiny spec passes, a violated invariant gives its trace, and a 
         violated: { specification: "Spec", constants: { Max: "3" }, invariants: ["Small"], checkDeadlock: false, fairness: "none" },
         safety: { specification: "Spec", constants: { Max: "3" }, invariants: ["Bounded"], checkDeadlock: false, fairness: "none" },
         initial: { specification: "Spec", constants: { Max: "3" }, properties: ["StartsAtOne"], checkDeadlock: false, fairness: "none" },
+        fairness: { specification: "Spec", constants: { Max: "3" }, properties: ["Reaches"], checkDeadlock: false, fairness: "/\\ WF_x(Next)\n\n/\\ nothing else" },
     } satisfies Record<string, TlcModel>;
     for (const [name, model] of Object.entries(configs)) await writeFile(join(dir, `${name}.cfg`), tlcConfig(model));
     const jar = tlaJar(tools);
@@ -482,6 +498,7 @@ test("real TLC: a tiny spec passes, a violated invariant gives its trace, and a 
     assert.ok(initial.kind === "counterexample", JSON.stringify(initial));
     assert.equal(initial.violation, "property StartsAtOne is violated by an initial state");
     assert.deepEqual(initial.steps.map(step => step.variables.x), ["0"]);
+    assert.equal(kind(await run("fairness.cfg")), "pass", "TLC reads a fairness of several lines as a comment");
     assert.equal(kind(await run("pass.cfg", ["-simulate", "num=5", "-depth", "3"])), "unchecked");
     assert.equal(kind(await run("safety.cfg", ["-dfid", "2"])), "unchecked");
     assert.equal(kind(await run("pass.cfg", ["-dfid", "2"])), "error", "TLC refuses to check liveness in a depth-bounded search, and that is no pass either");
