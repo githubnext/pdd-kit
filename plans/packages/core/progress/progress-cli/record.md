@@ -10,7 +10,7 @@ Status: draft
 
 - **What it does:** Records a step of a plan's verification only when it follows the step before it and its evidence holds, and shows where verification stands.
 - **Entrypoints:**
-  - `pdd-kit tool progress record` → `runProgress`, `isStep`, `transitionRefusal`, `tryRefusal`, `waitingOn`, `milestoneOf`, `finishesMilestone`, `planClaimRefusal`, `setupClaimRefusal`, `quickClaimRefusal`, `triesAfter`, `evidenceNeeded`, `receiptProblem`, `recordedWorktree`, `covers`, `gateStep`, `currentProof`, `allCovered`, `backendGate`, `planGate`, `sourceCovers`, `checkedConfig`: Records a step of a plan's verification only when it follows the step before it and its evidence holds, and shows where verification stands.
+  - `pdd-kit tool progress record` → `runProgress`, `isStep`, `transitionRefusal`, `tryRefusal`, `waitingOn`, `milestoneOf`, `finishesMilestone`, `planClaimRefusal`, `setupClaimRefusal`, `quickClaimRefusal`, `triesAfter`, `evidenceNeeded`, `receiptProblem`, `receiptCause`, `recordedWorktree`, `covers`, `gateStep`, `currentProof`, `allCovered`, `backendGate`, `planGate`, `sourceCovers`, `checkedConfig`: Records a step of a plan's verification only when it follows the step before it and its evidence holds, and shows where verification stands.
 
 [Module](__plan__.md) · [Research](../../../../../research/packages/core/progress/progress-cli/record.md) · [Proof strategy](../../../../../research/packages/core/progress/progress-cli/record.md#proof-strategy) · [Source](../../../../../packages/core/src/progress/progress-cli.ts)
 
@@ -26,7 +26,7 @@ The operation path replaces the old folder name. The approval and evidence requi
 
 # Entrypoints
 
-## 1. `pdd-kit tool progress record` → [`runProgress`](https://github.com/githubnext/pdd-kit/blob/efe9ac59f87271a63d5b33f4bc5e0ec154d789da/packages/core/src/progress/progress-cli.ts#L422-L444), [`isStep`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L66-L68), `transitionRefusal`, `tryRefusal`, `waitingOn`, `milestoneOf`, `finishesMilestone`, `planClaimRefusal`, `setupClaimRefusal`, `quickClaimRefusal`, `triesAfter`, `evidenceNeeded`, `receiptProblem`, `recordedWorktree`, `covers`, `gateStep`, `currentProof`, `allCovered`, `backendGate`, `planGate`, `sourceCovers`, `checkedConfig`
+## 1. `pdd-kit tool progress record` → [`runProgress`](https://github.com/githubnext/pdd-kit/blob/efe9ac59f87271a63d5b33f4bc5e0ec154d789da/packages/core/src/progress/progress-cli.ts#L422-L444), [`isStep`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L66-L68), `transitionRefusal`, `tryRefusal`, `waitingOn`, `milestoneOf`, `finishesMilestone`, `planClaimRefusal`, `setupClaimRefusal`, `quickClaimRefusal`, `triesAfter`, `evidenceNeeded`, `receiptProblem`, `receiptCause`, `recordedWorktree`, `covers`, `gateStep`, `currentProof`, `allCovered`, `backendGate`, `planGate`, `sourceCovers`, `checkedConfig`
 
 - **Description:** Records a step of a plan's verification only when it follows the step before it and its evidence holds, and shows where verification stands.
 
@@ -140,6 +140,14 @@ export function receiptProblem(found: boolean, exitCode: number, sameFiles: bool
   // A run shows a step only when it is recorded, exited 0, ran on the files as they are now and checked every file the plan proves
   //@ ensures \result === "" <==> (found && exitCode === 0 && sameFiles && covered)
   //@ ensures \result === (!found ? "none" : exitCode !== 0 ? "failed" : !sameFiles ? "stale" : !covered ? "uncovered" : "")
+```
+
+[`step-rules.ts:273-275`](https://github.com/githubnext/pdd-kit/blob/f834cde4075345d7c2891c936e322baebcf7e836/packages/core/src/progress/step-rules.ts#L273-L275)
+
+```typescript
+export function receiptCause(problem: string, kept: boolean): string {
+  // Where the project can't keep a receipt, every problem a new run would settle is named as that, never as failed or changed files, and a step that is shown stays shown
+  //@ ensures \result === (problem === "" || kept ? problem : "unwritable")
 ```
 
 [`step-rules.ts:269-271`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L269-L271)
@@ -1441,6 +1449,86 @@ Scenario: uncovered_run_passes
   Given receiptProblem(true, 0, true, false)
   When  the rule decides
   Then  it gives "", which it can't
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>Where the project can't keep a receipt, every problem a new run would settle is named as that, never as failed or changed files, and a step that is shown stays shown</summary>
+
+```mermaid
+flowchart LR
+  P["what the receipt shows"] --> O{"already shown?"}
+  O -- yes --> S["stays shown"]
+  O -- no --> K{"can the project keep a receipt?"}
+  K -- yes --> R["the problem as it is: none, failed, stale or uncovered"]
+  K -- no --> U["unwritable: move the project"]
+```
+
+**Caption:** On a Windows drive mounted without metadata, running the check again can't help, so the reason names the drive.
+
+**Formal spec**
+
+[`step-rules.ts:273-275`](https://github.com/githubnext/pdd-kit/blob/f834cde4075345d7c2891c936e322baebcf7e836/packages/core/src/progress/step-rules.ts#L273-L275)
+
+```typescript
+export function receiptCause(problem: string, kept: boolean): string {
+  // Where the project can't keep a receipt, every problem a new run would settle is named as that, never as failed or changed files, and a step that is shown stays shown
+  //@ ensures \result === (problem === "" || kept ? problem : "unwritable")
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: files that changed since, where no receipt can be kept, is named as the receipt that can't be written.</summary>
+
+```gherkin
+@test @proved @spotStaleUnwritable
+Scenario: files that changed since, where no receipt can be kept, is named as the receipt that can't be written.
+  Given receiptCause("stale", false)
+  When  the rule decides
+  Then  it gives "unwritable"
+```
+
+</details>
+
+<details>
+<summary>Scenario: where receipts are kept, files that changed since stay the reason.</summary>
+
+```gherkin
+@test @proved @spotStaleKept
+Scenario: where receipts are kept, files that changed since stay the reason.
+  Given receiptCause("stale", true)
+  When  the rule decides
+  Then  it gives "stale"
+```
+
+</details>
+
+<details>
+<summary>Scenario: a passing run on the files as they are still counts where no new receipt can be kept.</summary>
+
+```gherkin
+@test @proved @spotPassUnwritable
+Scenario: a passing run on the files as they are still counts where no new receipt can be kept.
+  Given receiptCause("", false)
+  When  the rule decides
+  Then  it gives ""
+```
+
+</details>
+
+<details>
+<summary>Scenario: unwritable_receipt_blames_files</summary>
+
+```gherkin
+@test @refuted @refuteUnwritableBlamesFiles
+Scenario: unwritable_receipt_blames_files
+  Given receiptCause("stale", false)
+  When  the rule decides
+  Then  it gives "stale", which it can't
 ```
 
 </details>

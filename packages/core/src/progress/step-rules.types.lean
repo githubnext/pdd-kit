@@ -241,6 +241,12 @@ def receiptProblem (found : Bool) (exitCode : Int) (sameFiles : Bool) (covered :
         else
           ""
 
+def receiptCause (problem : String) (kept : Bool) : String :=
+  if problem = "" ∨ kept then
+    problem
+  else
+    "unwritable"
+
 def recordedWorktree (exitCode : Int) (worktree : String) : String :=
   if exitCode = 0 then
     worktree
@@ -474,6 +480,15 @@ def spotTriesResetOnResult  : Int :=
 
 def spotReceiptUncovered  : String :=
   receiptProblem true 0 true false
+
+def spotStaleUnwritable  : String :=
+  receiptCause "stale" false
+
+def spotStaleKept  : String :=
+  receiptCause "stale" true
+
+def spotPassUnwritable  : String :=
+  receiptCause "" false
 
 def spotFailedRunNoFingerprint  : String :=
   recordedWorktree 1 "f00d"

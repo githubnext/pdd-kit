@@ -120,6 +120,11 @@ method receiptProblem (found : Bool) (exitCode : Int) (sameFiles : Bool) (covere
   do
     return Pure.receiptProblem found exitCode sameFiles covered
 
+method receiptCause (problem : String) (kept : Bool) returns (res : String)
+  ensures ensures_1: (res = (if problem = "" ∨ kept then problem else "unwritable") : Prop)
+  do
+    return Pure.receiptCause problem kept
+
 method recordedWorktree (exitCode : Int) (worktree : String) returns (res : String)
   ensures ensures_1: (res = (if exitCode = 0 then worktree else "") : Prop)
   do
@@ -401,6 +406,21 @@ method spotReceiptUncovered  returns (res : String)
   ensures ensures_1: (res = "uncovered" : Prop)
   do
     return Pure.spotReceiptUncovered
+
+method spotStaleUnwritable  returns (res : String)
+  ensures ensures_1: (res = "unwritable" : Prop)
+  do
+    return Pure.spotStaleUnwritable
+
+method spotStaleKept  returns (res : String)
+  ensures ensures_1: (res = "stale" : Prop)
+  do
+    return Pure.spotStaleKept
+
+method spotPassUnwritable  returns (res : String)
+  ensures ensures_1: (res = "" : Prop)
+  do
+    return Pure.spotPassUnwritable
 
 method spotFailedRunNoFingerprint  returns (res : String)
   ensures ensures_1: (res = "" : Prop)

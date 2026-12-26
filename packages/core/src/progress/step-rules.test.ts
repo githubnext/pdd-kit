@@ -56,6 +56,7 @@ import {
   spotPlanningAnytime,
   spotProvingBeforeApproval,
   spotQuickClaim,
+  spotPassUnwritable,
   spotReceiptFailed,
   spotReceiptPasses,
   spotReceiptStale,
@@ -66,6 +67,8 @@ import {
   spotReviewCap,
   spotSetupClaimTry,
   spotShipAfterProved,
+  spotStaleKept,
+  spotStaleUnwritable,
   spotShipBeforeProved,
   spotTopCoversAll,
   spotTriesResetOnApproval,
@@ -157,6 +160,13 @@ export function refuteClaimWithoutTry(): string {
 //@ ensures \result === ""
 export function refuteStaleReceiptPasses(): string {
   return spotReceiptStale();
+}
+
+// pdd_refute: unwritable_receipt_blames_files
+//@ skip
+//@ ensures \result === "stale"
+export function refuteUnwritableBlamesFiles(): string {
+  return spotStaleUnwritable();
 }
 
 // pdd_refute: tries_kept_on_approval
@@ -329,6 +339,9 @@ test("spotWaitingOnNobody", () => assert.equal(spotWaitingOnNobody(), "nobody"))
 test("spotApprovalFinishes", () => assert.equal(spotApprovalFinishes(), true));
 test("spotBlockedFinishesNothing", () => assert.equal(spotBlockedFinishesNothing(), false));
 test("spotReceiptUncovered", () => assert.equal(spotReceiptUncovered(), "uncovered"));
+test("spotStaleUnwritable", () => assert.equal(spotStaleUnwritable(), "unwritable"));
+test("spotStaleKept", () => assert.equal(spotStaleKept(), "stale"));
+test("spotPassUnwritable", () => assert.equal(spotPassUnwritable(), ""));
 test("spotFailedRunNoFingerprint", () => assert.equal(spotFailedRunNoFingerprint(), ""));
 test("spotPassingRunFingerprint", () => assert.equal(spotPassingRunFingerprint(), "f00d"));
 test("spotFileCoversItself", () => assert.equal(spotFileCoversItself(), true));

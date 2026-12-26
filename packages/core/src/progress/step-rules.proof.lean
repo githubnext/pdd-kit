@@ -87,6 +87,10 @@ prove_correct receiptProblem by
   velvet_vcgen [receiptProblem] with (expose_names; try finish)
   all_goals (unfold Pure.receiptProblem; split_ifs <;> simp_all)
 
+prove_correct receiptCause by
+  velvet_vcgen [receiptCause] with (expose_names; try finish)
+  all_goals (unfold Pure.receiptCause; split_ifs <;> simp_all)
+
 prove_correct recordedWorktree by
   velvet_vcgen [recordedWorktree] with (expose_names; try finish)
   all_goals (unfold Pure.recordedWorktree; split_ifs <;> simp_all)
@@ -323,6 +327,18 @@ prove_correct spotTriesResetOnResult by
 
 prove_correct spotReceiptUncovered by
   velvet_vcgen [spotReceiptUncovered] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotStaleUnwritable by
+  velvet_vcgen [spotStaleUnwritable] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotStaleKept by
+  velvet_vcgen [spotStaleKept] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotPassUnwritable by
+  velvet_vcgen [spotPassUnwritable] with (expose_names; try finish)
   all_goals decide
 
 prove_correct spotFailedRunNoFingerprint by
