@@ -6302,7 +6302,7 @@ return { isLineEnd, noLineEndFrom, startupState, shellState, pathIndex, programK
 
 // backends/path-program.ts
 const module_backends_path_program = (() => {
-const { posixAbsoluteFolders, qualified, windowsAbsoluteFolders, windowsPathFolders } = module_backends_path_folders;
+const { posixAbsoluteFolders, windowsAbsoluteFolders } = module_backends_path_folders;
 const { pathIndex } = module_program_environment_rules;
 /**
  * The one of `env`'s spellings of PATH a program started with it gets, and the one a program is looked up in: on
@@ -6369,12 +6369,13 @@ const absolutePathLines = [
     "export PATH",
     "unset path_left path_kept path_folder",
 ];
-return { qualified, windowsPathFolders, pathName, absolutePathFolders, programOnPath, absolutePathLines };
+return { pathName, absolutePathFolders, programOnPath, absolutePathLines };
 })();
 
 // backends/sh.ts
 const module_backends_sh = (() => {
-const { absolutePathFolders, qualified } = module_backends_path_program;
+const { qualified } = module_backends_path_folders;
+const { absolutePathFolders } = module_backends_path_program;
 /**
  * The sh every POSIX system has, Git for Windows' shell included, by the path that no PATH lookup can change: a command
  * names it so, never `sh` alone, which a relative or empty PATH entry could find in the folder the command runs in.
@@ -6450,9 +6451,9 @@ return { windowsFolder };
 
 // program-launch.ts
 const module_program_launch = (() => {
-const { absolutePathText } = module_backends_path_folders;
+const { absolutePathText, qualified } = module_backends_path_folders;
 const { argsAfterScript, scriptViaVariable } = module_launch_args_rules;
-const { pathName, programOnPath, qualified } = module_backends_path_program;
+const { pathName, programOnPath } = module_backends_path_program;
 const { shProgram } = module_backends_sh;
 const { windowsFolder } = module_backends_windows_folder;
 const { childKeeps, programKeeps } = module_program_environment_rules;

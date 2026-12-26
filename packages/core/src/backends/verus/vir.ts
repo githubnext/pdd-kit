@@ -423,7 +423,7 @@ export function readVirLog(text: string): VirLog {
 }
 
 /** A trait impl as `--log impl-names` lists it: the trait, the type it is for, and where rustc says the impl is (a derive's or a macro's own place for an impl one wrote). */
-export type ImplName = { trait: RustName; self: RustName; file: string; line: number; macro: boolean };
+export type ImplName = { trait: RustName; self: RustName; file: string; line: number; column: number; macro: boolean };
 
 /**
  * The trait impls of `crate.impl_names`, the file `--log impl-names` writes, by their path in `log`, the VIR log of the
@@ -457,7 +457,7 @@ export function readImplNames(text: string, log: VirLog): Map<VirPathText, ImplN
       else if (types[at] === "," && depth === 0) { end = at; break; }
     }
     const where = parseSpan(span.trim());
-    impls.set(path, { trait: rustName(trait.trim()), self: rustName(types.slice(0, end).trim()), file: where.file, line: where.line, macro: where.macro });
+    impls.set(path, { trait: rustName(trait.trim()), self: rustName(types.slice(0, end).trim()), file: where.file, line: where.line, column: where.column, macro: where.macro });
   }
   return impls;
 }

@@ -19,12 +19,12 @@ import { printedPath } from "../src/workflows/lib/printed-path.ts";
  * and this joins them, in the order they import each other, into one module that keeps each in a scope of its own.
  *
  *   node scripts/verus-trust-gate.ts   after a change to src/backends/verus/{account,vir,vir-rules,trust-list-rules,trust,impl-heads,ascii,ascii-rules,rusttext,rust-text-rules,derive-rules,derives,justify,expand,system,platform-rules}.ts,
- *   src/backends/unzip-rules.ts or src/readers/verus-run.ts
+ *   or to another module it carries (verusGateModules)
  */
 
 const repository = fileURLToPath(new URL("..", import.meta.url));
 /** The modules in the order each one's imports come before it, each by its path from src/backends/verus. */
-export const verusGateModules = ["../../workflows/lib/printed-path", "../../shell-words", "platform-rules", "system", "../unzip-rules", "rust-text-rules", "rusttext", "derive-rules", "derives", "ascii-rules", "ascii", "vir-rules", "vir", "trust-list-rules", "trust", "expand-rules", "impl-heads", "attribute-rules", "justify", "expand", "../../readers/verus-run", "../../trust/ledger-record-rules", "../../trust/ledger-rules", "../../trust/ledger", "../../mcp/protocol-rules", "../../path-rules", "../../workflows/lib/repository-paths", "../link-walk", "../tools-home", "../windows-folder", "../../readers/windows-acl", "../../readers/macos-acl", "account-run-rules", "account-folder-rules", "account"];
+export const verusGateModules = ["../../workflows/lib/printed-path", "../../shell-words", "platform-rules", "system", "../unzip-rules", "rust-text-rules", "rusttext", "derive-rules", "derives", "ascii-rules", "ascii", "vir-rules", "vir", "trust-list-rules", "trust", "expand-rules", "impl-heads", "attribute-rules", "justify", "expand", "../../readers/verus-run", "../../trust/ledger-record-rules", "../../trust/ledger-rules", "../../trust/ledger", "../../mcp/protocol-rules", "../../path-rules", "../../workflows/lib/repository-paths", "../link-walk", "../tools-home", "../windows-folder", "../../program-environment-rules", "../path-folders", "../path-program", "../sh", "../../launch-args-rules", "../../program-launch", "../../process-group-rules", "../../process-stat-rules", "../../readers/process-list", "../../process-group", "../../readers/windows-acl", "../../readers/macos-acl", "account-run-rules", "account-folder-rules", "account"];
 
 /** The name the gate gives a module's scope, from its path from src/backends/verus. */
 const moduleVariable = (name: string) => `module_${posix.normalize(posix.join("backends/verus", name)).replace(/[^A-Za-z0-9]/g, "_")}`;
@@ -97,7 +97,7 @@ export function joinEmitted(emitted: ReadonlyMap<string, string>, modules: reado
           nodeModules.add(from);
           target = nodeVariable(from);
         } else {
-          const supplier = /^\.\.?\//.test(from) ? posix.normalize(posix.join(posix.dirname(file), from)) : undefined;
+          const supplier = /^\.\.?\//.test(from) ? posix.relative("backends/verus", posix.join("backends/verus", posix.dirname(file), from)) : undefined;
           if (supplier === undefined || !expected.includes(supplier)) throw new Error(`${printedPath(file)} imports something trust-gate.mjs can't carry: ${statement.getText()} (not a Node module or another of the gate's modules)`);
           if (expected.indexOf(supplier) > expected.indexOf(file)) throw new Error(`${printedPath(file)} imports something trust-gate.mjs can't carry: ${statement.getText()} (${supplier} comes after it in verusGateModules, so its exports wouldn't be there yet)`);
           const missing = named.elements.map(element => (element.propertyName ?? element.name).text).filter(binding => !exportsOf.get(supplier)!.includes(binding));

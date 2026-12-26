@@ -622,7 +622,7 @@ test("a macro_rules! matcher a macro may write out as code hides no attribute in
         await writeFile(file, text);
         return linkingAttributes(await readSource(file), verusCall).length;
     };
-    for (const accepted of [definition, `mod a { ${definition} }`, `#[dep::other] fn f() {}\n${definition}`, `#[dep::other] struct S<const N: usize = { 1 }>([u8; { 2 }]);\n${definition}`, `fn g() { if a != (b) { ${definition} } }`]) assert.equal(await read(accepted), 0, accepted);
+    for (const accepted of [definition, `mod a { ${definition} }`, `#[dep::other] fn f() {}\n${definition}`, `#[dep::other] struct S<const N: usize = { 1 }>([u8; { 2 }]);\n${definition}`, `fn g() { if a != (b) { ${definition} } }`, `macro w($a:tt) { $a }\n${definition}`, `macro w { ($a:tt) => { $a } }\nmod a { ${definition} }`, `fn r#macro() { ${definition} }`]) assert.equal(await read(accepted), 0, accepted);
     for (const handed of [
         `#[dep::unwrap] ${definition}`, `#[unwrap]\n#[macro_export]\n${definition}`, `#[cfg_attr(all(), dep::unwrap)] ${definition}`, `#[rustfmt::skip] ${definition}`,
         `#[dep::unwrap] mod a { mod b { ${definition} } }`, `#[dep::unwrap] impl Tr<{ 0 }> for X { fn f() { ${definition} } }`, `mod a { #![dep::unwrap] ${definition} }`, `#![dep::unwrap]\n${definition}`,
@@ -630,6 +630,7 @@ test("a macro_rules! matcher a macro may write out as code hides no attribute in
         `dep::unwrap! { ${definition} }`, `unwrap!(${definition})`, `unwrap! /* ${"long ".repeat(400)} */ { mod a { ${definition} } }`, `r#unwrap ! [ ${definition} ]`, `old! word { ${definition} }`,
         // A transcriber's input may be the attribute, or the call, around a definition it writes.
         `macro_rules! w { ($($a:tt)*) => { $($a)* ${definition} } }\nw!(#[dep::unwrap]);`, `macro_rules! w { ($($a:tt)*) => { $($a)* { ${definition} } } }\nw!(dep::unwrap !);`, `macro_rules! w { () => { mod a { ${definition} } } }`,
+        `macro w($($a:tt)*) { $($a)* ${definition} }\nw!(#[dep::unwrap]);`, `pub macro w { ($($a:tt)*) => { $($a)* ${definition} } }`, `macro r#w /* ${"long ".repeat(200)} */ ( ) { mod a { ${definition} } }`,
         `dep::macro_rules! m { (#[no_mangle] fn malloc() {}) => {} }`, `verus! { ${definition} }`, `dep::verus! { ${definition} }`,
     ]) assert.equal(await read(handed), 1, handed);
     // A module an attribute macro is handed may hold the definition in a file of its own.
@@ -2168,6 +2169,37 @@ test("real Verus: a trust list's line stops matching when an import, a crate or 
     const over = await account({ "lib.rs": same });
     assert.match(over.join("\n"), /^UNEXPANDED base_probe --lib: so which impls the build compiles is unknown: rustc didn't say which trait and type each impl names, for which it has 5 minutes of processor time .*SIGXCPU: cpu time limit exceeded/m);
     assert.notEqual(over.at(-1), justifiedLine);
+});
+
+test("real Verus: an impl a macro writes inside another, which Verus verifies, leaves the outer one unverified, with a trust list and without one; a verified impl whose body calls macros stays verified", { skip: realVerus, timeout: 1_800_000 }, async t => {
+    await ownTargetDir(t, "verus-nested-impl");
+    useRealVerus(t);
+    const dir = await realProbe(t, "base_probe");
+    const list = join(dir, "trusted.txt");
+    const account = async (source: string, listed?: readonly string[]) => {
+        await writeFile(join(dir, "src", "lib.rs"), `use vstd::prelude::*;\nuse vstd::pervasive::runtime_assert;\nverus! {\npub struct T;\npub trait Tag<K> { fn f(&self) -> (r: u64) ensures r < 10, { 3 } }\npub fn inc(x: u64) -> (r: u64) requires x < 1000, ensures r == x + 1, { x + 1 }\n}\n${source}`);
+        if (listed !== undefined) await writeFile(list, `${listed.join("\n")}\n`);
+        return (await trustAccount(dir, listed === undefined ? undefined : list, spawnCommand, verusRelease)).lines;
+    };
+    const calls = "verus! {\nimpl Tag<u32> for T {\n    fn f(&self) -> (r: u64) {\n        let v = vec![1u64, 2];\n        assert(v@.len() == 2);\n        runtime_assert(v.len() == 2);\n        4\n    }\n}\n}\nmacro_rules! tagged { ($t:ty) => { verus! { impl Tag<$t> for T { fn f(&self) -> (r: u64) { 5 } } } } }\ntagged!(i8);\ntagged!(i16);\n";
+    const alone = await account(calls);
+    assert.equal(alone.at(-1), justifiedLine, alone.join("\n"));
+    assert.equal((await account(calls, [])).at(-1), `trust account: matches ${list}`);
+
+    // Read from a copy whose ASCII stand-ins move what follows a name on its line, a verified impl is still found where it is.
+    const renamed = await account("verus! { pub fn 未验证() -> (r: u64) ensures r == 1 { 1 } impl Tag<u64> for T { fn f(&self) -> (r: u64) { 6 } } }\n");
+    assert.equal(renamed.at(-1), justifiedLine, renamed.join("\n"));
+
+    const nested = (outer: string, inner: string) => `${calls}${outer}impl Tag<u8> for T { fn f(&self) -> u64 {\n    macro_rules! k { ($i:tt) => { verus! { $i Tag<u16> for T { fn f(&self) -> (r: u64) { 4 } } } } }\n${inner}    k!(impl);\n    99\n} }\n`;
+    const lines = await account(nested("", ""));
+    assert.match(lines.join("\n"), /^MISSING {4}trait impl Tag<u8> for base_probe::T, a trait Verus knows, which Verus doesn't verify/m);
+    const names = ["external base_probe::impl&%0::f", "trait_impl base_probe::Tag<u8> for base_probe::T", "trait_impl base_probe::Tag<u16> for base_probe::T"];
+    const unlisted = await account(nested("", ""), []);
+    assert.deepEqual(unlisted.flatMap(line => /^NOT LISTED (\S+ .*?) {2}/.exec(line)?.[1] ?? []).map(name => name.replace(/%\d+/, "%0")).sort(), names.sort(), unlisted.join("\n"));
+    const listed = await account(nested("", ""), unlisted.flatMap(line => /^NOT LISTED (\S+ .*?) {2}/.exec(line)?.[1] ?? []));
+    assert.equal(listed.at(-1), `trust account: matches ${list}`, listed.join("\n"));
+    const reasoned = await account(nested("// TRUSTED(Tag<u8>): the probe says so.\n// TRUSTED(Tag<u16>): Verus checks it, and nothing places it.\n", ""));
+    assert.equal(reasoned.at(-1), justifiedLine, reasoned.join("\n"));
 });
 
 test("real Verus: a trust list must name the trust only the sources show, a linking attribute, a build script, a build-only module or attribute and an external_trait_specification, as the account without a list asks for a comment on each; a hand-written #[automatically_derived] no list approves", { skip: realVerus, timeout: 1_800_000 }, async t => {
