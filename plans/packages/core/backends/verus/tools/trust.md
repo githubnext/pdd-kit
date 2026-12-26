@@ -523,15 +523,15 @@ export function piecesInOrder(items: ReportedItem[]): Piece[] {
   //@ ensures forall(p: nat, p < \result.length ==> exists(m: nat, m < items.length && !items[m].assumption && items[m].id + " " + items[m].path === \result[p].identity && items[m].ignored === \result[p].ignored && \result[p].key === items[m].id + " " + items[m].name && forall(n: nat, n < m ==> !(!items[n].assumption && items[n].id + " " + items[n].path === \result[p].identity && items[n].ignored === \result[p].ignored))))
 ```
 
-[`trust-list-rules.ts:284-290`](https://github.com/githubnext/pdd-kit/blob/4b88a15390df54ed0aab2e38e0309baf760659e9/packages/core/src/backends/verus/trust-list-rules.ts#L284-L290)
+[`trust-list-rules.ts:284-290`](https://github.com/githubnext/pdd-kit/blob/d6928ed72928cc09fed7989e5bc1182163f55431/packages/core/src/backends/verus/trust-list-rules.ts#L284-L290)
 
 ```typescript
-export function implNeedsLine(isUnsafe: boolean, reported: number, compiled: number): boolean {
+export function implNeedsLine(isUnsafe: boolean, reported: number, written: number): boolean {
   //@ type reported nat
-  //@ type compiled nat
-  // An impl Verus doesn't verify goes without a trust list line of its own only when it is safe and Verus's log reports at least as many impls like it as the build compiles
-  //@ ensures \result <==> (isUnsafe || reported < compiled)
-  return isUnsafe || reported < compiled;
+  //@ type written nat
+  // An impl Verus doesn't verify goes without a trust list line of its own only when it is safe, Verus's log reports an impl written on its line, and no other impl is written there
+  //@ ensures \result <==> (isUnsafe || reported === 0 || written !== 1)
+  return isUnsafe || reported === 0 || written !== 1;
 }
 ```
 
@@ -7423,30 +7423,30 @@ Scenario: refuteFirstReportKeys
 </details>
 
 <details>
-<summary>An impl Verus doesn't verify goes without a trust list line of its own only when it is safe and Verus's log reports at least as many impls like it as the build compiles</summary>
+<summary>An impl Verus doesn't verify goes without a trust list line of its own only when it is safe, Verus's log reports an impl written on its line, and no other impl is written there</summary>
 
 ```mermaid
 flowchart LR
   I["impl the build compiles, not verified"] --> U{"unsafe?"}
   U -- yes --> L["needs a line: unsafe_impl Send for app::Handle"]
-  U -- no --> R{"log reports as many as the build compiles?"}
+  U -- no --> R{"log reports the one impl on its line?"}
   R -- no --> T["needs a line: trait_impl Eq for app::Kept"]
-  R -- yes --> N["no line: its methods or drop are listed"]
+  R -- yes --> N["no line: its methods are listed"]
 ```
 
-**Caption:** Every unsafe impl is named. A safe one is named unless the log's own items already stand for it.
+**Caption:** Every unsafe impl is named. A safe one is named unless the log reports it, and only it, on its source line.
 
 **Formal spec**
 
-[`trust-list-rules.ts:284-290`](https://github.com/githubnext/pdd-kit/blob/4b88a15390df54ed0aab2e38e0309baf760659e9/packages/core/src/backends/verus/trust-list-rules.ts#L284-L290)
+[`trust-list-rules.ts:284-290`](https://github.com/githubnext/pdd-kit/blob/d6928ed72928cc09fed7989e5bc1182163f55431/packages/core/src/backends/verus/trust-list-rules.ts#L284-L290)
 
 ```typescript
-export function implNeedsLine(isUnsafe: boolean, reported: number, compiled: number): boolean {
+export function implNeedsLine(isUnsafe: boolean, reported: number, written: number): boolean {
   //@ type reported nat
-  //@ type compiled nat
-  // An impl Verus doesn't verify goes without a trust list line of its own only when it is safe and Verus's log reports at least as many impls like it as the build compiles
-  //@ ensures \result <==> (isUnsafe || reported < compiled)
-  return isUnsafe || reported < compiled;
+  //@ type written nat
+  // An impl Verus doesn't verify goes without a trust list line of its own only when it is safe, Verus's log reports an impl written on its line, and no other impl is written there
+  //@ ensures \result <==> (isUnsafe || reported === 0 || written !== 1)
+  return isUnsafe || reported === 0 || written !== 1;
 }
 ```
 
@@ -7492,12 +7492,12 @@ Scenario: spotUnreportedImplNeedsLine
 </details>
 
 <details>
-<summary>Scenario: spotPartlyReportedImplsNeedLines</summary>
+<summary>Scenario: spotSharedLineImplsNeedLines</summary>
 
 ```gherkin
-@test @proved @spotPartlyReportedImplsNeedLines
-Scenario: spotPartlyReportedImplsNeedLines
-  Given the build compiles 2 impls alike and the log reports 1
+@test @proved @spotSharedLineImplsNeedLines
+Scenario: spotSharedLineImplsNeedLines
+  Given 2 impls written on one line, of which the log reports 1
   When  the account is compared with a trust list
   Then  each needs a line, since neither can be told to be the one reported
 ```
