@@ -334,20 +334,38 @@ function macroBodies(code: string): { open: number; close: number }[] {
  */
 const inertAttribute = /^\s*(?:allow|warn|deny|forbid|expect|cfg|doc|deprecated|must_use|inline|cold|repr|non_exhaustive|macro_export|macro_use|feature|no_std|no_main|recursion_limit|type_length_limit|crate_type|crate_name)\s*(?:[=(]|$)/;
 
-/** Where the item, statement or expression that starts at `at` of masked Rust `code` may last end: at its body's brace or its `;`, or where what encloses it ends. */
+/** The clauses of a Verus function's contract, whose expressions can hold braces before the body's. */
+const clauseWord = /(?:requires|ensures|default_ensures|returns|recommends|decreases|opens_invariants|no_unwind|invariant|atomically|via|when|with|by)(?![A-Za-z0-9_])/y;
+
+/** What can only be past an item, right after one of its braces: nothing, the end of what encloses it, an attribute, or a word that starts an item and continues no expression. */
+const pastItem = /^\s*(?:$|[)\]}#]|(?:pub|fn|mod|impl|trait|struct|enum|union|type|use|static|const|extern|async|default|macro_rules|proof|spec|exec|open|closed|uninterp|broadcast|tracked|ghost|global)(?![A-Za-z0-9_]))/;
+
+/**
+ * Where the item, statement or expression that starts at `at` of masked Rust `code` may last end: at its body's brace or
+ * its `;`, or where what encloses it ends. A brace of a function with a contract may be the contract's, so it ends one
+ * only when what follows can't be more of it.
+ */
 function itemEnd(code: string, at: number): number {
   const bodied = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:default|unsafe|const|async|safe|extern(?:\s+"[^"]*")?)\s+)*(?:fn|mod|impl|trait|struct|enum|union|macro_rules)(?![A-Za-z0-9_])/.test(code.slice(at, at + 400));
   let brackets = 0;
   let angles = 0;
+  let contract = false;
   for (; at < code.length; at++) {
     const char = code[at]!;
+    if (bodied && !contract && brackets === 0 && !/[A-Za-z0-9_#']/.test(code[at - 1] ?? "")) {
+      clauseWord.lastIndex = at;
+      contract = clauseWord.test(code);
+      // A contract's `<` compares.
+      if (contract) angles = 0;
+    }
     if ("([{".includes(char)) brackets++;
     else if (")]}".includes(char)) {
       if (brackets === 0) return at;
       brackets--;
-      if (char === "}" && brackets === 0 && angles === 0 && bodied) return at + 1;
+      if (char === "}" && brackets === 0 && angles === 0 && bodied && (!contract || pastItem.test(code.slice(at + 1, at + 400)))) return at + 1;
     } else if (brackets > 0) continue;
     else if (char === ";") return at + 1;
+    else if (contract) continue;
     else if (char === "<") angles++;
     else if (closesGeneric(code, at)) angles = Math.max(0, angles - 1);
   }

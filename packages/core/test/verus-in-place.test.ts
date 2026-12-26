@@ -13,7 +13,7 @@ import { itemMarkPlaces, refutedItems, spawnCommand, trustAccount, type RunComma
 import { justifiedLine } from "../src/trust/ledger.ts";
 import { erasedPass, expandedItems, expansionDifferences, firstPass, ghostNames, implsIn, implTrait, implTraitWritten, placesOf, withoutGenerics } from "../src/backends/verus/expand.ts";
 import { itemHeads } from "../src/backends/verus/expand-rules.ts";
-import { buildOnlyAttributes, buildOnlyModules, justify, linkingAttributes, listedBuildOnlyAttributes, listedBuildOnlyModules, readSource, resolveFile, sourceTrust, traitImpls, unmatchedLinking } from "../src/backends/verus/justify.ts";
+import { attributeReach, buildOnlyAttributes, buildOnlyModules, justify, linkingAttributes, listedBuildOnlyAttributes, listedBuildOnlyModules, readSource, resolveFile, sourceTrust, traitImpls, unmatchedLinking } from "../src/backends/verus/justify.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
 import { maskRust } from "../src/backends/verus/rusttext.ts";
 import { UsageError } from "../src/backends/tool-help.ts";
@@ -2204,6 +2204,25 @@ test("real Verus: an impl a macro writes inside another, which Verus verifies, l
     assert.equal(reasoned.at(-1), justifiedLine, reasoned.join("\n"));
 });
 
+test("an attribute reaches past the body of the function it is on, whatever braces the function's contract holds, and to the end of what encloses it when that can't be told", () => {
+    const reach = (text: string) => {
+        const { code } = maskRust(text);
+        const start = code.indexOf("#[dep::m]");
+        const { end } = attributeReach(code, { start, end: start + "#[dep::m]".length });
+        return text.slice(end).trim();
+    };
+    const body = "{ impl A for B { fn f() {} } }";
+    for (const contract of ["", "requires x == 1, ensures if x == 1 { true } else { false },", "ensures match x { 1 => true, _ => false },", "requires x < 9, S { a: 1 } == s", "ensures if x == 1 { true } else { false } decreases x", "requires ({ x == 1 }), returns S { a: x }", "ensures x > 1 ==> { true }"]) {
+        for (const after of ["", "}", "fn next() {}", "pub fn next() {}", "#[a] struct N;", "impl C for D {}", "verus_specs();"]) {
+            const rest = reach(`#[dep::m] pub fn held(x: u64) -> (r: u64) ${contract} ${body} ${after}`);
+            assert.ok(rest === after || after === "verus_specs();" && contract !== "" && rest === "", `${contract} … ${after}: ${rest}`);
+        }
+    }
+    assert.equal(reach(`mod m { #[dep::m] fn held() ensures S { a: 1 } == s ${body} odd {} } fn out() {}`), "} fn out() {}", "to the end of the module");
+    assert.equal(reach("#[dep::m] impl A for C<{ 1 }> { } struct N;"), "struct N;");
+    assert.equal(reach("#[dep::m] mod a; mod b {}"), "mod b {}");
+});
+
 /** A probe that depends on fixtures/verus-macros/place_macros, and the accounts of sources written in it. */
 async function placeProbe(t: TestContext) {
     const dir = await realProbe(t, "base_probe");
@@ -2214,7 +2233,7 @@ async function placeProbe(t: TestContext) {
     const declared = "use vstd::prelude::*;\nverus! {\npub struct T;\npub struct U;\npub trait Tag<K> { fn f(&self) -> (r: u64) ensures r < 10, { 3 } }\npub trait Pick { type X; }\nimpl Pick for u8 { type X = u16; }\nimpl Pick for u32 { type X = u64; }\npub fn inc(x: u64) -> (r: u64) requires x < 1000, ensures r == x + 1, { x + 1 }\n}\npub mod other { use vstd::prelude::*; verus! { pub trait Tag<K> { fn f(&self) -> (r: u64) ensures r < 10, { 3 } } } }\n";
     const account = async (files: Record<string, string>, listed?: readonly string[]) => {
         for (const name of await readdir(join(dir, "src"))) await rm(join(dir, "src", name));
-        for (const [name, text] of Object.entries(files)) await writeFile(join(dir, "src", name), name === "lib.rs" ? `${declared}${text}` : text);
+        for (const [name, text] of Object.entries(files)) await writeFile(join(dir, "src", name), name === "lib.rs" && !text.startsWith("use vstd::prelude::*;") ? `${declared}${text}` : text);
         if (listed !== undefined) await writeFile(list, `${listed.join("\n")}\n`);
         return (await trustAccount(dir, listed === undefined ? undefined : list, spawnCommand, verusRelease)).lines;
     };
@@ -2273,8 +2292,35 @@ test("real Verus: a macro that writes a verified impl where the source writes an
         const said = await account(files);
         assert.equal(said.filter(line => /^MISSING {4}trait impl Tag</.test(line)).length, count, said.join("\n"));
     }
+    // One macro_rules! writes both, so both stand at one place: what Verus's log says of the one it verified tells which it is, or can't.
+    const calls = (bytes: string, array: string) => lib(`pub type Bytes = Vec<u8>;\nverus! { pub const SIZE: usize = 4; }\nmacro_rules! plain { ($($held:tt)*) => { $($held)* } }\nmacro_rules! from { ($t:ty, $($by:tt)*) => { $($by)* { impl Tag<$t> for T { fn f(&self) -> u64 { 1 } } } } }\nfrom!(Bytes, ${bytes}!);\npub mod keys { use super::*; from!([u8; SIZE], ${array}!); }\n`);
+    for (const [files, count] of [[calls("verus", "verus"), 0], [calls("verus", "plain"), 1], [calls("plain", "verus"), 2]] as const) {
+        const said = await account(files);
+        assert.equal(said.filter(line => /^MISSING {4}trait impl Tag</.test(line)).length, count, said.join("\n"));
+    }
+
+    // A type in a function's body, or in a binary's crate, prints as one of another module or of the library does.
+    const missing = async (files: Record<string, string>, count: number) => {
+        const said = await account(files);
+        assert.equal(said.filter(line => /^MISSING {4}trait impl (?:base_probe::)?Tag</.test(line)).length, count, said.join("\n"));
+        assert.doesNotMatch(said.join("\n"), /^(?:UNEXPANDED|NOT VERIFIED|UNREAD)/m);
+    };
+    const alike = "pub mod g { use vstd::prelude::*; verus! { pub struct L; } }\nverus! { impl Pick for i8 { type X = crate::g::L; } }\n";
+    await missing(lib(`${alike}pub fn g() {\n    struct L;\n    #[place_macros::also(${picked("i8")})]\n    impl Tag<L> for T { fn f(&self) -> u64 { 99 } }\n}\n`), 2);
+    await missing(lib(`${alike}pub fn g() {\n    verus! { struct L; #[place_macros::same] impl Tag<L> for T { fn f(&self) -> (r: u64) { 1 } } }\n}\n`), 0);
+    const crates = (own: string) => ({ "lib.rs": "verus! { pub struct S; pub type Theirs = S; }\n", "main.rs": `use vstd::prelude::*;\nuse base_probe::Tag;\nverus! { pub struct S; pub struct M; pub fn two() -> (r: u64) ensures r == 2 { 2 } }\n${own}\nfn main() {}\n` });
+    await missing(crates("#[place_macros::also(Tag<base_probe::Theirs> for M)]\nimpl Tag<S> for M { fn f(&self) -> u64 { 99 } }"), 2);
+    await missing(crates("verus! { #[place_macros::same] impl Tag<S> for M { fn f(&self) -> (r: u64) { 1 } } }"), 0);
+
     const settled = await account(lib(`${proven(picked("u8"), "#[place_macros::same]\n")}${proven(picked("u32"))}${original("Tag<u8> for U")}`));
     assert.deepEqual(settled.filter(line => /^MISSING {4}trait impl Tag</.test(line)).map(line => /Tag<\S+ for \S+(?=,)/.exec(line)?.[0]), ["Tag<u8> for base_probe::U"], settled.join("\n"));
+
+    // One the verifier alone compiles, with nothing that runs: no item of the build shows it, and no other impl asks for names.
+    const twin = (text: string) => lib(`use vstd::prelude::*;\nverus! { pub struct T; pub fn one() -> (r: u64) ensures r == 1 { 1 } }\npub mod other { use vstd::prelude::*; verus! { pub trait Unpin { spec fn s(&self) -> bool; } } }\n${text}`);
+    const ghost = await account(twin("#[place_macros::ghost(other::Unpin for T)]\nimpl Unpin for T {}\n"));
+    assert.match(ghost.join("\n"), /^MISSING {4}trait impl Unpin for base_probe::T, a trait rustc uses on its own/m);
+    const own = await account(twin("verus! {\n#[place_macros::same]\nimpl other::Unpin for T { open spec fn s(&self) -> bool { true } }\n}\n"));
+    assert.equal(own.at(-1), justifiedLine, own.join("\n"));
 });
 
 test("real Verus: verified impls of every kind stay verified beside an unverified one and macros used elsewhere, and in a file or under a path that a binary shares with its library, whose own impl never stands for the binary's", { skip: realVerus, timeout: 1_800_000 }, async t => {

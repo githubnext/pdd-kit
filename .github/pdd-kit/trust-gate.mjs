@@ -35007,11 +35007,12 @@ function itemOf(text) {
     };
     within(node);
     const impl = node.includes(`\n${" ".repeat(16)}kind: Impl(\n`);
+    const module = index === "0" || node.includes(`\n${" ".repeat(16)}kind: Mod(\n`);
     if (!impl && !node.includes(`\n${" ".repeat(16)}kind: TyAlias(\n`))
-        return { index: Number(index), holds, impl, bodies: new Map() };
+        return { index: Number(index), holds, module, impl, bodies: new Map() };
     // Copies, so that the little kept of a tree doesn't hold all of it in memory.
     const kept = (part) => Buffer.from(part).toString();
-    return { index: Number(index), holds, impl, node: kept(node), bodies: impl ? new Map([...bodies].map(([number, body]) => [number, kept(body)])) : new Map() };
+    return { index: Number(index), holds, module, impl, node: kept(node), bodies: impl ? new Map([...bodies].map(([number, body]) => [number, kept(body)])) : new Map() };
 }
 /** Whether the type a path at `lines[path.at]` is projected from, `<X as Trait>::Item`, names one of the impl's own parameters. */
 function projectedFromParameter(lines, path) {
@@ -35047,6 +35048,14 @@ async function readImplHeads(tree) {
     }
     if (rest !== "")
         return undefined;
+    // The items written directly in a module: any other is in a body.
+    const inModules = new Set();
+    for (const queue = [0]; queue.length > 0;)
+        for (const held of items.get(queue.pop())?.holds ?? []) {
+            if (!inModules.has(held) && items.get(held)?.module)
+                queue.push(held);
+            inModules.add(held);
+        }
     /** The type `path` names through the crate's aliases, or why it can't be told. */
     const follow = (path) => {
         if (path.kind !== "TyAlias" || isToolchainCrate(path.means.split("::")[0]))
@@ -35097,8 +35106,9 @@ async function readImplHeads(tree) {
                 const means = "why" in followed ? path.means : followed.means;
                 const [written, full] = projected ? [path.written, means].map(name => name.split("::").slice(0, -1).join("::")) : [path.written, means];
                 const exact = !projected && !("why" in followed) && ["Trait", "Struct", "Enum", "Union", "PrimTy"].includes(followed.kind);
-                if (!head.paths.some(other => other.written === written && other.means === full && other.exact === exact))
-                    head.paths.push({ written, means: full, exact });
+                const vague = !("why" in followed) && followed.local !== undefined && !inModules.has(followed.local);
+                if (!head.paths.some(other => other.written === written && other.means === full && other.exact === exact && (other.vague === true) === vague))
+                    head.paths.push({ written, means: full, exact, ...vague ? { vague } : {} });
             }
         }
         const trait = pathsOf(node.slice(of + 1, self).split("\n"))[0];
@@ -35141,7 +35151,8 @@ function sameType(one, other) {
         return "parameter" in one && "parameter" in other && one.parameter === other.parameter ? "same" : "differs";
     if (one.name !== other.name)
         return "differs";
-    return sameTypes(one.args, other.args, one.partly === true || other.partly === true, one.name.includes("::"), isToolchainCrate(one.name.split("::")[0]));
+    const args = sameTypes(one.args, other.args, one.partly === true || other.partly === true, one.name.includes("::"), isToolchainCrate(one.name.split("::")[0]));
+    return args === "same" && (one.vague || other.vague) ? "unknown" : args;
 }
 /** The same of two lists. With `defaults`, those of an item a crate declares, one may leave out what the item has a default for. */
 function sameTypes(one, other, partly, defaults, toolchain) {
@@ -35256,12 +35267,13 @@ function writtenIdentity(head, paths, resolved) {
             return list === undefined && primitives.has(name) ? { name, args } : unread;
         if (means.length > 1 || !means[0].exact || undistinguished.test(means[0].means))
             return unread;
-        return { name: means[0].means, args };
+        return { name: means[0].means, args, ...means[0].vague ? { vague: true } : {} };
     };
     self = typeOf(parts.self);
     const trait = written.exec(plain(parts.trait.trim().replace(/\s*(::|[<>,])\s*/g, "$1")));
     const args = trait?.[2] === undefined ? [] : splitOutside(trait[2], ",").filter(item => item !== "" && !lifetime.test(item)).map(typeOf);
-    return { trait: undistinguished.test(resolved) ? unread : { name: resolved, args: [] }, types: trait === null ? [self, unread] : [self, ...args] };
+    const vague = paths.some(entry => entry.means === resolved && entry.vague);
+    return { trait: undistinguished.test(resolved) ? unread : { name: resolved, args: [], ...vague ? { vague: true } : {} }, types: trait === null ? [self, unread] : [self, ...args] };
 }
 /** Whether the bracket that opens masked Rust `text` closes at its end. */
 function closes(text) {
@@ -35336,6 +35348,65 @@ function renamedIdentity(identity, back) {
     return { trait: type(identity.trait), types: identity.types.map(type) };
 }
 /**
+ * Which of `impls` impls, by number, are surely one of a log's `paths`: every way to give each path an impl of its own
+ * gives this one a path that checks it whole. A path is the impls it could be, each with whether the path, when it is
+ * that impl's, checks all of it. An impl is judged by the paths it is linked with, through impls that could be more than
+ * one, and none of them is sure when those can't each have one. The order of the impls and the paths never matters.
+ */
+function surelyPaths(impls, paths) {
+    const pathOf = new Map();
+    const implOf = new Map();
+    /**
+     * Gives `path` an impl, moving other paths to another where that frees one, and says whether it can. With `without`, it
+     * only tries, as though that impl had no path and could take none that checks it whole.
+     */
+    const place = (path, without) => {
+        const from = new Map();
+        const queue = [path];
+        for (const at of queue) {
+            for (const [impl, whole] of paths[at]) {
+                if (from.has(impl) || impl === without && whole)
+                    continue;
+                from.set(impl, at);
+                const held = impl === without ? undefined : pathOf.get(impl);
+                if (held !== undefined) {
+                    queue.push(held);
+                    continue;
+                }
+                if (without !== undefined)
+                    return true;
+                // Back along the way here: each path takes the impl it was tried with, and leaves its own to the one before.
+                for (let free = impl; free !== undefined;) {
+                    const taker = from.get(free);
+                    const left = implOf.get(taker);
+                    pathOf.set(free, taker);
+                    implOf.set(taker, free);
+                    free = left;
+                }
+                return true;
+            }
+        }
+        return false;
+    };
+    const over = paths.flatMap((_, path) => place(path) ? [] : [path]);
+    // What is linked with a path that is left over: nothing says which of them the log holds.
+    const linked = new Set();
+    for (const queue = [...over]; queue.length > 0;) {
+        for (const impl of paths[queue.pop()].keys()) {
+            if (linked.has(impl))
+                continue;
+            linked.add(impl);
+            for (const [path, could] of paths.entries())
+                if (could.has(impl))
+                    queue.push(path);
+        }
+    }
+    return new Set(Array.from({ length: impls }, (_, impl) => impl).filter(impl => {
+        const path = pathOf.get(impl);
+        return path !== undefined && !linked.has(impl) && paths[path].get(impl) === true && !place(path, impl);
+    }));
+}
+/**
  * How a trust list names the impl whose head `text` writes: its trait, its type and its parameters and bounds as written,
  * each path in it by the full path of the item it means, `core::marker::Send for app::Handle`, so a line approves no
  * other. A path of `paths` that the text doesn't hold whole follows in brackets with its meaning. A raw name is written
@@ -35363,7 +35434,7 @@ function listedName(text, paths) {
     const beside = paths.filter(({ written }) => !placed.has(written)).map(({ written, means }) => `${written} = ${means}`);
     return `${words}${beside.length ? ` (${beside.join(", ")})` : ""}`.trim().replace(/\s+/g, " ").replaceAll("#", "\\u{23}");
 }
-return { readImplHeads, sameType, sameImpl, writtenIdentity, loggedIdentity, loggedDrop, renamedIdentity, listedName };
+return { readImplHeads, sameType, sameImpl, writtenIdentity, loggedIdentity, loggedDrop, renamedIdentity, surelyPaths, listedName };
 })();
 
 // attribute-rules.ts
@@ -36801,26 +36872,44 @@ function macroBodies(code) {
  * a macro on the item, and neither is a tool's (`rustfmt::skip`), whose name a module can take.
  */
 const inertAttribute = /^\s*(?:allow|warn|deny|forbid|expect|cfg|doc|deprecated|must_use|inline|cold|repr|non_exhaustive|macro_export|macro_use|feature|no_std|no_main|recursion_limit|type_length_limit|crate_type|crate_name)\s*(?:[=(]|$)/;
-/** Where the item, statement or expression that starts at `at` of masked Rust `code` may last end: at its body's brace or its `;`, or where what encloses it ends. */
+/** The clauses of a Verus function's contract, whose expressions can hold braces before the body's. */
+const clauseWord = /(?:requires|ensures|default_ensures|returns|recommends|decreases|opens_invariants|no_unwind|invariant|atomically|via|when|with|by)(?![A-Za-z0-9_])/y;
+/** What can only be past an item, right after one of its braces: nothing, the end of what encloses it, an attribute, or a word that starts an item and continues no expression. */
+const pastItem = /^\s*(?:$|[)\]}#]|(?:pub|fn|mod|impl|trait|struct|enum|union|type|use|static|const|extern|async|default|macro_rules|proof|spec|exec|open|closed|uninterp|broadcast|tracked|ghost|global)(?![A-Za-z0-9_]))/;
+/**
+ * Where the item, statement or expression that starts at `at` of masked Rust `code` may last end: at its body's brace or
+ * its `;`, or where what encloses it ends. A brace of a function with a contract may be the contract's, so it ends one
+ * only when what follows can't be more of it.
+ */
 function itemEnd(code, at) {
     const bodied = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:default|unsafe|const|async|safe|extern(?:\s+"[^"]*")?)\s+)*(?:fn|mod|impl|trait|struct|enum|union|macro_rules)(?![A-Za-z0-9_])/.test(code.slice(at, at + 400));
     let brackets = 0;
     let angles = 0;
+    let contract = false;
     for (; at < code.length; at++) {
         const char = code[at];
+        if (bodied && !contract && brackets === 0 && !/[A-Za-z0-9_#']/.test(code[at - 1] ?? "")) {
+            clauseWord.lastIndex = at;
+            contract = clauseWord.test(code);
+            // A contract's `<` compares.
+            if (contract)
+                angles = 0;
+        }
         if ("([{".includes(char))
             brackets++;
         else if (")]}".includes(char)) {
             if (brackets === 0)
                 return at;
             brackets--;
-            if (char === "}" && brackets === 0 && angles === 0 && bodied)
+            if (char === "}" && brackets === 0 && angles === 0 && bodied && (!contract || pastItem.test(code.slice(at + 1, at + 400))))
                 return at + 1;
         }
         else if (brackets > 0)
             continue;
         else if (char === ";")
             return at + 1;
+        else if (contract)
+            continue;
         else if (char === "<")
             angles++;
         else if (closesGeneric(code, at))
@@ -41134,7 +41223,7 @@ const { findUnzipLines, unzipLine } = module_backends_unzip_rules;
 const { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset } = module_backends_verus_derives;
 const { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, headReads, implSelfWritten, implsIn, implTrait, implTraitWritten, macroDefinitions, placesOf, withoutGenerics } = module_backends_verus_expand;
 const { itemHeads } = module_backends_verus_expand_rules;
-const { listedName, loggedDrop, loggedIdentity, readImplHeads, renamedIdentity, sameImpl, writtenIdentity } = module_backends_verus_impl_heads;
+const { listedName, loggedDrop, loggedIdentity, readImplHeads, renamedIdentity, sameImpl, surelyPaths, writtenIdentity } = module_backends_verus_impl_heads;
 const { attributeReach, justify, linkingAttributes, listWord, linkingPlaces, buildOnlyAttributes, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, sourceTrust, traitImpls, unmatchedLinking } = module_backends_verus_justify;
 const { closingBracket, lineOf } = module_backends_verus_rust_text_rules;
 const { closingCount, driftOf, isErrorLine, runCut } = module_backends_verus_account_run_rules;
@@ -43000,7 +43089,7 @@ async function compiledImpls(crate, packageName, crateName, flags, edition, run,
         }
         // An `impl` no reading here accounts for, in a type (`impl Trait`) or a macro's definition, is counted, never read.
         if (!accounted(impls) || [...mask.code.matchAll(/(?<![\p{XID_Continue}])impl(?![\p{XID_Continue}])/gu)].length !== written.length) {
-            const why = await nameImpls(heads, copy.at(crate), packageName, flags, run, metadata, crate);
+            const why = await nameImpls(heads, copy.at(crate), packageName, crateName, flags, run, metadata, crate);
             if (why !== undefined)
                 return { error: why };
         }
@@ -43048,7 +43137,7 @@ const namesMinutes = 30;
  * were read from, one for one and, among those written alike, in the same order. The HIR is hundreds of times as long as
  * the source, so it goes to a file.
  */
-async function nameImpls(heads, where, packageName, flags, run, metadata, crate) {
+async function nameImpls(heads, where, packageName, crateName, flags, run, metadata, crate) {
     const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-verus-names-"));
     let resolved;
     try {
@@ -43092,8 +43181,9 @@ async function nameImpls(heads, where, packageName, flags, run, metadata, crate)
         const unpinned = names.unpinned ?? (shared === undefined ? undefined : sharedName(shared));
         if (unpinned !== undefined)
             impl.unpinned = unpinned;
-        // A path into a crate whose name another has too doesn't say which it is in.
-        const identity = shared === undefined ? writtenIdentity(head.head, names.paths, names.trait) : undefined;
+        // A path into a crate whose name another has too, as a binary often has its library's, doesn't say which it is in.
+        const several = (name) => sharedCrateName(name, metadata) || flags[0] === "--bin" && name === crateName && metadata.packages.some(entry => libraryName(entry) === name);
+        const identity = writtenIdentity(head.head, names.paths.map(path => several(path.means.split("::")[0]) ? { ...path, vague: true } : path), names.trait);
         if (identity !== undefined)
             impl.identity = identity;
     }
@@ -44586,15 +44676,19 @@ const byCompiler = (impl) => impl.derived && impl.reference === true && impl.bui
  * The impls of `impls`, a build's, that Verus verified: the compiler's own record says it checked each. An impl path in
  * the log (`vir`) is at the impl that is written where rustc says the path's impl starts, when its every method starts
  * inside that impl's exact span too, and in no impl written inside it: a macro called in a method's body can write an
- * impl whose methods stand there as well. Each impl there, one per call of the `macro_rules!` it is written in, takes one
- * such path: of its trait, for its Self type, with a function of any mode, and with as many that run as the impl has.
+ * impl whose methods stand there as well. It can be an impl there, one per call of the `macro_rules!` they are written
+ * in, when it is of its trait, for its Self type, with a function of any mode, and with as many that run as it has.
  *
  * A macro can also write another impl in the very place of the one it was given, so a place alone doesn't say which of
- * the two Verus checked. Once rustc has named the impls, what each path and each impl is of decides, down to the
- * arguments (sameImpl): rustc compiles no two impls that are the same there. Where that can't decide between an impl and
- * another, neither counts as verified, if the other could stand in that place: it takes no path itself, and it is
- * written by a macro or a macro was given its tokens (`handed`), or it is another call's of the same `macro_rules!`.
- * Before, `impls` are only counted: when each has a path of its own, no other impl is left for Verus to have checked.
+ * the two Verus checked. An impl counts as verified when every way to give each of the log's paths an impl of its own
+ * gives this one a path (surelyPaths). What a path and an impl are of, down to the arguments, says whether the path could
+ * be that impl's (sameImpl), and rustc compiles no two impls that are the same there, so one that surely is leaves no
+ * other. Only an impl written there could, or one a macro wrote or was given the tokens of (`handed`). An impl also needs
+ * a path at the place it is written: one nothing places is never verified.
+ *
+ * Until rustc has named the impls, they are only counted: they count when each has a path at its own place, and no other
+ * impl is left for Verus to have checked. An impl with no function that runs can have its place taken by one that only
+ * the verifier compiles, which no count shows, so a macro that was given its tokens leaves it open.
  */
 function verifiedAmong(impls, vir, sources, dir, root) {
     const indexes = new Map();
@@ -44628,41 +44722,25 @@ function verifiedAmong(impls, vir, sources, dir, root) {
         entry.methods.push(method);
         paths.set(key, entry);
     }
-    const at = new Map();
-    for (const entry of paths.values())
-        if (!entry.mixed && entry.owner !== undefined)
-            at.set(entry.owner, [...at.get(entry.owner) ?? [], entry]);
     const same = (impl, { methods }) => sameImpl(impl.identity, methods[0].identity);
-    const fits = (impl, entry) => impl.traitName === lastRustSegment(friendlyName(entry.methods[0].trait))
-        && (entry.methods[0].self === undefined || !/^[A-Za-z_][A-Za-z0-9_:]*$/.test(impl.shown) || friendlyName(entry.methods[0].self) === impl.self)
-        && entry.methods.filter(method => method.exec).length === impl.methods && same(impl, entry) !== "differs";
-    // Each impl with the path it takes, one that is surely its own first.
-    const taken = new Map();
-    for (const sure of [true, false]) {
-        for (const impl of impls) {
-            if (impl.site === undefined || taken.has(impl))
-                continue;
-            const entry = at.get(impl.site.index)?.find(entry => ![...taken.values()].includes(entry) && fits(impl, entry) && (!sure || same(impl, entry) === "same"));
-            if (entry !== undefined)
-                taken.set(impl, entry);
-        }
-    }
+    const running = ({ methods }) => methods.filter(method => method.exec).length;
+    const alike = (impl, entry) => impl.traitName === lastRustSegment(friendlyName(entry.methods[0].trait)) && same(impl, entry) !== "differs";
+    const isAt = (impl, entry) => impl.site !== undefined && impl.site.index === entry.owner;
+    const fits = (impl, entry) => isAt(impl, entry) && alike(impl, entry) && running(entry) === impl.methods
+        && (entry.methods[0].self === undefined || !/^[A-Za-z_][A-Za-z0-9_:]*$/.test(impl.shown) || friendlyName(entry.methods[0].self) === impl.self);
+    // The path checks the impl whole: it has each of its functions, and isn't one that only the verifier compiles.
+    const whole = (impl, entry) => running(entry) === impl.methods && (impl.methods > 0 || impl.handed === false || same(impl, entry) === "same");
     const left = impls.filter(impl => !byCompiler(impl));
-    if (!impls.some(impl => impl.listed !== undefined))
-        return left.every(impl => taken.has(impl)) ? new Set(taken.keys()) : new Set();
-    // An impl that loses its path is one more that could stand in another's place, so this goes on until none does.
-    for (let before = -1; before !== taken.size;) {
-        before = taken.size;
-        const waiting = left.filter(impl => !taken.has(impl));
-        for (const [impl, entry] of taken) {
-            const sure = same(impl, entry) === "same";
-            const rival = waiting.some(other => (other.site === undefined || other.handed !== false || other.site.index === impl.site.index)
-                && (sure ? same(other, entry) === "same" : same(other, entry) !== "differs"));
-            if (rival)
-                taken.delete(impl);
-        }
-    }
-    return new Set(taken.keys());
+    const named = impls.some(impl => impl.listed !== undefined);
+    const entries = [...paths.values()].filter(entry => !entry.mixed && entry.owner !== undefined);
+    const could = entries.map(entry => {
+        const each = [...left.entries()].filter(([, impl]) => named ? alike(impl, entry) && (isAt(impl, entry) || impl.site === undefined || impl.handed !== false) : fits(impl, entry));
+        const sure = each.filter(([, impl]) => same(impl, entry) === "same");
+        return new Map((sure.length > 0 ? sure : each).map(([index, impl]) => [index, whole(impl, entry)]));
+    });
+    const surely = surelyPaths(left.length, could);
+    const verified = left.filter((impl, index) => surely.has(index) && entries.some(entry => fits(impl, entry)));
+    return named || verified.length === left.length ? new Set(verified) : new Set();
 }
 /**
  * The methods in `vir` that are the crate's own, each with a key of the impl it is of. A binary's log holds its library's

@@ -172,11 +172,13 @@ An impl is named by what `rustc` resolves its head to, not by how the code write
 
 In both modes, the account asks `rustc` for these names whenever the build holds an impl other than the two kinds that are settled without them: one that `rustc`'s built-in derive wrote, by `rustc`'s record, and a safe one that Verus verified, by its exact place in Verus's log. It also asks when it finds the word `impl` anywhere that it can't account for. No reading of the code's own `use` items decides it, since a macro can hide one from any reader but `rustc`. Printing the HIR takes about a second for each half megabyte of source. After 30 minutes the account stops `cargo` and `rustc`, says so, and fails. That is time on the clock, so it includes the wait for another build that holds cargo's lock. The copy that it builds breaks long lines first, because `rustc` reads a line again for each token that it prints from it.
 
-An impl counts as verified (`verifiedAmong`) only when nothing else in the build could be the one that Verus checked in its place:
+An impl counts as verified (`verifiedAmong`) when every way to give each impl path in Verus's log a compiled impl of its own gives this impl a path (`surelyPaths`). What a path could be:
 
-- An impl in Verus's log belongs where Verus's impl names say that it starts. A macro can put another impl's tokens there, so a place alone doesn't decide.
-- `sameImpl` then compares what the two are: the trait, the type and every argument, from Verus's log (`trait_typ_args`) and from `rustc`'s names. `rustc` compiles no two impls that are the same there.
-- An alias of more than one type's name, a projection, an expression, or a type inside a function's body can leave that open. Then the impl still counts, unless another impl without a place of its own fits as well. That other impl must be one that a macro wrote, or whose tokens a macro was given, by `rustc`'s record of the macros it ran. In that case neither counts, and each needs a reason.
+- An impl in Verus's log belongs where Verus's impl names say that it starts. A macro can put another impl's tokens there, so a place alone doesn't decide. The path could be an impl that is written there, one that a macro wrote, or one whose tokens a macro was given, by `rustc`'s record of the macros it ran.
+- `sameImpl` then compares what the two are: the trait, the type and every argument, from Verus's log (`trait_typ_args`) and from `rustc`'s names. `rustc` compiles no two impls that are the same there, so an impl that is the same leaves no other.
+- An alias of more than one type's name, a projection or an expression can leave that open. So can a type inside a function's body, or one of a binary that has its library's crate name, because another item can print the same name. Then the path could be any impl that fits, and impls that could trade places with an unverified one each need a reason.
+- An impl also needs a path at its own place. One that nothing places always needs a reason.
+- An impl with no function that runs could have its place taken by one that only the verifier compiles. When a macro was given its tokens, `rustc`'s names must show that the path is this impl's.
 - A binary's log also holds its library's impls, at the same paths when both crates have one name. Those don't count for the binary (`ownMethods`).
 
 No line approves an item whose name can't say what it is. The account then says why:

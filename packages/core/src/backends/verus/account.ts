@@ -42,7 +42,7 @@ import { findUnzipLines, unzipLine } from "../unzip-rules.ts";
 import { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset, type DeriveEntry, type Expansion, type HygieneRecord } from "./derives.ts";
 import { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, headReads, implSelfWritten, implsIn, implTrait, implTraitWritten, macroDefinitions, placesOf, withoutGenerics, type ExpandedItem, type GhostScope, type ImplHead } from "./expand.ts";
 import { itemHeads } from "./expand-rules.ts";
-import { listedName, loggedDrop, loggedIdentity, readImplHeads, renamedIdentity, sameImpl, writtenIdentity, type ImplIdentity, type ResolvedHead } from "./impl-heads.ts";
+import { listedName, loggedDrop, loggedIdentity, readImplHeads, renamedIdentity, sameImpl, surelyPaths, writtenIdentity, type ImplIdentity, type ResolvedHead } from "./impl-heads.ts";
 import { attributeReach, justify, linkingAttributes, listWord, linkingPlaces, buildOnlyAttributes, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, sourceTrust, traitImpls, unmatchedLinking, type ResolvedPlaces, type Source, type Told } from "./justify.ts";
 import { closingBracket, lineOf } from "./rust-text-rules.ts";
 import { closingCount, driftOf, isErrorLine, runCut } from "./account-run-rules.ts";
@@ -1889,7 +1889,7 @@ async function compiledImpls(crate: string, packageName: string, crateName: stri
     }
     // An `impl` no reading here accounts for, in a type (`impl Trait`) or a macro's definition, is counted, never read.
     if (!accounted(impls) || [...mask.code.matchAll(/(?<![\p{XID_Continue}])impl(?![\p{XID_Continue}])/gu)].length !== written.length) {
-      const why = await nameImpls(heads, copy.at(crate), packageName, flags, run, metadata, crate);
+      const why = await nameImpls(heads, copy.at(crate), packageName, crateName, flags, run, metadata, crate);
       if (why !== undefined) return { error: why };
     }
     // The items written directly in a module, each to the next in its file, in the order they are written.
@@ -1942,7 +1942,7 @@ const namesMinutes = 30;
  * were read from, one for one and, among those written alike, in the same order. The HIR is hundreds of times as long as
  * the source, so it goes to a file.
  */
-async function nameImpls(heads: readonly { impl: CompiledImpl; head: ImplHead; text: string }[], where: string, packageName: string, flags: readonly string[], run: RunCommand, metadata: CargoMetadata, crate: string): Promise<string | undefined> {
+async function nameImpls(heads: readonly { impl: CompiledImpl; head: ImplHead; text: string }[], where: string, packageName: string, crateName: string, flags: readonly string[], run: RunCommand, metadata: CargoMetadata, crate: string): Promise<string | undefined> {
   const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-verus-names-"));
   let resolved: ResolvedHead[] | undefined;
   try {
@@ -1977,8 +1977,9 @@ async function nameImpls(heads: readonly { impl: CompiledImpl; head: ImplHead; t
     const shared = names.paths.map(({ means }) => means.split("::")[0]!).find(name => sharedCrateName(name, metadata));
     const unpinned = names.unpinned ?? (shared === undefined ? undefined : sharedName(shared));
     if (unpinned !== undefined) impl.unpinned = unpinned;
-    // A path into a crate whose name another has too doesn't say which it is in.
-    const identity = shared === undefined ? writtenIdentity(head.head, names.paths, names.trait) : undefined;
+    // A path into a crate whose name another has too, as a binary often has its library's, doesn't say which it is in.
+    const several = (name: string) => sharedCrateName(name, metadata) || flags[0] === "--bin" && name === crateName && metadata.packages.some(entry => libraryName(entry) === name);
+    const identity = writtenIdentity(head.head, names.paths.map(path => several(path.means.split("::")[0]!) ? { ...path, vague: true } : path), names.trait);
     if (identity !== undefined) impl.identity = identity;
   }
   return undefined;
@@ -3403,15 +3404,19 @@ const byCompiler = (impl: CompiledImpl) => impl.derived && impl.reference === tr
  * The impls of `impls`, a build's, that Verus verified: the compiler's own record says it checked each. An impl path in
  * the log (`vir`) is at the impl that is written where rustc says the path's impl starts, when its every method starts
  * inside that impl's exact span too, and in no impl written inside it: a macro called in a method's body can write an
- * impl whose methods stand there as well. Each impl there, one per call of the `macro_rules!` it is written in, takes one
- * such path: of its trait, for its Self type, with a function of any mode, and with as many that run as the impl has.
+ * impl whose methods stand there as well. It can be an impl there, one per call of the `macro_rules!` they are written
+ * in, when it is of its trait, for its Self type, with a function of any mode, and with as many that run as it has.
  *
  * A macro can also write another impl in the very place of the one it was given, so a place alone doesn't say which of
- * the two Verus checked. Once rustc has named the impls, what each path and each impl is of decides, down to the
- * arguments (sameImpl): rustc compiles no two impls that are the same there. Where that can't decide between an impl and
- * another, neither counts as verified, if the other could stand in that place: it takes no path itself, and it is
- * written by a macro or a macro was given its tokens (`handed`), or it is another call's of the same `macro_rules!`.
- * Before, `impls` are only counted: when each has a path of its own, no other impl is left for Verus to have checked.
+ * the two Verus checked. An impl counts as verified when every way to give each of the log's paths an impl of its own
+ * gives this one a path (surelyPaths). What a path and an impl are of, down to the arguments, says whether the path could
+ * be that impl's (sameImpl), and rustc compiles no two impls that are the same there, so one that surely is leaves no
+ * other. Only an impl written there could, or one a macro wrote or was given the tokens of (`handed`). An impl also needs
+ * a path at the place it is written: one nothing places is never verified.
+ *
+ * Until rustc has named the impls, they are only counted: they count when each has a path at its own place, and no other
+ * impl is left for Verus to have checked. An impl with no function that runs can have its place taken by one that only
+ * the verifier compiles, which no count shows, so a macro that was given its tokens leaves it open.
  */
 function verifiedAmong(impls: readonly CompiledImpl[], vir: VirFacts, sources: readonly Source[], dir: string, root: string): Set<CompiledImpl> {
   const indexes = new Map<Source, ReturnType<typeof lineIndex>>();
@@ -3440,35 +3445,26 @@ function verifiedAmong(impls: readonly CompiledImpl[], vir: VirFacts, sources: r
     paths.set(key, entry);
   }
   type Entry = { methods: VirMethod[]; owner?: number; mixed: boolean };
-  const at = new Map<number, Entry[]>();
-  for (const entry of paths.values()) if (!entry.mixed && entry.owner !== undefined) at.set(entry.owner, [...at.get(entry.owner) ?? [], entry]);
   const same = (impl: CompiledImpl, { methods }: Entry) => sameImpl(impl.identity, methods[0]!.identity);
-  const fits = (impl: CompiledImpl, entry: Entry) => impl.traitName === lastRustSegment(friendlyName(entry.methods[0]!.trait))
-    && (entry.methods[0]!.self === undefined || !/^[A-Za-z_][A-Za-z0-9_:]*$/.test(impl.shown) || friendlyName(entry.methods[0]!.self) === impl.self)
-    && entry.methods.filter(method => method.exec).length === impl.methods && same(impl, entry) !== "differs";
-  // Each impl with the path it takes, one that is surely its own first.
-  const taken = new Map<CompiledImpl, Entry>();
-  for (const sure of [true, false]) {
-    for (const impl of impls) {
-      if (impl.site === undefined || taken.has(impl)) continue;
-      const entry = at.get(impl.site.index)?.find(entry => ![...taken.values()].includes(entry) && fits(impl, entry) && (!sure || same(impl, entry) === "same"));
-      if (entry !== undefined) taken.set(impl, entry);
-    }
-  }
+  const running = ({ methods }: Entry) => methods.filter(method => method.exec).length;
+  const alike = (impl: CompiledImpl, entry: Entry) => impl.traitName === lastRustSegment(friendlyName(entry.methods[0]!.trait)) && same(impl, entry) !== "differs";
+  const isAt = (impl: CompiledImpl, entry: Entry) => impl.site !== undefined && impl.site.index === entry.owner;
+  const fits = (impl: CompiledImpl, entry: Entry) => isAt(impl, entry) && alike(impl, entry) && running(entry) === impl.methods
+    && (entry.methods[0]!.self === undefined || !/^[A-Za-z_][A-Za-z0-9_:]*$/.test(impl.shown) || friendlyName(entry.methods[0]!.self) === impl.self);
+  // The path checks the impl whole: it has each of its functions, and isn't one that only the verifier compiles.
+  const whole = (impl: CompiledImpl, entry: Entry) => running(entry) === impl.methods && (impl.methods > 0 || impl.handed === false || same(impl, entry) === "same");
+
   const left = impls.filter(impl => !byCompiler(impl));
-  if (!impls.some(impl => impl.listed !== undefined)) return left.every(impl => taken.has(impl)) ? new Set(taken.keys()) : new Set();
-  // An impl that loses its path is one more that could stand in another's place, so this goes on until none does.
-  for (let before = -1; before !== taken.size;) {
-    before = taken.size;
-    const waiting = left.filter(impl => !taken.has(impl));
-    for (const [impl, entry] of taken) {
-      const sure = same(impl, entry) === "same";
-      const rival = waiting.some(other => (other.site === undefined || other.handed !== false || other.site.index === impl.site!.index)
-        && (sure ? same(other, entry) === "same" : same(other, entry) !== "differs"));
-      if (rival) taken.delete(impl);
-    }
-  }
-  return new Set(taken.keys());
+  const named = impls.some(impl => impl.listed !== undefined);
+  const entries = [...paths.values()].filter(entry => !entry.mixed && entry.owner !== undefined);
+  const could = entries.map(entry => {
+    const each = [...left.entries()].filter(([, impl]) => named ? alike(impl, entry) && (isAt(impl, entry) || impl.site === undefined || impl.handed !== false) : fits(impl, entry));
+    const sure = each.filter(([, impl]) => same(impl, entry) === "same");
+    return new Map((sure.length > 0 ? sure : each).map(([index, impl]) => [index, whole(impl, entry)]));
+  });
+  const surely = surelyPaths(left.length, could);
+  const verified = left.filter((impl, index) => surely.has(index) && entries.some(entry => fits(impl, entry)));
+  return named || verified.length === left.length ? new Set(verified) : new Set();
 }
 
 /**

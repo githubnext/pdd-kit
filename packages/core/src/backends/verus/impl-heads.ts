@@ -13,10 +13,11 @@ import { readVirPath, rustName, type RustName, type VirNode, type VirPathText } 
  * A trait impl as rustc resolved it: whether it is `unsafe`, its trait's last segment as the code writes it, and its
  * type's (empty for a type that is no path), the trait's full path, the full path of the type it is for when that is a
  * type by name (its arguments left out), and each path its head writes with the full path of the item it `means`, and
- * whether it names just that trait or type (`exact`), no alias of more or projection. `unpinned` says why the head can't
- * be told whole, when it can't.
+ * whether it names just that trait or type (`exact`), no alias of more or projection. A `vague` one is of a body, whose
+ * items rustc prints as it does a module's of the body's name, or of a crate that isn't the only one of its name: another
+ * item can print the same. `unpinned` says why the head can't be told whole, when it can't.
  */
-export type ResolvedHead = { unsafe: boolean; written: string; writtenSelf: string; trait: RustName; self?: RustName; paths: { written: string; means: string; exact: boolean }[]; unpinned?: string };
+export type ResolvedHead = { unsafe: boolean; written: string; writtenSelf: string; trait: RustName; self?: RustName; paths: { written: string; means: string; exact: boolean; vague?: boolean }[]; unpinned?: string };
 
 /** One path of a tree: what it resolved to, its kind (`Struct`, `TyAlias`, `PrimTy`) and full path, and the index of a local item. */
 type Path = { written: string; kind: string; means: string; local?: number; hasArguments: boolean; indent: number; at: number };
@@ -73,9 +74,9 @@ function referencesOf(text: string): { owner?: number; body?: string }[] {
 
 /**
  * An item of the tree, as much of it as the reader keeps: the items written in it, in the order the code writes them, a
- * body's where the body is; and for a trait's impl or a type alias, its own text (`node`) and, by number, its bodies'.
+ * body's where the body is, whether it is a module, the crate's root among them; and for a trait's impl or a type alias, its own text (`node`) and, by number, its bodies'.
  */
-type Item = { index: number; holds: number[]; impl: boolean; node?: string; bodies: ReadonlyMap<string, string> };
+type Item = { index: number; holds: number[]; module: boolean; impl: boolean; node?: string; bodies: ReadonlyMap<string, string> };
 
 /** The item whose whole text, up to its closing brace, `text` is, or undefined when it doesn't read as one. */
 function itemOf(text: string): Item | undefined {
@@ -95,10 +96,11 @@ function itemOf(text: string): Item | undefined {
   };
   within(node);
   const impl = node.includes(`\n${" ".repeat(16)}kind: Impl(\n`);
-  if (!impl && !node.includes(`\n${" ".repeat(16)}kind: TyAlias(\n`)) return { index: Number(index), holds, impl, bodies: new Map() };
+  const module = index === "0" || node.includes(`\n${" ".repeat(16)}kind: Mod(\n`);
+  if (!impl && !node.includes(`\n${" ".repeat(16)}kind: TyAlias(\n`)) return { index: Number(index), holds, module, impl, bodies: new Map() };
   // Copies, so that the little kept of a tree doesn't hold all of it in memory.
   const kept = (part: string) => Buffer.from(part).toString();
-  return { index: Number(index), holds, impl, node: kept(node), bodies: impl ? new Map([...bodies].map(([number, body]) => [number, kept(body)])) : new Map() };
+  return { index: Number(index), holds, module, impl, node: kept(node), bodies: impl ? new Map([...bodies].map(([number, body]) => [number, kept(body)])) : new Map() };
 }
 
 /** Whether the type a path at `lines[path.at]` is projected from, `<X as Trait>::Item`, names one of the impl's own parameters. */
@@ -134,8 +136,15 @@ export async function readImplHeads(tree: AsyncIterable<string> | Iterable<strin
   }
   if (rest !== "") return undefined;
 
+  // The items written directly in a module: any other is in a body.
+  const inModules = new Set<number>();
+  for (const queue = [0]; queue.length > 0;) for (const held of items.get(queue.pop()!)?.holds ?? []) {
+    if (!inModules.has(held) && items.get(held)?.module) queue.push(held);
+    inModules.add(held);
+  }
+
   /** The type `path` names through the crate's aliases, or why it can't be told. */
-  const follow = (path: Path): { means: string; kind: string } | { why: string } => {
+  const follow = (path: Path): { means: string; kind: string; local?: number } | { why: string } => {
     if (path.kind !== "TyAlias" || isToolchainCrate(path.means.split("::")[0]!)) return path;
     if (path.local === undefined) return { why: `it names ${path.means}, a type alias another crate declares: write the type itself` };
     const alias = items.get(path.local)?.node ?? "";
@@ -176,7 +185,8 @@ export async function readImplHeads(tree: AsyncIterable<string> | Iterable<strin
         const means = "why" in followed ? path.means : followed.means;
         const [written, full] = projected ? [path.written, means].map(name => name.split("::").slice(0, -1).join("::")) as [string, string] : [path.written, means];
         const exact = !projected && !("why" in followed) && ["Trait", "Struct", "Enum", "Union", "PrimTy"].includes(followed.kind);
-        if (!head.paths.some(other => other.written === written && other.means === full && other.exact === exact)) head.paths.push({ written, means: full, exact });
+        const vague = !("why" in followed) && followed.local !== undefined && !inModules.has(followed.local);
+        if (!head.paths.some(other => other.written === written && other.means === full && other.exact === exact && (other.vague === true) === vague)) head.paths.push({ written, means: full, exact, ...vague ? { vague } : {} });
       }
     }
     const trait = pathsOf(node.slice(of + 1, self).split("\n"))[0];
@@ -208,10 +218,11 @@ export async function readImplHeads(tree: AsyncIterable<string> | Iterable<strin
 /**
  * A type, a const argument or a trait as an impl's head has it, compared with another by what it is: a name with its
  * arguments (a full path, a primitive, a number, or `&`, `[]` or `()` for the types written so), one of the impl's own
- * parameters, or one that can't be read. With `partly`, more of its arguments may be left out. Lifetimes are left out
- * always, since two impls that differ in those alone overlap, and rustc refuses them.
+ * parameters, or one that can't be read. With `partly`, more of its arguments may be left out, and with `vague`, another
+ * item can have the name, so it differs from an item of another name and is surely none of its own. Lifetimes are left
+ * out always, since two impls that differ in those alone overlap, and rustc refuses them.
  */
-export type HeadType = { name: string; args: HeadType[]; partly?: true } | { parameter: string } | { unread: true };
+export type HeadType = { name: string; args: HeadType[]; partly?: true; vague?: true } | { parameter: string } | { unread: true };
 
 /** What tells an impl from every other in its crate, as rustc compiles no two that overlap: its trait, and the type it is for followed by the trait's arguments. */
 export type ImplIdentity = { trait: HeadType; types: HeadType[] };
@@ -228,7 +239,8 @@ export function sameType(one: HeadType, other: HeadType): "same" | "differs" | "
   // An impl's parameters have the same names wherever the same impl is read.
   if ("parameter" in one || "parameter" in other) return "parameter" in one && "parameter" in other && one.parameter === other.parameter ? "same" : "differs";
   if (one.name !== other.name) return "differs";
-  return sameTypes(one.args, other.args, one.partly === true || other.partly === true, one.name.includes("::"), isToolchainCrate(one.name.split("::")[0]!));
+  const args = sameTypes(one.args, other.args, one.partly === true || other.partly === true, one.name.includes("::"), isToolchainCrate(one.name.split("::")[0]!));
+  return args === "same" && (one.vague || other.vague) ? "unknown" : args;
 }
 
 /** The same of two lists. With `defaults`, those of an item a crate declares, one may leave out what the item has a default for. */
@@ -328,12 +340,13 @@ export function writtenIdentity(head: string, paths: ResolvedHead["paths"], reso
     const means = paths.filter(entry => entry.written === name);
     if (means.length === 0) return list === undefined && primitives.has(name) ? { name, args } : unread;
     if (means.length > 1 || !means[0]!.exact || undistinguished.test(means[0]!.means)) return unread;
-    return { name: means[0]!.means, args };
+    return { name: means[0]!.means, args, ...means[0]!.vague ? { vague: true as const } : {} };
   };
   self = typeOf(parts.self);
   const trait = written.exec(plain(parts.trait.trim().replace(/\s*(::|[<>,])\s*/g, "$1")));
   const args = trait?.[2] === undefined ? [] : splitOutside(trait[2], ",").filter(item => item !== "" && !lifetime.test(item)).map(typeOf);
-  return { trait: undistinguished.test(resolved) ? unread : { name: resolved, args: [] }, types: trait === null ? [self, unread] : [self, ...args] };
+  const vague = paths.some(entry => entry.means === resolved && entry.vague);
+  return { trait: undistinguished.test(resolved) ? unread : { name: resolved, args: [], ...vague ? { vague: true as const } : {} }, types: trait === null ? [self, unread] : [self, ...args] };
 }
 
 /** Whether the bracket that opens masked Rust `text` closes at its end. */
@@ -404,6 +417,61 @@ export function loggedDrop(trait: VirPathText, self: VirPathText): ImplIdentity 
 export function renamedIdentity(identity: ImplIdentity, back: (text: string) => string): ImplIdentity {
   const type = (one: HeadType): HeadType => "unread" in one ? one : "parameter" in one ? { parameter: back(one.parameter) } : { ...one, name: back(one.name), args: one.args.map(type) };
   return { trait: type(identity.trait), types: identity.types.map(type) };
+}
+
+/**
+ * Which of `impls` impls, by number, are surely one of a log's `paths`: every way to give each path an impl of its own
+ * gives this one a path that checks it whole. A path is the impls it could be, each with whether the path, when it is
+ * that impl's, checks all of it. An impl is judged by the paths it is linked with, through impls that could be more than
+ * one, and none of them is sure when those can't each have one. The order of the impls and the paths never matters.
+ */
+export function surelyPaths(impls: number, paths: readonly ReadonlyMap<number, boolean>[]): Set<number> {
+  const pathOf = new Map<number, number>();
+  const implOf = new Map<number, number>();
+  /**
+   * Gives `path` an impl, moving other paths to another where that frees one, and says whether it can. With `without`, it
+   * only tries, as though that impl had no path and could take none that checks it whole.
+   */
+  const place = (path: number, without?: number): boolean => {
+    const from = new Map<number, number>();
+    const queue = [path];
+    for (const at of queue) {
+      for (const [impl, whole] of paths[at]!) {
+        if (from.has(impl) || impl === without && whole) continue;
+        from.set(impl, at);
+        const held = impl === without ? undefined : pathOf.get(impl);
+        if (held !== undefined) {
+          queue.push(held);
+          continue;
+        }
+        if (without !== undefined) return true;
+        // Back along the way here: each path takes the impl it was tried with, and leaves its own to the one before.
+        for (let free: number | undefined = impl; free !== undefined;) {
+          const taker: number = from.get(free)!;
+          const left = implOf.get(taker);
+          pathOf.set(free, taker);
+          implOf.set(taker, free);
+          free = left;
+        }
+        return true;
+      }
+    }
+    return false;
+  };
+  const over = paths.flatMap((_, path) => place(path) ? [] : [path]);
+  // What is linked with a path that is left over: nothing says which of them the log holds.
+  const linked = new Set<number>();
+  for (const queue = [...over]; queue.length > 0;) {
+    for (const impl of paths[queue.pop()!]!.keys()) {
+      if (linked.has(impl)) continue;
+      linked.add(impl);
+      for (const [path, could] of paths.entries()) if (could.has(impl)) queue.push(path);
+    }
+  }
+  return new Set(Array.from({ length: impls }, (_, impl) => impl).filter(impl => {
+    const path = pathOf.get(impl);
+    return path !== undefined && !linked.has(impl) && paths[path]!.get(impl) === true && !place(path, impl);
+  }));
 }
 
 /**

@@ -28,7 +28,7 @@ import { programFile, shArgv } from "./support/stand-in.ts";
 import { describeResults, jsonObjects } from "../src/backends/verus/tools.ts";
 import { accountTarget, accountTargetProblem, boundedRun, buildConfigProblems, buildEnvironment, configEntries, cutShort, forgetBinary, judgeRefute, logDrift, missingVerus, refuteRuns, refuteTargets, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
 import { readPrinterStops, readVerusDocuments, readVerusRun } from "../src/readers/verus-run.ts";
-import { listedName, loggedDrop, loggedIdentity, readImplHeads, sameImpl, writtenIdentity } from "../src/backends/verus/impl-heads.ts";
+import { listedName, loggedDrop, loggedIdentity, readImplHeads, sameImpl, surelyPaths, writtenIdentity } from "../src/backends/verus/impl-heads.ts";
 import { implsIn } from "../src/backends/verus/expand.ts";
 import { compareTrust, describeTrustItems, trustItems, type TrustItem } from "../src/backends/verus/trust.ts";
 import { TrustLedger } from "../src/trust/ledger.ts";
@@ -1117,6 +1117,36 @@ test("an impl of Verus's log is the one a head writes when its trait, its type a
     assert.equal(sameImpl(written("impl<A, B> Drop for G<A, B>", "core::ops::drop::Drop"), dropped), "same");
     assert.equal(sameImpl(written("impl Drop for T", "core::ops::drop::Drop"), dropped), "differs");
     assert.equal(sameImpl(undefined, logged(`${T} ${u8}`)), "unknown");
+});
+
+test("an impl is surely one of the log's paths when every way to give each path an impl of its own gives it one that checks it whole, on every small case, whatever order the impls and the paths come in", () => {
+    /** By trying every way: the paths a path of the impl's is linked with, by impls that could be both, each given an impl of its own. */
+    const byHand = (impls: number, paths: readonly ReadonlyMap<number, boolean>[]): number[] => Array.from({ length: impls }, (_, impl) => impl).filter(impl => {
+        let linked = paths.filter(path => path.has(impl));
+        for (let before = 0; before !== linked.length;) {
+            before = linked.length;
+            linked = paths.filter(path => linked.some(other => [...other.keys()].some(one => path.has(one))));
+        }
+        const ways = linked.reduce<number[][]>((found, path) => found.flatMap(way => [...path.keys()].filter(one => !way.includes(one)).map(one => [...way, one])), [[]]);
+        return linked.length > 0 && ways.length > 0 && ways.every(way => way.includes(impl) && linked[way.indexOf(impl)]!.get(impl));
+    });
+    let seed = 20261226;
+    const below = (limit: number) => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return Math.floor(seed / 2 ** 32 * limit); };
+    const mixed = (length: number) => { const order = Array.from({ length }, (_, at) => at); for (let at = length - 1; at > 0; at--) { const other = below(at + 1); [order[at], order[other]] = [order[other]!, order[at]!]; } return order; };
+    let some = 0;
+    for (let round = 0; round < 4_000; round++) {
+        const [impls, count, share] = [1 + below(5), below(6), 1 + below(3)];
+        const paths = Array.from({ length: count }, () => new Map(Array.from({ length: impls }, (_, impl) => impl).filter(() => below(4) < share).map(impl => [impl, below(5) > 0] as const)));
+        const expected = byHand(impls, paths);
+        if (expected.length > 0 && expected.length < impls) some++;
+        assert.deepEqual([...surelyPaths(impls, paths)].sort(), expected, JSON.stringify(paths.map(path => [...path])));
+        const [names, order] = [mixed(impls), mixed(count)];
+        const shuffled = order.map(at => new Map([...paths[at]!].map(([impl, whole]) => [names[impl]!, whole] as const).sort(() => below(2) - 0.5)));
+        assert.deepEqual([...surelyPaths(impls, shuffled)].sort(), expected.map(impl => names[impl]!).sort(), "in another order");
+    }
+    assert.ok(some > 400, `${some} cases settle some impls and not others`);
+    // The case of two calls of one macro: an alias that could be either path, and an array that is only one.
+    assert.deepEqual([...surelyPaths(2, [new Map([[0, true], [1, true]]), new Map([[0, true]])])].sort(), [0, 1]);
 });
 
 test("two impls at one path, a binary's and its library's of the same name, each keep their place", async () => {
