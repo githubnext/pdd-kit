@@ -1047,6 +1047,19 @@ test("the files' fingerprint follows their content: a touched file keeps it; an 
   assert.equal(await worktreeState(await project(t)), undefined, "a folder outside git has none");
 });
 
+test("an edit to a file git marks assume-unchanged changes the fingerprint", native, async t => {
+  const root = await project(t, true);
+  execFileSync("git", ["-C", root, "add", "."]);
+  execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]);
+  const base = await worktreeState(root);
+  execFileSync("git", ["-C", root, "update-index", "--assume-unchanged", "lib.rs"]);
+  assert.equal(await worktreeState(root), base, "marking it changes nothing by itself");
+  await writeFile(join(root, "lib.rs"), "fn f() { 1 }\n");
+  assert.notEqual(await worktreeState(root), base, "an edit git doesn't list");
+  await writeFile(join(root, "lib.rs"), "fn f() {}\n");
+  assert.equal(await worktreeState(root), base, "the same content again");
+});
+
 test("a link is fingerprinted as git stores it, by its target's text, and a link put where a file was changes the fingerprint", { skip: needsNativeAddon || process.platform === "win32" }, async t => {
   const root = await project(t, true);
   await symlink("lib.rs", join(root, "link"));
