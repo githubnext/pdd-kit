@@ -1344,6 +1344,7 @@ const rules = {
     if (node.questionDotToken) return "reads with `?.`";
     const name = node.name.text;
     const receiver = node.expression;
+    if (ts.isCallExpression(node.parent) && node.parent.expression === node && memberContract(context, node)) return { walk: node.parent.arguments };
     if (ts.isCallExpression(node.parent) && node.parent.expression === node) return filterOrMap(context, node.parent) === undefined ? methodCall(context, node.parent) : false;
     if (name === "length") return is.string(receiver) || is.array(receiver) ? { walk: [receiver] } : "reads length of something that isn't a string or an array";
     if (is.string(receiver) || is.array(receiver) || is.number(receiver) || is.boolean(receiver)) return `reads \`${name}\` of a string, array, number or boolean`;
@@ -1517,20 +1518,43 @@ const leadingDirective = (ts, source, node, keyword) => (ts.getLeadingCommentRan
 /** The names the `//@ extern` lines of `text`, a declaration's whole text, give, in order, as lsc's extract.ts reads them (externName). */
 const externNames = text => [...text.matchAll(/^[ \t]*\/\/@ extern[ \t]+(\S+)/gm)].map(match => match[1]);
 
+/** Each name the file's imports of values bind, with whether it is a namespace, `* as fs`, which is no function itself. */
+function importBindings(ts, source) {
+  const found = new Map();
+  for (const statement of source.statements) {
+    const clause = ts.isImportDeclaration(statement) ? statement.importClause : undefined;
+    if (!clause || clause.isTypeOnly) continue;
+    if (clause.name) found.set(clause.name.text, { namespace: false });
+    const bindings = clause.namedBindings;
+    if (bindings && ts.isNamespaceImport(bindings)) found.set(bindings.name.text, { namespace: true });
+    if (bindings && ts.isNamedImports(bindings)) for (const element of bindings.elements) if (!element.isTypeOnly) found.set(element.name.text, { namespace: false });
+  }
+  return found;
+}
+
+/**
+ * Whether a declare function of the file states a contract for the call to `callee`, a member of what an import there
+ * binds, as `//@ extern fs.readFileSync` does: lsc sends a call written so to that contract's opaque.
+ */
+function memberContract({ ts, source, declarationOf }, callee) {
+  if (!ts.isIdentifier(callee.expression)) return false;
+  const binding = declarationOf(callee.expression);
+  if (!binding || binding.getSourceFile() !== source || !(ts.isImportClause(binding) || ts.isNamespaceImport(binding) || ts.isImportSpecifier(binding))) return false;
+  const name = `${callee.expression.text}.${callee.name.text}`;
+  return source.statements.some(statement => ts.isFunctionDeclaration(statement) && !statement.body && externNames(statement.getFullText(source))[0] === name);
+}
+
 /**
  * Why `node`, a declare function whose `//@ extern` line gives another name, isn't the contract of a function the file
- * imports by that name, or nothing when it is. lsc sends the import's calls to the opaque by name. It keeps the first
+ * imports by that name, or of one member of what it imports, `fs.readFileSync`, or nothing when it is. lsc sends the import's calls to the opaque by name. It keeps the first
  * contract a name gets and drops the others without a word, so a name gets one; and nothing is at run time what `node`
  * declares, so no code uses it.
  */
 function importContract({ ts, source }, node, name) {
-  const imported = source.statements.some(statement => {
-    const clause = ts.isImportDeclaration(statement) ? statement.importClause : undefined;
-    if (!clause || clause.isTypeOnly) return false;
-    const named = clause.namedBindings && ts.isNamedImports(clause.namedBindings) ? clause.namedBindings.elements : [];
-    return clause.name?.text === name || named.some(element => !element.isTypeOnly && element.name.text === name);
-  });
-  if (!imported) return `has an \`//@ extern ${name}\` line, which names neither this function nor one the file imports by that name`;
+  const [first, ...members] = name.split(".");
+  const imported = importBindings(ts, source).get(first);
+  const names = imported !== undefined && (members.length === 0 ? !imported.namespace : members.length === 1 && /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(members[0]));
+  if (!names) return `has an \`//@ extern ${name}\` line, which names neither this function nor one the file imports by that name, nor one member of an import`;
   if (source.statements.some(statement => statement !== node && ts.isFunctionDeclaration(statement) && externNames(statement.getFullText(source)).includes(name))) return `gives \`${name}\` a contract another declaration gives it too: lsc keeps the first and drops the other`;
   const uses = at => (ts.isIdentifier(at) && at !== node.name && at.text === node.name.text) || ts.forEachChild(at, uses);
   return uses(source) ? `only carries the contract of \`${name}\`, and the file uses \`${node.name.text}\`, which is nothing at run time` : undefined;

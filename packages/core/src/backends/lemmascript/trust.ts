@@ -23,6 +23,8 @@
  *   `//@ type` line, as `nat` for a `number`), whose axiom then holds for values the proof never covered;
  * - an extern with a `//@ requires` that carries no TRUSTED comment, even one a checked file proves: lsc writes each call
  *   as a plain Lean term, so the requires is only a hypothesis of `<f>_spec`, which no proof has to show a call meets;
+ * - an extern whose contract names something nothing defines, a misspelled constant say: Lean binds such a name itself,
+ *   so the axiom states the contract of every value of it, which is false and proves anything;
  * - a node or a `//@` clause read of a file outside the faithful subset (faithful.ts), as report and CI's clause check
  *   read them, and a file whose clauses can't be read.
  *
@@ -41,7 +43,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 
 import { auditGroups, auditRequests } from "../lean-kit/audit-batch.ts";
-import { parseLeanAudit, type AuditedConstant } from "../lean-kit/audit-records.ts";
+import { leadingImplicits, parseLeanAudit, type AuditedConstant } from "../lean-kit/audit-records.ts";
 import { isAllowedAxiom, isNativeAxiom, passesGate } from "../lean-kit/audit-rules.ts";
 import { legacyRoot } from "../layout.ts";
 import { blockTop, matchTrusted, readSourceText, writtenText, type Site, type SourceText } from "../trust-kit/sites.ts";
@@ -78,7 +80,7 @@ export const spawnRun: Run = (argv, cwd, env) => runCommand(argv, cwd, env ?? pr
  * argument binds, and how (`simple`, `rest`, or a destructuring pattern).
  */
 type Signature = { params?: { name: string; type?: unknown }[]; positions?: { kind: string; binds: string[] }[]; result?: unknown };
-type Extern = { qualified: string; flat: string; requires: string[]; ensures: string[]; signature: Signature };
+type Extern = { qualified: string; flat: string; typeParams: string[]; requires: string[]; ensures: string[]; signature: Signature };
 /**
  * Each function's name, the signature its own Lean definition has, and the `//@ type` annotations on its parameters and
  * result, which the opaque an importing file's Lean writes for it drops; each extern; and each type the file's Lean
@@ -131,9 +133,9 @@ export function readExtract(stdout: string): Extracted | string {
     typed.set(entry.name, [...named].map(([name, type]) => ({ name, type })));
   }
   const externs: Extern[] = [];
-  for (const entry of report.externs as { qualified?: unknown; flat?: unknown; requires?: unknown; ensures?: unknown; params?: unknown; returnTy?: unknown }[]) {
+  for (const entry of report.externs as { qualified?: unknown; flat?: unknown; typeParams?: unknown; requires?: unknown; ensures?: unknown; params?: unknown; returnTy?: unknown }[]) {
     if (typeof entry?.qualified !== "string" || !strings(entry.requires) || !strings(entry.ensures)) return "an extern in its report has no name or contract";
-    externs.push({ qualified: entry.qualified, flat: typeof entry.flat === "string" ? entry.flat : entry.qualified.replace(/\./g, "_"), requires: entry.requires, ensures: entry.ensures, signature: signatureOf(entry) });
+    externs.push({ qualified: entry.qualified, flat: typeof entry.flat === "string" ? entry.flat : entry.qualified.replace(/\./g, "_"), typeParams: strings(entry.typeParams) ? entry.typeParams : [], requires: entry.requires, ensures: entry.ensures, signature: signatureOf(entry) });
   }
   return { functions, signatures, typed, contracts, externs, types };
 }
@@ -1278,6 +1280,11 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
         failed(`LEAN       ${constant.module} ${constant.kind} ${constant.user_name}: ${escapes(constant, externAxioms, externAxiom).join("; ")}`);
       }
     }
+    for (const extern of report.externs) {
+      const axiom = parsed.constants.find(constant => constant.name === `${extern.flat}_spec` && generated.has(`${constant.module}\0${constant.name}`));
+      const problem = axiom === undefined ? undefined : unnamedInContract(axiom.type, extern);
+      if (problem !== undefined) failed(`CONTRACT   ${show(file)}  the contract of ${extern.qualified} ${problem}`);
+    }
     const refuted = refutes.get(file);
     if (refuted !== undefined) {
       for (const result of await refuteCheck({ file, source: sources.get(file)!, refutes: refuted, root, pkg, lean, lsc: lsc!, run, env, show, typescript, ledger, lines: account.lines, helpers })) {
@@ -1293,6 +1300,18 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
   const verdict = ledger.verdict();
   lines.push(...verdict.lines);
   return { text: lines.join("\n"), ok: verdict.justified, helpers: helpers.notes(), audits: audited };
+}
+
+/**
+ * What is wrong with an extern's contract when its axiom's `type`, as Lean reads it, binds anything but the extern's type
+ * parameters before its parameters, or nothing: lsc writes the clauses as they are, and Lean takes a name nothing
+ * defines as one more variable, so the axiom says the contract of every value of it and can prove anything.
+ */
+function unnamedInContract(type: string, extern: Extern): string | undefined {
+  const implicits = leadingImplicits(type);
+  if (implicits === undefined) return `can't be told from the names its axiom ${extern.flat}_spec binds: ${printedTail(type.slice(0, 200))}`;
+  const free = implicits.filter(({ name, type: of }) => !(extern.typeParams.includes(name) && /^Type\b/.test(of))).map(({ name }) => name);
+  return free.length === 0 ? undefined : `names ${free.join(", ")}, which nothing here defines, so Lean's axiom ${extern.flat}_spec states it of every value of ${free.length === 1 ? "that name" : "those names"}, which can prove anything: write the value itself, or a name the file defines`;
 }
 
 /** Why one audited constant fails the gate, whatever comment the source has: `externAxioms` are the axioms lsc wrote for externs, and `externAxiom` whether the constant is one. */

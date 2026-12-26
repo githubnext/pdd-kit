@@ -1748,6 +1748,16 @@ test("LemmaScript: every function has the theorem prove_correct states, an //@ e
   const gate = (files: string[], audit = answers.audit) => lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", run: fakeRun({ ...answers, audit }), typescript: typescript! });
   const passed = await gate(["src/price.ts", "src/bump.ts"]);
   assert.equal(passed.ok, true, passed.text);
+  // An axiom's type as Lean's audit prints it: its own parameters are explicit, and a name nothing defines is one more
+  // variable Lean binds first. That holds for an import's contract too.
+  const stating = (type: string, axiom = "roundUp_spec") => gate(["src/price.ts", "src/bump.ts"], { ...answers.audit, price: answers.audit.price.map(line => line.includes(`"name":"${axiom}"`) ? record(axiom, "«price.types»", "axiom", { axioms: [axiom], type }) : line) });
+  const own = await stating("∀ (x : Int), @GE.ge.{0} Int Int.instLEInt (roundUp x) x");
+  assert.equal(own.ok, true, own.text);
+  for (const [axiom, qualified] of [["roundUp_spec", "roundUp"], ["bump_spec", "bump"]] as const) {
+    const free = await stating("∀ {limt other : Int} (x : Int), @LE.le.{0} Int Int.instLEInt (up x) (limt + other)", axiom);
+    assert.equal(free.ok, false, free.text);
+    assert.match(free.text, new RegExp(`^CONTRACT   src/price\\.ts  the contract of ${qualified} names limt, other, which nothing here defines, so Lean's axiom ${axiom} states it of every value of those names`, "m"));
+  }
   assert.match(passed.text, /^justified {2}\/\/@ extern roundUp \(lsc's opaque roundUp, whose contract is the axiom roundUp_spec; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/price\.ts:7 {2}\/\/ TRUSTED: the package's rounding/m);
   assert.match(passed.text, /^proven {5}bump {2}imported from src\/bump\.ts, which this gate checks too$/m);
 

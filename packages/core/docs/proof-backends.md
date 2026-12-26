@@ -242,6 +242,7 @@ To run each gate on your machine, use these commands:
 - `sorryAx`, `native_decide`, `@[extern]`, `@[implemented_by]`, and axioms that are not externs fail.
 - Each construct a soundness check refuses fails with an `UNSOUND` line. These are the checks that decide whether the backend takes a unit, so a unit changed since then meets them again.
 - A call to an unchecked repository file fails with an `UNSOUND` line that names that file, whatever comment or `//@ extern` it carries. Add that file to the files the gate checks.
+- A contract of an `//@ extern` or an import that names something undefined, such as a misspelled constant, fails with a `CONTRACT` line. Lean would take that name as any value, so the contract could prove anything.
 - Each `//@ extern`, and each unchecked import, needs a `// TRUSTED:` comment. `lsc` takes every extern as pure: the same arguments give the same result, and a call changes neither its arguments nor any other state. The account repeats this on each extern's line. Never extern a function that keeps state, has an effect, or changes its arguments.
 
 **Pulse for C:**
