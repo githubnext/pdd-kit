@@ -9623,15 +9623,23 @@ const externNames = text => [...text.matchAll(/^[ \t]*\/\/@ extern[ \t]+(\S+)/gm
  * contract a name gets and drops the others without a word, so a name gets one; and nothing is at run time what `node`
  * declares, so no code uses it.
  */
-function importContract({ ts, source }, node, name) {
-  const imported = source.statements.some(statement => {
+function importContract(context, node, name) {
+  const { ts, source, checker } = context;
+  const bindings = source.statements.flatMap(statement => {
     const clause = ts.isImportDeclaration(statement) ? statement.importClause : undefined;
-    if (!clause || clause.isTypeOnly) return false;
+    if (!clause || clause.isTypeOnly) return [];
     const named = clause.namedBindings && ts.isNamedImports(clause.namedBindings) ? clause.namedBindings.elements : [];
-    return clause.name?.text === name || named.some(element => !element.isTypeOnly && element.name.text === name);
+    return [clause, ...named.filter(element => !element.isTypeOnly)].filter(binding => binding.name?.text === name);
   });
-  if (!imported) return `has an \`//@ extern ${name}\` line, which names neither this function nor one the file imports by that name`;
+  if (bindings.length === 0) return `has an \`//@ extern ${name}\` line, which names neither this function nor one the file imports by that name`;
   if (source.statements.some(statement => statement !== node && ts.isFunctionDeclaration(statement) && externNames(statement.getFullText(source)).includes(name))) return `gives \`${name}\` a contract another declaration gives it too: lsc keeps the first and drops the other`;
+  // The file's code reads the import's own result type, so a natural number only the contract's type holds is one Lean
+  // subtracts as such where nothing here knows it. A record both name says so to both; TypeScript reads an alias of a
+  // number, alone or in an array, as the number.
+  const given = checker.getTypeAtLocation(bindings[0].name).getCallSignatures()[0]?.getReturnType();
+  const stated = node.type && checker.getTypeFromTypeNode(node.type);
+  const sharedRecord = stated !== undefined && stated === given && stated.target === undefined && (stated.symbol?.declarations ?? []).some(declaration => ts.isInterfaceDeclaration(declaration) || ts.isTypeLiteralNode(declaration));
+  if (node.type && !sharedRecord && holdsNat(context, node.type)) return `gives \`${name}\` a result that a \`//@ type nat\` line makes a natural number, which the import's own type doesn't say. Lean would stop its subtractions at 0. Leave the type a number and promise the bound instead, such as \`//@ ensures \\result >= 0\``;
   const uses = at => (ts.isIdentifier(at) && at !== node.name && at.text === node.name.text) || ts.forEachChild(at, uses);
   return uses(source) ? `only carries the contract of \`${name}\`, and the file uses \`${node.name.text}\`, which is nothing at run time` : undefined;
 }
@@ -9822,15 +9830,35 @@ function natAliasNamed(context, node, name, seen = new Set()) {
  * it, `end: number; //@ type nat`. (A field of a `//@ type nat` alias lsc's Lean declares an integer.)
  */
 function natField(context, read) {
+  const declarations = context.checker.getSymbolAtLocation(read.name)?.declarations ?? [];
+  return declarations.length === 1 && context.ts.isPropertySignature(declarations[0]) && natProperty(context, declarations[0]);
+}
+
+/** Whether the field `declaration`, a property of a record's type, is one its comment types `//@ type nat`. */
+function natProperty(context, declaration) {
   const { ts } = context;
-  const symbol = context.checker.getSymbolAtLocation(read.name);
-  const declarations = symbol?.declarations ?? [];
-  if (declarations.length !== 1 || !ts.isPropertySignature(declarations[0])) return false;
-  const text = declarations[0].getSourceFile().text;
+  const text = declaration.getSourceFile().text;
   // As extract.ts's fieldTypeOverride reads it: the first `//@ type <word>` in the trailing comments, joined.
-  const trailing = (ts.getTrailingCommentRanges(text, declarations[0].end) ?? []).map(range => text.slice(range.pos, range.end)).join(" ");
+  const trailing = (ts.getTrailingCommentRanges(text, declaration.end) ?? []).map(range => text.slice(range.pos, range.end)).join(" ");
   const type = /\/\/@ type (\w+)/.exec(trailing)?.[1];
-  return type === "nat" || (type !== undefined && natAliasNamed(context, declarations[0], type));
+  return type === "nat" || (type !== undefined && natAliasNamed(context, declaration, type));
+}
+
+/** Whether the type written at `node` holds a natural number of lsc's: a `//@ type nat` alias or field, however deep in the types it names. */
+function holdsNat(context, node, seen = new Set()) {
+  const { ts, checker } = context;
+  if (natAliasOf(context, node)) return true;
+  if (ts.isPropertySignature(node) && natProperty(context, node)) return true;
+  if (ts.isTypeReferenceNode(node)) {
+    let symbol = checker.getSymbolAtLocation(node.typeName);
+    if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+    for (const declaration of symbol?.declarations ?? []) {
+      if (seen.has(declaration) || !(ts.isInterfaceDeclaration(declaration) || ts.isTypeAliasDeclaration(declaration))) continue;
+      seen.add(declaration);
+      if (holdsNat(context, declaration, seen)) return true;
+    }
+  }
+  return ts.forEachChild(node, child => holdsNat(context, child, seen) || undefined) === true;
 }
 
 const arithmetic = ts => new Set([ts.SyntaxKind.PlusToken, ts.SyntaxKind.MinusToken, ts.SyntaxKind.AsteriskToken, ts.SyntaxKind.SlashToken, ts.SyntaxKind.PercentToken]);
@@ -10194,7 +10222,10 @@ function irIdentities(e, promised, records, found = []) {
   if (!e || typeof e !== "object") return found;
   const opposite = promised === undefined ? undefined : !promised;
   const down = (child, how) => irIdentities(child, how, records, found);
-  const holds = ty => ["array", "map", "set", "tuple", "object"].includes(ty?.kind) || (ty?.kind === "user" && records.has(ty.name)) || (ty?.kind === "optional" && holds(ty.inner));
+  const holds = ty => ["array", "map", "set", "tuple", "object"].includes(ty?.kind) || (ty?.kind === "user" && records.has(ty.name)) || (["optional", "nullish"].includes(ty?.kind) && holds(ty.inner));
+  // Whether a collection holds a value is asked the same way of each: by identity in JavaScript, by content in Lean.
+  const sought = e.kind === "call" && e.fn.kind === "field" && ["includes", "has", "indexOf", "lastIndexOf"].includes(e.fn.field) ? e.fn.obj.ty : undefined;
+  if (holds(sought?.elem ?? sought?.key) && !(promised === true && ["includes", "has"].includes(e.fn.field))) found.push(e);
   if (e.kind === "binop" && (e.op === "===" || e.op === "!==") && holds(e.left.ty) && holds(e.right.ty) && (e.op === "===") !== promised) found.push(e);
   if (e.kind === "binop" && (e.op === "&&" || e.op === "||")) { down(e.left, promised); down(e.right, promised); return found; }
   if (e.kind === "binop" && e.op === "==>") { down(e.left, opposite); down(e.right, promised); return found; }
@@ -10380,6 +10411,7 @@ function irText(e) {
     case "index": return `${irText(e.obj)}[${irText(e.idx)}]`;
     case "binop": return `${irText(e.left)} ${e.op} ${irText(e.right)}`;
     case "unop": return `${e.op}${irText(e.expr)}`;
+    case "call": return `${irText(e.fn)}(${e.args.map(irText).join(", ")})`;
     default: return "…";
   }
 }
@@ -10713,7 +10745,7 @@ function clauseProblems(info, subset, pin, contracts = new Set()) {
   };
   const externs = externsOf(info).filter(entry => contracts.has(entry.name));
   const functions = new Set([...info.functions ?? [], ...externsOf(info)].map(fn => fn.name));
-  const records = new Set((Array.isArray(info.typeDecls) ? info.typeDecls : []).filter(decl => !["string-union", "alias"].includes(decl?.kind) || (decl.kind === "alias" && ["array", "map", "set", "tuple", "object", "user"].includes(decl.aliasOfTy?.kind))).map(decl => decl.name));
+  const records = new Set((Array.isArray(info.typeDecls) ? info.typeDecls : []).filter(decl => !["string-union", "alias", "opaque"].includes(decl?.kind) || (decl.kind === "alias" && ["array", "map", "set", "tuple", "object", "user"].includes(decl.aliasOfTy?.kind))).map(decl => decl.name));
   for (const fn of [...info.functions ?? [], ...externs]) {
     if (externs.includes(fn)) {
       const params = new Set((fn.params ?? []).map(param => param.name));
@@ -12139,7 +12171,7 @@ async function faithfulClauseProblemsIn(file, root, extracted, lsc) {
 function writesContract(source, name) {
     if ([...source.matchAll(/\/\/@ extern[ \t]+(\S+)/g)].some(match => match[1] === name))
         return true;
-    const code = source.replace(/\/\*[^]*?\*\/|\/\/.*/g, "");
+    const code = source.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[^]|[^`\\])*`|\/\*[^]*?\*\/|\/\/.*/g, "");
     return [...code.matchAll(/\bfunction\s*\*?\s*([\p{L}_$][\p{L}\p{N}_$]*)/gu)].some(match => match[1] === name);
 }
 /** The line of the first `//@ <clause>` in function `name`, or in the contract an `//@ extern <name>` line opens, that holds `read`, or the function's own line. */

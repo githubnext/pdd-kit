@@ -457,6 +457,9 @@ test("an extern's clauses are read as a function's are, and a name lsc resolves 
     assert.deepEqual(found(not(copied("!=="))), []);
     assert.deepEqual(found(implies(copied("!=="), compare(">=", result, three))), []);
     for (const clause of [copied("!=="), not(copied("===")), implies(copied("==="), compare(">=", result, three))]) assert.equal(found(clause)[0]?.[2], "contract-identity");
+    const holds = (field: string) => call({ kind: "field", obj: name("xss", { kind: "array", elem: array }), field, ty: unknown, isDiscriminant: false }, name("xs", array));
+    assert.deepEqual(found(holds("includes")).filter(([, , construct]) => construct === "contract-identity"), []);
+    for (const clause of [not(holds("includes")), compare("===", result, holds("indexOf"))]) assert.ok(found(clause).some(([, , construct]) => construct === "contract-identity"));
     const read = [{ qualified: "short", requires: [], ensures: ["\\result >= 0"] }];
     assert.equal(clauseEvidenceProblems(extern(), [], read).length, 1, "a clause lsc extract reads and its typed IR leaves out");
     assert.equal(clauseEvidenceProblems({ functions: [] }, [], read).length, 1, "and an extern");

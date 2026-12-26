@@ -114,7 +114,7 @@ export async function faithfulClauseProblemsIn(file: string, root: string, extra
 /** Whether `source` itself writes the contract of the extern `name`: an `//@ extern` line names it, or the file's code declares a function of that name, on whose text a line with no name sits. */
 function writesContract(source: string, name: string): boolean {
   if ([...source.matchAll(/\/\/@ extern[ \t]+(\S+)/g)].some(match => match[1] === name)) return true;
-  const code = source.replace(/\/\*[^]*?\*\/|\/\/.*/g, "");
+  const code = source.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[^]|[^`\\])*`|\/\*[^]*?\*\/|\/\/.*/g, "");
   return [...code.matchAll(/\bfunction\s*\*?\s*([\p{L}_$][\p{L}\p{N}_$]*)/gu)].some(match => match[1] === name);
 }
 
