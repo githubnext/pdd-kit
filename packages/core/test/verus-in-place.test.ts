@@ -2113,6 +2113,9 @@ test("real Verus: a trust list's line stops matching when an import, a crate or 
     assert.equal(template.length, 1);
     await lists(calls("one_c"), [...template, made("one_c")]);
     assert.deepEqual(unlisted(await account(calls("one_c", "two_c"), [...template, made("one_c")])), [made("two_c")]);
+    // Its arguments are part of it, so one a source writes on an item the build leaves out stands for no macro's.
+    const exported = await account({ "lib.rs": `${proven}#[cfg(any())]\n#[export_name = "a"]\npub extern "C" fn f() {}\nmacro_rules! ex { ($name:literal) => { #[export_name = $name] pub extern "C" fn f() {} } }\nex!("b c");\nmod held { #[unsafe(export_name = "d")] pub extern "C" fn g() {} }\n` }, []);
+    assert.deepEqual(unlisted(exported).filter(name => name.includes("a macro writes")), ['linking_attribute export_name="b\\u{20}c" on base_probe::f, which a macro writes']);
 
     // A matcher inside Verus's own `verus!` is a pattern; in another macro of that name it may come out as code.
     const matcher = "macro_rules! k { ($(#[$m:meta])* fn $n:ident) => { fn $n() {} } }";

@@ -626,7 +626,7 @@ export function resolveFile(file: string, crate: string, root: string): string |
 }
 
 /** `text` as one word of a trust list's line, which a space ends and a `#` cuts short: each of those by its code. */
-const listWord = (text: string) => text.replace(/[\s#]/g, character => `\\u{${character.codePointAt(0)!.toString(16)}}`);
+export const listWord = (text: string) => text.replace(/[\s#]/g, character => `\\u{${character.codePointAt(0)!.toString(16)}}`);
 
 /** Masked Rust `code` on one line, as a trust list writes it. */
 const listWords = (code: string) => code.trim().replace(/\s+/g, " ").replaceAll("#", "\\u{23}");

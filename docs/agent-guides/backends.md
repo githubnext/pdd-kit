@@ -161,20 +161,26 @@ The `NOT LISTED` line prints each name, ready to copy into the list:
 | --- | --- | --- |
 | Each trusted item of Verus's log | `external_body app::io::read_input` | The item's path. For a method of an impl, that path only numbers the impl (`app::impl&%0::eq`), so the impl needs a line of its own too. |
 | `unsafe_impl`, `trait_impl` | `unsafe_impl core::marker::Send for app::Handle` | Every impl that the build compiles and Verus doesn't verify, whatever the log reports of its methods or its type's drop. Three kinds aren't trust in either mode, so they need no line: what `rustc`'s built-in derives write, a safe impl of a trait that neither Verus nor `rustc` uses on its own, and the impls of a binary with no verified code, which is trusted as a whole. |
-| `linking_attribute` | `linking_attribute no_mangle on ffi::malloc in src/ffi.rs` | The attribute with its arguments, its item and its file. |
-| `build_only_attribute`, `build_only_module` | `build_only_module glue in src/lib.rs` | What the build alone applies or compiles. It needs its `// TRUSTED:` comment too, which lets the two expansions differ there. |
-| `external_trait_specification` | `external_trait_specification core::iter::Iterator by ExIterator in src/verus_specs.rs` | The trait that the spec is of, and the trait that declares it. |
+| `linking_attribute` | `linking_attribute no_mangle on ffi::malloc in src/ffi.rs` | The attribute with its arguments, its item and its file. Each one that a macro writes in the build has a line too: `linking_attribute no_mangle on app::made, which a macro writes`. |
+| `build_only_attribute`, `build_only_module` | `build_only_attribute cfg_attr(not(verus_keep_ghost),component) = ui::component on Navbar in src/lib.rs` | What the build alone applies or compiles, and the macro that `rustc` ran for an attribute. It needs its `// TRUSTED:` comment too, which lets the two expansions differ there. |
+| `external_trait_specification` | `external_trait_specification Outside = dep::Outside by ExOutside in src/verus_specs.rs` | The trait that the spec is of, by its full path in Verus's log, and the trait that declares it. |
 | `build_script` | `build_script build.rs` | The script. |
 
 `sourceTrust` in `justify.ts` collects the last four kinds for both modes, so a kind added there is asked for with a list and without one. No line approves a hand-written `#[automatically_derived]`, or a build-only attribute that isn't one framework macro on an item.
 
-An impl is named by what `rustc` resolves its head to, not by how the code writes it. [`verus/impl-heads.ts`](../../packages/core/src/backends/verus/impl-heads.ts) reads that from the build's HIR (`-Zunpretty=hir-tree`). An import, an alias of one type's name, and a trait that a dependency re-exports under another name each become the full path of the item they mean. The mode without a list uses the same names to tell which trait an impl is of. No line approves an impl whose head names one of these, because its meaning can change while the head stays the same:
+An impl is named by what `rustc` resolves its head to, not by how the code writes it. [`verus/impl-heads.ts`](../../packages/core/src/backends/verus/impl-heads.ts) reads that from the build's HIR (`-Zunpretty=hir-tree`). An import, an alias of one type's name, and a trait that a dependency re-exports under another name each become the full path of the item they mean. When a binary has the same crate name as an earlier target, the line for its impl ends with the target, such as `in app --bin app`.
 
-- An alias of more than one type's name, such as `type Shared = Arc<State>`.
-- An alias that another crate declares.
-- An associated type of a type that isn't a parameter of the impl, such as `<u8 as Pick>::Out`.
+`rustc` can take long to print the HIR of a large crate, so the account asks for it only when an answer depends on it: when a list must name an impl, or when Verus doesn't verify an impl whose trait a dependency could re-export under another name (`traitNames`). It stops `rustc` after 5 minutes, and fails the account. The copy that it builds breaks long lines first, because `rustc` reads a line again for each token that it prints from it.
 
-The fix is to write the type itself in the impl.
+No line approves an item whose name can't say what it is. The account then says why:
+
+- The head of an impl names an alias of more than one type's name (`type Shared = Arc<State>`), an alias that another crate declares, or an associated type of a type that isn't a parameter of the impl (`<u8 as Pick>::Out`). Write the type itself in the impl.
+- The name leads into a crate, and more than one package of the build has a library of that name.
+- An `external_trait_specification` has no method, and its trait is renamed. Write the trait's own path.
+
+**Limits.** A line names an item, not its content, so some lines still match after what they stand for changes. `external_body app::impl&%0::f` only numbers its impl. A name says nothing of the value of a constant in it, of the body of a function, of the code that a macro or a build script holds, or of the version of a crate. Moving the project in place avoids these limits: it has no `trusted.txt`, and each reason sits on the code that it is about. See [Move an existing project in place](../../packages/core/docs/proof-backends.md#move-an-existing-project-in-place).
+
+A `macro_rules!` matcher is a pattern, so an attribute in it needs no reason, but only in a definition that `rustc` reads as written. `macroMatchers` in `justify.ts` still counts the attribute when a macro could write the definition out as other code: when an attribute that isn't one of Rust's own plain ones is on the definition or on anything around it, or when a macro call holds it. A `verus!` call is the exception, when `rustc`'s record of the build says that it ran Verus's own macro.
 
 </details>
 

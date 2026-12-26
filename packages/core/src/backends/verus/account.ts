@@ -42,7 +42,7 @@ import { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeT
 import { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, headReads, implSelfWritten, implsIn, implTrait, implTraitWritten, macroDefinitions, placesOf, withoutGenerics, type ExpandedItem, type GhostScope, type ImplHead } from "./expand.ts";
 import { itemHeads } from "./expand-rules.ts";
 import { listedName, readImplHeads, traitNames, type ResolvedHead } from "./impl-heads.ts";
-import { justify, linkingAttributes, linkingPlaces, buildOnlyAttributes, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, sourceTrust, traitImpls, unmatchedLinking, type ResolvedPlaces, type Source, type Told } from "./justify.ts";
+import { justify, linkingAttributes, listWord, linkingPlaces, buildOnlyAttributes, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, sourceTrust, traitImpls, unmatchedLinking, type ResolvedPlaces, type Source, type Told } from "./justify.ts";
 import { closingBracket, lineOf } from "./rust-text-rules.ts";
 import { closingCount, driftOf, isErrorLine, runCut } from "./account-run-rules.ts";
 import { chainOf, folderVerdict, isMine } from "./account-folder-rules.ts";
@@ -3664,13 +3664,16 @@ export async function trustAccount(opened: string, expectFile: string | undefine
           const at = impl.site ?? impl.region;
           listedImpls.push({ id: impl.unsafe ? "unsafe_impl" : "trait_impl", name: `${impl.listed ?? `${impl.trait} for ${impl.shown}`}${inTarget}`, identity: `${label} impl ${index}`, ...at === undefined ? { file: "", line: 1 } : { file: pathFrom(crate, at.source.path), line: at.line }, ...impl.unpinned === undefined ? {} : { unpinned: impl.unpinned } });
         }
-        // A linking attribute no source writes on the item it is on is a macro's, or an attribute's a source gives a macro:
-        // each such item the build holds has a line of its own, since a source shows only the macro.
-        const written = packageSources.flatMap(source => linkingPlaces(source.text).filter(place => !place.inMacro && !place.unread).map(place => `${place.name}\0${place.own}`));
+        // A linking attribute no source writes on the item it is on is a macro's, or one a source hands a macro: each such
+        // item the build holds has a line of its own, since a source shows only the macro. One a source writes is the same
+        // attribute, its arguments included, on an item of the same name in the same inline modules.
+        const written = packageSources.flatMap(source => linkingPlaces(source.text).filter(place => !place.inMacro && !place.unread));
         for (const [index, place] of compiled.linking.filter(place => !place.inMacro).entries()) {
-          const at = written.indexOf(`${place.name}\0${place.own}`);
+          const spelled = place.spelled.slice(2, -1);
+          const plain = /^unsafe\((.*)\)$/s.exec(spelled)?.[1] ?? spelled;
+          const at = written.findIndex(site => site.own === place.own && site.spelled.includes(plain) && site.modules.every((name, back) => name === place.modules[place.modules.length - site.modules.length + back]));
           if (at >= 0) written.splice(at, 1);
-          else listedImpls.push({ id: "linking_attribute", name: `${place.name} on ${[crateNameOf(target.name), ...place.modules, place.own].join("::")}, which a macro writes${inTarget}`, identity: `${label} linking ${index}`, file: "", line: 1 });
+          else listedImpls.push({ id: "linking_attribute", name: `${listWord(spelled)} on ${[crateNameOf(target.name), ...place.modules, place.own].join("::")}, which a macro writes${inTarget}`, identity: `${label} linking ${index}`, file: "", line: 1 });
         }
         // Every impl Verus's log lists as one it doesn't check of a trait it knows is among those read here: the build
         // compiles at least as many impls of that trait that Verus doesn't verify.

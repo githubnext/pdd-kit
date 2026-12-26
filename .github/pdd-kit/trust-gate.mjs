@@ -37166,7 +37166,7 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
     }
     return { lines, missing, stray, elsewhere, refused };
 }
-return { readSource, blockTop, itemLine, traitImpls, pastAttributes, buildOnlyAttributes, listedBuildOnlyAttributes, buildOnlyModules, listedBuildOnlyModules, linkingAttributes, linkingPlaces, unmatchedLinking, realPathAsStored, resolveFile, sourceTrust, justify };
+return { readSource, blockTop, itemLine, traitImpls, pastAttributes, buildOnlyAttributes, listedBuildOnlyAttributes, buildOnlyModules, listedBuildOnlyModules, linkingAttributes, linkingPlaces, unmatchedLinking, realPathAsStored, resolveFile, listWord, sourceTrust, justify };
 })();
 
 // expand.ts
@@ -39371,7 +39371,7 @@ const { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTo
 const { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, headReads, implSelfWritten, implsIn, implTrait, implTraitWritten, macroDefinitions, placesOf, withoutGenerics } = module_backends_verus_expand;
 const { itemHeads } = module_backends_verus_expand_rules;
 const { listedName, readImplHeads, traitNames } = module_backends_verus_impl_heads;
-const { justify, linkingAttributes, linkingPlaces, buildOnlyAttributes, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, sourceTrust, traitImpls, unmatchedLinking } = module_backends_verus_justify;
+const { justify, linkingAttributes, listWord, linkingPlaces, buildOnlyAttributes, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, sourceTrust, traitImpls, unmatchedLinking } = module_backends_verus_justify;
 const { closingBracket, lineOf } = module_backends_verus_rust_text_rules;
 const { closingCount, driftOf, isErrorLine, runCut } = module_backends_verus_account_run_rules;
 const { chainOf, folderVerdict, isMine } = module_backends_verus_account_folder_rules;
@@ -43123,15 +43123,18 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                     const at = impl.site ?? impl.region;
                     listedImpls.push({ id: impl.unsafe ? "unsafe_impl" : "trait_impl", name: `${impl.listed ?? `${impl.trait} for ${impl.shown}`}${inTarget}`, identity: `${label} impl ${index}`, ...at === undefined ? { file: "", line: 1 } : { file: pathFrom(crate, at.source.path), line: at.line }, ...impl.unpinned === undefined ? {} : { unpinned: impl.unpinned } });
                 }
-                // A linking attribute no source writes on the item it is on is a macro's, or an attribute's a source gives a macro:
-                // each such item the build holds has a line of its own, since a source shows only the macro.
-                const written = packageSources.flatMap(source => linkingPlaces(source.text).filter(place => !place.inMacro && !place.unread).map(place => `${place.name}\0${place.own}`));
+                // A linking attribute no source writes on the item it is on is a macro's, or one a source hands a macro: each such
+                // item the build holds has a line of its own, since a source shows only the macro. One a source writes is the same
+                // attribute, its arguments included, on an item of the same name in the same inline modules.
+                const written = packageSources.flatMap(source => linkingPlaces(source.text).filter(place => !place.inMacro && !place.unread));
                 for (const [index, place] of compiled.linking.filter(place => !place.inMacro).entries()) {
-                    const at = written.indexOf(`${place.name}\0${place.own}`);
+                    const spelled = place.spelled.slice(2, -1);
+                    const plain = /^unsafe\((.*)\)$/s.exec(spelled)?.[1] ?? spelled;
+                    const at = written.findIndex(site => site.own === place.own && site.spelled.includes(plain) && site.modules.every((name, back) => name === place.modules[place.modules.length - site.modules.length + back]));
                     if (at >= 0)
                         written.splice(at, 1);
                     else
-                        listedImpls.push({ id: "linking_attribute", name: `${place.name} on ${[crateNameOf(target.name), ...place.modules, place.own].join("::")}, which a macro writes${inTarget}`, identity: `${label} linking ${index}`, file: "", line: 1 });
+                        listedImpls.push({ id: "linking_attribute", name: `${listWord(spelled)} on ${[crateNameOf(target.name), ...place.modules, place.own].join("::")}, which a macro writes${inTarget}`, identity: `${label} linking ${index}`, file: "", line: 1 });
                 }
                 // Every impl Verus's log lists as one it doesn't check of a trait it knows is among those read here: the build
                 // compiles at least as many impls of that trait that Verus doesn't verify.
