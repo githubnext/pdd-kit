@@ -2166,7 +2166,7 @@ test("real Verus: a trust list's line stops matching when an import, a crate or 
 
     late = true;
     const over = await account({ "lib.rs": same });
-    assert.match(over.join("\n"), /^UNEXPANDED base_probe --lib: so which impls the build compiles is unknown: rustc took more than 5 minutes to say which trait and type each impl names, and was stopped/m);
+    assert.match(over.join("\n"), /^UNEXPANDED base_probe --lib: so which impls the build compiles is unknown: rustc didn't say which trait and type each impl names, for which it has 5 minutes of processor time .*SIGXCPU: cpu time limit exceeded/m);
     assert.notEqual(over.at(-1), justifiedLine);
 });
 

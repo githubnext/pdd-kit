@@ -40484,8 +40484,7 @@ async function plainExpansion(where, packageName, flags, run, metadata, crate = 
     // On Windows cargo ends the rustc it runs when it is stopped itself.
     if (process.platform === "win32")
         return run(command, { cwd: where, env, timeoutMs: cpuSeconds * 1_000 });
-    const result = await run(cpuLimited(command, cpuSeconds), { cwd: where, env });
-    return /\(signal: \d+, SIGXCPU\b/.test(result.stderr) ? { ...result, timed_out: true } : result;
+    return run(cpuLimited(command, cpuSeconds), { cwd: where, env });
 }
 /** The Rust toolchain the Verus on PATH runs on, as `verus --version` names it (`1.100.0-x86_64-unknown-linux-gnu`), or why it names none. */
 async function verusToolchain(run, cwd) {
@@ -41211,10 +41210,9 @@ async function nameImpls(heads, where, packageName, flags, run, metadata, crate)
     try {
         const tree = join(scratch, "crate.hir");
         const printed = await plainExpansion(where, packageName, flags, run, metadata, crate, ["--cap-lints=allow", "-Zunpretty=hir-tree", "-o", tree], namesSeconds);
-        if (printed.timed_out)
-            return `rustc took more than ${namesSeconds / 60} minutes to say which trait and type each impl names, and was stopped: move a large table or generated code out of this crate, or break its long lines`;
+        // Past its limit cargo says which signal ended rustc; on Windows only the runner knows.
         if (printed.exit_code !== 0)
-            return `rustc doesn't resolve its names: ${printedTail(lastChars(printed.stderr.trim(), 600))}`;
+            return `rustc didn't say which trait and type each impl names, for which it has ${namesSeconds / 60} minutes of processor time (if it needs more, move a large table or generated code out of this crate): ${printed.timed_out ? "it was stopped" : printedTail(lastChars(printed.stderr.trim(), 600))}`;
         resolved = existsSync(tree) ? await readImplHeads(createReadStream(tree, { encoding: "utf8", highWaterMark: 1024 * 1024 })) : undefined;
     }
     finally {
