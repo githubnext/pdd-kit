@@ -63,7 +63,7 @@ export function watchBuilds(run: RunCommand): { run: RunCommand; builds: readonl
     builds,
     run: async (argv, options) => {
       const at = argv.indexOf("--target-dir");
-      const target = at > 0 && argv[0] === "cargo" && argv[1] !== "clean" ? argv[at + 1] : undefined;
+      const target = at > 0 && argv[1] !== "clean" ? argv[at + 1] : undefined;
       if (target === undefined) return await run(argv, options);
       const before = await attempt(async () => existsSync(target) ? await holding(target, held => dependencyFiles(held, target)) : new Map<string, number>());
       const result = await run(argv, options);
