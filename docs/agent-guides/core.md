@@ -116,7 +116,7 @@ From a checkout, run the command as `node bin/pdd-kit.mjs`. `pdd-kit help` lists
     | Verus | rustc's dependency files of the account's own builds (`verus/read-files.ts`), so `#[path]` and `include!` files and path dependencies too. Then the packages' manifests, `Cargo.lock`, and the project's Cargo and rustup settings | What a build script or a proc macro reads without telling Cargo |
     | LemmaScript | Imports as the TypeScript compiler in `lsc` resolves them, the declarations that every file of its program sees, `tsconfig.json`, the modules `lake query` says a proof imports, and Lake's settings | Other files of the `tsconfig.json` project, which only the accessor check scans. What Lean code reads while it builds, as `include_str` does |
     | Gobra | The files of the packages, which the gate copies before it runs. It refuses any import | Nothing known |
-    | Pulse for C | The dependency files of PAL's and the build's preprocessors, and the compilation database | Headers that only C files outside the unit include |
+    | Pulse for C | The dependency files of PAL's and the build's preprocessors, a `compile_flags.txt`, and a `compile_commands.json` that git reads | A `compile_commands.json` that git ignores, which the build generates from files that git tracks. Headers that only C files outside the unit include |
     | Pulse for C# | The named files, and the project files MSBuild imports into the Release build | What NuGet and MSBuild generate in `obj` and `bin`, and the file an `[IncludePulseFile]` names |
     | TLA+ | The modules TLC says it parsed, and the configuration | Nothing known |
 

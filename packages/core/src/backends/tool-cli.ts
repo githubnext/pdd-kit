@@ -18,7 +18,7 @@ import { repositoryRoot } from "../plans/plan-tests.ts";
 import { environmentShells, formatSessionEnvironment, sessionEnvironment, type EnvironmentShell } from "../session.ts";
 import { runProgress, progressSummary } from "../progress/progress-cli.ts";
 import { isPlanKey, keepsProgress, progressRoot } from "../progress/progress-record.ts";
-import { crateBoundary, issueReceipt, receiptTools, unboundFilesIn, unboundReason, worktreeState, type ReceiptTarget } from "../progress/receipts.ts";
+import { crateBoundary, fingerprintListing, issueReceipt, receiptTools, unboundFilesIn, unboundReason, worktreeState, type ReceiptTarget } from "../progress/receipts.ts";
 import { backendGate, covers } from "../progress/step-rules.ts";
 import { trustGateFolderOf } from "./trust-kit/file.ts";
 import { recordGateSteps, type GateRun } from "../progress/record-steps.ts";
@@ -255,7 +255,7 @@ export async function receiptTargets(backend: string, tool: string, args: readon
  * proven. A failed run replaces an earlier pass whatever git reads. When the project is on a Windows drive under WSL,
  * that is the likely cause, unless `onDriveWarned` says the run's own warning already explained it.
  */
-async function leaveReceipt(root: string, backend: string, tool: string, exitCode: number, io: Io, signal: AbortSignal, check?: { args: readonly string[]; help: ToolHelp; before: string; read: GateResult["read"] }, onDriveWarned = false): Promise<boolean> {
+async function leaveReceipt(root: string, backend: string, tool: string, exitCode: number, io: Io, signal: AbortSignal, check?: { args: readonly string[]; help: ToolHelp; before: string; read: GateResult["read"]; generated: readonly string[] }, onDriveWarned = false): Promise<boolean> {
   const refuse = ({ why, fix }: { why: string; fix: string }) => {
     io.err(`pdd-kit didn't record this run for the progress record: ${why}.\n${backend} ${tool} ran, and its output and exit code stand, but the run can't count toward proved. ${fix}.\n`);
     return false;
@@ -269,14 +269,18 @@ async function leaveReceipt(root: string, backend: string, tool: string, exitCod
     if (targets.length === 0) return refuse(outside.length > 0 ? unboundReason(outside) : unnamedReason(backend, check.args, process.cwd(), root));
     if (check.read === undefined) throw new Error(`${backend} ${tool} doesn't say which files it read`);
     const { filesToBind } = await import("../progress/read-files.ts");
-    const unboundOf = unboundFilesIn(root, signal);
+    const listed = fingerprintListing(root, signal);
+    const unboundOf = unboundFilesIn(root, signal, listed);
     const own = [...await unboundOf(backend, targets), ...outside];
     // A gate that can't tell its files because one of its own is a link, say, has that file as the reason.
     const found = await check.read(root, signal).then(files => filesToBind(root, files), (error: unknown) => {
       if (own.length === 0) throw error;
       return { files: own, outside: [] };
     });
-    const read = [...found.files, ...found.outside];
+    // A file the build writes is usually ignored, and what it comes from is tracked, so git needn't read it.
+    const reads = await listed();
+    const generated = check.generated.map(file => filesToBind(root, [file])).filter(({ files, outside }) => outside.length === 0 && files.every(reads));
+    const read = [...new Set([...found.files, ...generated.flatMap(({ files }) => files), ...found.outside])];
     const unbound = [...new Set([...await unboundOf(backend, targets, read), ...outside])];
     if (unbound.length === 0) return await issueReceipt(root, backend, tool, exitCode, targets, signal, check.before, read);
     refuse(unboundReason(unbound));
@@ -600,7 +604,7 @@ async function runBackendTool(backend: ProofBackend, name: string, args: readonl
     const exitCode = typeof result === "string" ? 0 : result.exitCode;
     if (progress !== undefined && Number.isSafeInteger(exitCode)) {
       const { root, local, before } = progress;
-      const recorded = before !== undefined && await leaveReceipt(root, backend.id, name, exitCode, io, signal, { args: read.args, help, before, read: typeof result === "string" ? undefined : result.read });
+      const recorded = before !== undefined && await leaveReceipt(root, backend.id, name, exitCode, io, signal, { args: read.args, help, before, read: typeof result === "string" ? undefined : result.read, generated: typeof result === "string" ? [] : result.generated ?? [] });
       const gate = backendGate(name, read.args, exitCode, local, recorded);
       if (gate === "trust-gate") await recordGateRun(root, { gate, backend: backend.id }, io, signal);
     }

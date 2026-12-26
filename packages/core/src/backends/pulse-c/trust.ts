@@ -563,7 +563,7 @@ const declarationsAt = (readings: readonly Reading[], origin: ModuleOrigin, name
 type FuncModule = { run: number; module: string; origin: ModuleOrigin; kind: "external" | "pure" | "defined"; contract: Contract | undefined; clean: boolean; proved: boolean };
 
 /** The trust account of PAL's runs, as lines ending with the verdict, and whether it holds. */
-export async function palTrust(options: PalTrustOptions): Promise<{ text: string; ok: boolean; read: string[] }> {
+export async function palTrust(options: PalTrustOptions): Promise<{ text: string; ok: boolean; read: string[]; generated: string[] }> {
   const root = resolve(options.root);
   const show = (path: string) => shownPath(root, path);
   const lines: string[] = [];
@@ -1045,8 +1045,10 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
   const verdict = ledger.verdict();
   lines.push(...verdict.lines);
   // What the account rests on beside PAL's and F*'s output: every file either preprocessor opened for a run's C files,
-  // and each compilation database that names how the build compiles a file.
-  const commands = await Promise.all(databases.values());
-  const opened = [...readings.flat().flatMap(({ opened }) => [...opened.pal, ...opened.build]), ...commands.flatMap(command => typeof command === "object" ? [command.database] : [])];
-  return { text: lines.join("\n"), ok: verdict.justified, read: [...new Set(opened)] };
+  // and each compilation database that names how the build compiles a file. The project's own build writes a
+  // compile_commands.json, from files it tracks; a compile_flags.txt is written by hand.
+  const commands = (await Promise.all(databases.values())).flatMap(command => typeof command === "object" ? [command.database] : []);
+  const generated = commands.filter(file => basename(file) === "compile_commands.json");
+  const opened = [...readings.flat().flatMap(({ opened }) => [...opened.pal, ...opened.build]), ...commands.filter(file => !generated.includes(file))];
+  return { text: lines.join("\n"), ok: verdict.justified, read: [...new Set(opened)], generated: [...new Set(generated)] };
 }

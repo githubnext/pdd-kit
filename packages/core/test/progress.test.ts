@@ -691,6 +691,40 @@ test("a passing run binds what its gate read outside the unit: a file git ignore
   await recordStep(root, "fees", "proved");
 });
 
+test("a compile_commands.json git ignores neither stops a passing C run's receipt nor blocks proved, and one git reads makes a later change stale", { skip: noLinks }, async t => {
+  const root = await project(t, true);
+  const outside = await project(t);
+  await writeFile(join(outside, "compile_commands.json"), "[]");
+  await writeFile(join(root, "ring.c"), "");
+  await planLinking(root, "ring", ["ring.c"]);
+  const fake = withFakeGates("pulse-c", { trust: 0, ready: 0 }, () => [join(root, "ring.c")]);
+  const real = fake.tools.trust as BackendGate;
+  const database = join(root, "compile_commands.json");
+  const trust: BackendGate = { ...real, run: async (args, signal) => ({ ...await real.run(args, signal), generated: [database] }) };
+  const run = () => tool(root, [{ ...fake, tools: { ...fake.tools, trust } }], "pulse-c", "trust", "--run", "out", "ring.c");
+  const bound = async () => (await readReceipt(root, "pulse-c", "trust"))?.runs[0]?.read;
+  await writeFile(join(root, ".gitignore"), "compile_commands.json\n");
+  for (const place of ["a file", "a link out of the project"]) {
+    await seed(root, atAttack("ring", ["pulse-c"]));
+    await rm(database, { force: true });
+    if (place === "a file") await writeFile(database, "[]");
+    else await symlink(join(outside, "compile_commands.json"), database);
+    assert.equal((await run()).err, "", place);
+    assert.deepEqual(await bound(), ["ring.c"], place);
+    await recordStep(root, "ring", "proved");
+  }
+  await seed(root, atAttack("ring", ["pulse-c"]));
+  await rm(database);
+  await writeFile(database, "[]");
+  await writeFile(join(root, ".gitignore"), "");
+  assert.equal((await run()).err, "");
+  assert.deepEqual(await bound(), ["ring.c", "compile_commands.json"]);
+  await writeFile(database, "[{}]");
+  await expectRefusal(root, "ring", "proved", /the project's files changed/);
+  await writeFile(database, "[]");
+  await recordStep(root, "ring", "proved");
+});
+
 test("a passing receipt that doesn't say which files its run read, as an earlier pdd-kit left it, shows nothing proven until the run is made again", native, async t => {
   const root = await project(t, true);
   await planLinking(root, "fees", ["lib.rs"]);
