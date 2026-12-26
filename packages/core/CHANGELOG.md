@@ -6,6 +6,40 @@
 
 ### Fixed
 
+- `pdd-kit tool lemmascript trust` accepts a `declare function` that carries the `//@ extern` contract of a function the file imports by name, such as `//@ extern roundUp` above `declare function roundUpContract(x: number): number;`. Since 0.0.18, it refused that contract as `UNFAITHFUL`.
+  ([#804](https://github.com/githubnext/pdd-kit/pull/804) by [@kanaiyathacker1980](https://github.com/kanaiyathacker1980))
+- `pdd-kit tool lemmascript trust` refuses an `//@ extern` contract that names something undefined, such as a misspelled constant, a `const` of the same file, or a function that your code never calls. Lean takes such a name as any value, or as one of its own, so the contract could prove anything. Write what the name stands for.
+  ([#805](https://github.com/githubnext/pdd-kit/issues/805) by [@kanaiyathacker1980](https://github.com/kanaiyathacker1980))
+- `pdd-kit tool lemmascript trust` checks the clauses of the `//@ extern` contracts that you write, as it checks those of your functions. It refuses an array read with nothing showing that the index is in range, a subtraction that stops at 0 in Lean, and a contract that promises that two arrays or records differ, because Lean compares their contents. Run `pdd-kit tool lemmascript trust-gate` to update the gate your CI runs.
+  ([#806](https://github.com/githubnext/pdd-kit/pull/806))
+- `pdd-kit tool lemmascript trust` refuses a contract that types an imported function's result as a natural number with `//@ type nat`. Your code reads the import's own type, which doesn't say so, and a proof could rest on a subtraction that stops at 0 in Lean. Leave the type a number, and promise the bound, such as `//@ ensures \result >= 0`.
+  ([#806](https://github.com/githubnext/pdd-kit/pull/806))
+- `proved` no longer rests on a file outside the unit's own folder that can change unseen. A passing trust check now records the files that it and its tools read, such as a `#[path]` module, a path dependency, an imported TypeScript or Lean file, a C header, an MSBuild import or a module a TLA+ spec extends. If git ignores one, or it is outside the project, PDD Kit names it and doesn't count the run. An ignored `Cargo.lock`, `lake-manifest.json` or `package-lock.json` that the check read counts too, and so does a file such as `.cargo/config.toml` or `tsconfig.json` that git ignores, once one appears where the check looked and found none. Let git track the file, then run the check again. The check's own result and exit code don't change. A plan you haven't recorded as `proved` yet needs its trust check run once more after you update, since earlier receipts don't list the files.
+  ([#800](https://github.com/githubnext/pdd-kit/issues/800))
+- An edit to a file marked with `git update-index --assume-unchanged` or `--skip-worktree` now makes an earlier passing check out of date, as an edit to any other file does.
+  ([#801](https://github.com/githubnext/pdd-kit/pull/801) by [@jay23606](https://github.com/jay23606))
+- A Verus crate that links to a package outside the project no longer has its passing check left out of the progress record. When an unrelated crate's check can't be counted, `proved` no longer blames that crate's file.
+  ([#800](https://github.com/githubnext/pdd-kit/issues/800))
+- When a passing check can't be recorded because TLC's `--config` is outside the project, or because `--crate` is a link or outside the project, PDD Kit says so and names the fix. Before, it printed nothing.
+  ([#800](https://github.com/githubnext/pdd-kit/issues/800))
+- `pdd-kit tool tla tlc --config` works with a configuration outside the spec's folder. Before, TLC said `File not found`.
+  ([#800](https://github.com/githubnext/pdd-kit/issues/800))
+- `pdd-kit tool verus trust` reports an impl that Verus doesn't verify when a macro in its body writes another impl that Verus does verify. Before, it took the inner impl's verified method for the outer impl's. Such a crate can now fail: add the `// TRUSTED:` comment that a `MISSING` line asks for, or the name that a `NOT LISTED` line prints. The inner impl needs one too, because nothing places an impl that a macro writes this way.
+  ([#812](https://github.com/githubnext/pdd-kit/issues/812))
+- `pdd-kit tool verus trust` asks for a `// TRUSTED:` comment on an attribute such as `#[no_mangle]` in the matcher of a `macro_rules!` definition that a `macro` item writes.
+  ([#812](https://github.com/githubnext/pdd-kit/issues/812))
+- The committed Verus trust gate ends the `cargo` and `rustc` it started when only its own process is stopped, as when a CI job is cancelled. Run `pdd-kit tool verus trust-gate` to update a committed trust gate.
+  ([#812](https://github.com/githubnext/pdd-kit/issues/812))
+- `pdd-kit tool verus trust --expect trusted.txt` no longer passes over trust that only your sources show: an attribute that links an item, such as `#[no_mangle]`, a build script, an `external_trait_specification`, and an attribute or module that only the build compiles. Review each `NOT LISTED` line, and add its name to the list, such as `linking_attribute no_mangle on malloc in src/lib.rs`. Where it says that no line can approve an item, change the code as it says. A line names an item, not its content. To keep each reason on the code it is about, move the project in place, with no `trusted.txt`. It refuses a hand-written `#[automatically_derived]` whatever the list says.
+  ([#799](https://github.com/githubnext/pdd-kit/issues/799))
+- `pdd-kit tool verus trust` recognizes a trait that a dependency re-exports under another name, such as `pub use core::cmp::Eq as Same;`, with a trust list or without one. A crate that passed before can now need a `// TRUSTED:` comment on `impl dep::Same for T {}`.
+  ([#799](https://github.com/githubnext/pdd-kit/issues/799))
+- `pdd-kit tool verus trust` counts a `Drop` impl that Verus verifies, one with `opens_invariants none no_unwind` inside `verus!`, as verified. If you gave one a `// TRUSTED:` comment, the check now reports the comment as `STRAY`. Remove it, or remove the type's `drop` line from `trusted.txt`.
+  ([#799](https://github.com/githubnext/pdd-kit/issues/799))
+- `pdd-kit tool verus trust` no longer asks for a `// TRUSTED:` comment on an attribute in a `macro_rules!` matcher, such as `$(#[$m:meta])*`. If you added one there, remove it. An attribute that the macro writes, such as `#[$m]`, still needs one, and so does a matcher's when another macro could rewrite the definition.
+  ([#799](https://github.com/githubnext/pdd-kit/issues/799))
+- `pdd-kit tool verus trust` no longer reports a library's `Drop` impl when it checks a binary with the same name as the library, whether Verus verifies the impl or its `// TRUSTED:` comment is in place.
+  ([#799](https://github.com/githubnext/pdd-kit/issues/799))
 - `ast_grep` refuses PDD Kit's `.pdd-kit` state folder when a path reaches it through a link, from a linked working folder, or in another case on a file system that ignores case. Before, it searched the files there.
   ([#775](https://github.com/githubnext/pdd-kit/pull/775) by [@brixtonpham](https://github.com/brixtonpham))
 - The `pulse-csharp` CI step checks C# files whose path has a space or a character outside ASCII. Before, it could pass without checking an annotated file that no project compiles. To update the step in your CI, run `pdd-ship` again.
