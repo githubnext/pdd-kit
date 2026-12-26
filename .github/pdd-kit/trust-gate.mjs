@@ -9470,7 +9470,6 @@ const rules = {
     if (node.questionDotToken) return "reads with `?.`";
     const name = node.name.text;
     const receiver = node.expression;
-    if (ts.isCallExpression(node.parent) && node.parent.expression === node && memberContract(context, node)) return { walk: node.parent.arguments };
     if (ts.isCallExpression(node.parent) && node.parent.expression === node) return filterOrMap(context, node.parent) === undefined ? methodCall(context, node.parent) : false;
     if (name === "length") return is.string(receiver) || is.array(receiver) ? { walk: [receiver] } : "reads length of something that isn't a string or an array";
     if (is.string(receiver) || is.array(receiver) || is.number(receiver) || is.boolean(receiver)) return `reads \`${name}\` of a string, array, number or boolean`;
@@ -9644,43 +9643,20 @@ const leadingDirective = (ts, source, node, keyword) => (ts.getLeadingCommentRan
 /** The names the `//@ extern` lines of `text`, a declaration's whole text, give, in order, as lsc's extract.ts reads them (externName). */
 const externNames = text => [...text.matchAll(/^[ \t]*\/\/@ extern[ \t]+(\S+)/gm)].map(match => match[1]);
 
-/** Each name the file's imports of values bind, with whether it is a namespace, `* as fs`, which is no function itself. */
-function importBindings(ts, source) {
-  const found = new Map();
-  for (const statement of source.statements) {
-    const clause = ts.isImportDeclaration(statement) ? statement.importClause : undefined;
-    if (!clause || clause.isTypeOnly) continue;
-    if (clause.name) found.set(clause.name.text, { namespace: false });
-    const bindings = clause.namedBindings;
-    if (bindings && ts.isNamespaceImport(bindings)) found.set(bindings.name.text, { namespace: true });
-    if (bindings && ts.isNamedImports(bindings)) for (const element of bindings.elements) if (!element.isTypeOnly) found.set(element.name.text, { namespace: false });
-  }
-  return found;
-}
-
-/**
- * Whether a declare function of the file states a contract for the call to `callee`, a member of what an import there
- * binds, as `//@ extern fs.readFileSync` does: lsc sends a call written so to that contract's opaque.
- */
-function memberContract({ ts, source, declarationOf }, callee) {
-  if (!ts.isIdentifier(callee.expression)) return false;
-  const binding = declarationOf(callee.expression);
-  if (!binding || binding.getSourceFile() !== source || !(ts.isImportClause(binding) || ts.isNamespaceImport(binding) || ts.isImportSpecifier(binding))) return false;
-  const name = `${callee.expression.text}.${callee.name.text}`;
-  return source.statements.some(statement => ts.isFunctionDeclaration(statement) && !statement.body && externNames(statement.getFullText(source))[0] === name);
-}
-
 /**
  * Why `node`, a declare function whose `//@ extern` line gives another name, isn't the contract of a function the file
- * imports by that name, or of one member of what it imports, `fs.readFileSync`, or nothing when it is. lsc sends the import's calls to the opaque by name. It keeps the first
+ * imports by that name, or nothing when it is. lsc sends the import's calls to the opaque by name. It keeps the first
  * contract a name gets and drops the others without a word, so a name gets one; and nothing is at run time what `node`
  * declares, so no code uses it.
  */
 function importContract({ ts, source }, node, name) {
-  const [first, ...members] = name.split(".");
-  const imported = importBindings(ts, source).get(first);
-  const names = imported !== undefined && (members.length === 0 ? !imported.namespace : members.length === 1 && /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(members[0]));
-  if (!names) return `has an \`//@ extern ${name}\` line, which names neither this function nor one the file imports by that name, nor one member of an import`;
+  const imported = source.statements.some(statement => {
+    const clause = ts.isImportDeclaration(statement) ? statement.importClause : undefined;
+    if (!clause || clause.isTypeOnly) return false;
+    const named = clause.namedBindings && ts.isNamedImports(clause.namedBindings) ? clause.namedBindings.elements : [];
+    return clause.name?.text === name || named.some(element => !element.isTypeOnly && element.name.text === name);
+  });
+  if (!imported) return `has an \`//@ extern ${name}\` line, which names neither this function nor one the file imports by that name`;
   if (source.statements.some(statement => statement !== node && ts.isFunctionDeclaration(statement) && externNames(statement.getFullText(source)).includes(name))) return `gives \`${name}\` a contract another declaration gives it too: lsc keeps the first and drops the other`;
   const uses = at => (ts.isIdentifier(at) && at !== node.name && at.text === node.name.text) || ts.forEachChild(at, uses);
   return uses(source) ? `only carries the contract of \`${name}\`, and the file uses \`${node.name.text}\`, which is nothing at run time` : undefined;
@@ -10211,6 +10187,21 @@ function irFreeNaturals(e, bound = new Set(), names = new Set()) {
   return names;
 }
 
+/**
+ * The names an extern's clause reads that lsc resolves to nothing, so types as unknown: neither a parameter, `\result`, a
+ * name a quantifier binds, nor a function it calls. Lean binds such a name itself, as any value, or reads one of its own.
+ */
+function irUnresolved(e, params, bound = new Set(), names = new Set()) {
+  if (!e || typeof e !== "object") return names;
+  if (e.kind === "var" && e.ty?.kind === "unknown" && e.name !== "\\result" && !params.has(e.name) && !bound.has(e.name)) names.add(e.name);
+  const inner = e.kind === "forall" || e.kind === "exists" ? new Set([...bound, e.var]) : bound;
+  for (const [key, value] of Object.entries(e)) {
+    if (key === "ty" || key === "varTy" || (e.kind === "call" && key === "fn" && value?.kind === "var")) continue;
+    for (const child of Array.isArray(value) ? value : [value]) if (child && typeof child === "object") irUnresolved(child, params, inner, names);
+  }
+  return names;
+}
+
 /** The names an IR expression reads, bound or not. */
 function irNames(e, names = new Set()) {
   if (!e || typeof e !== "object") return names;
@@ -10607,6 +10598,9 @@ function conjunctCount(text) {
   return parts.length === 1 ? 1 : parts.reduce((sum, part) => sum + conjunctCount(part), 0);
 }
 
+/** The externs of `info`, lsc's typed IR, each as a function with no body: its contract is an axiom, whose clauses Lean reads as it reads a function's. */
+const externsOf = info => (Array.isArray(info.externs) ? info.externs : []).map(entry => ({ ...entry, name: entry?.qualified, body: [] }));
+
 /**
  * Why `info` isn't lsc's typed IR as pdd-kit reads it, which it refuses rather than read as no clauses: no function
  * list, or a function, or any type, expression or statement in it, of a kind lsc's typed IR doesn't have or without the
@@ -10615,7 +10609,7 @@ function conjunctCount(text) {
  */
 function unreadableIr(info) {
   if (!info || typeof info !== "object" || !Array.isArray(info.functions)) return { construct: "lsc info", detail: "can't have its //@ clauses checked: lsc's typed IR lists no functions" };
-  for (const [at, fn] of info.functions.entries()) {
+  for (const [at, fn] of [...info.functions, ...externsOf(info)].entries()) {
     const problem = irShapeProblem(fn, "function", typeof fn?.name === "string" ? `\`${fn.name}\`` : `function ${at + 1}`);
     if (problem) return { construct: "lsc info", detail: `can't have its //@ clauses checked: in lsc's typed IR, ${problem}` };
   }
@@ -10624,30 +10618,32 @@ function unreadableIr(info) {
 
 /**
  * Why lsc's typed IR doesn't hold every clause `extracted` (lsc extract's functions, its own account of what it read)
- * says each function has, so that a clause it leaves out would go unchecked: a function missing, or a different number
+ * says each function has, or `externs` (its externs) says each extern has, so that a clause it leaves out would go unchecked: a function missing, or a different number
  * of requires, ensures, invariants of each loop, or asserts. Nothing when they agree. An IR pdd-kit can't read is
  * refused first, as clauseProblems refuses it.
  */
-function clauseEvidenceProblems(info, extracted) {
+function clauseEvidenceProblems(info, extracted, externs = []) {
   const unreadable = unreadableIr(info);
   if (unreadable) return [unreadable];
   const typed = new Map(info.functions.map(fn => [fn.name, fn]));
+  const typedExterns = new Map(externsOf(info).map(fn => [fn.name, fn]));
   const problems = [];
   const differ = (fn, what, read, has) => problems.push({ construct: "lsc info", detail: `can't have its //@ clauses checked: lsc extract reads ${read} ${what} in \`${fn}\`, and lsc's typed IR holds ${has}` });
   const count = texts => (Array.isArray(texts) ? texts : []).reduce((sum, text) => sum + (typeof text === "string" ? conjunctCount(text) : 1), 0);
-  for (const fn of Array.isArray(extracted) ? extracted : []) {
-    const ir = typed.get(fn?.name);
+  // lsc's typed IR splits a function's `&&` chain into clauses, and leaves an extern's clause whole.
+  const written = texts => texts.length;
+  const read = [...(Array.isArray(extracted) ? extracted : []).map(fn => [fn, typed.get(fn?.name), count]), ...externs.map(entry => [{ ...entry, name: entry.qualified, body: [] }, typedExterns.get(entry.qualified), written])];
+  for (const [fn, ir, clausesOf] of read) {
     if (!ir) { problems.push({ construct: "lsc info", detail: `can't have its //@ clauses checked: lsc's typed IR leaves out \`${fn?.name}\`, which lsc extract reads` }); continue; }
     for (const kind of ["requires", "ensures"]) {
-      const read = count(fn[kind]);
-      const has = ir[kind].length;
-      if (read !== has) differ(fn.name, `${kind} clause(s)`, read, has);
+      const [extractedCount, typedCount] = [clausesOf(fn[kind]), ir[kind].length];
+      if (extractedCount !== typedCount) differ(fn.name, `${kind} clause(s)`, extractedCount, typedCount);
     }
     const loops = statements => statementsOf(statements).filter(stmt => loopKinds.has(stmt.kind));
     const [readLoops, typedLoops] = [loops(fn.body), loops(ir.body)];
-    const read = readLoops.map(loop => count(loop.invariants));
-    const has = typedLoops.map(loop => loop.invariants.length);
-    if (read.join(",") !== has.join(",")) differ(fn.name, "invariant(s), loop by loop", `[${read.join(", ")}]`, `[${has.join(", ")}]`);
+    const readCounts = readLoops.map(loop => count(loop.invariants));
+    const typedCounts = typedLoops.map(loop => loop.invariants.length);
+    if (readCounts.join(",") !== typedCounts.join(",")) differ(fn.name, "invariant(s), loop by loop", `[${readCounts.join(", ")}]`, `[${typedCounts.join(", ")}]`);
     const asserts = statements => statementsOf(statements).filter(stmt => stmt.kind === "assert").length;
     if (asserts(fn.body) !== asserts(ir.body)) differ(fn.name, "assert(s)", asserts(fn.body), asserts(ir.body));
   }
@@ -10657,9 +10653,11 @@ function clauseEvidenceProblems(info, extracted) {
 /**
  * The problems in the clauses of `info`, lsc's typed IR of a file (`lsc info --typed --bodies`, parsed), under the
  * clause entries of `subset`: each with its function, the clause's kind and number among that function's clauses of
- * its kind, the entry, and why. `pin` must be the lsc the subset was checked at, as for faithfulProblems.
+ * its kind, the entry, and why. `pin` must be the lsc the subset was checked at, as for faithfulProblems. Of the file's
+ * externs, those `contracts` names are read, the ones whose contract the file itself writes: an imported function's is
+ * read in the file that defines it, where lsc types what it calls.
  */
-function clauseProblems(info, subset, pin) {
+function clauseProblems(info, subset, pin, contracts = new Set()) {
   const pinned = pinProblem(subset, pin);
   if (pinned) return [pinned];
   const entries = subset.entries.filter(entry => entry.clause);
@@ -10707,7 +10705,16 @@ function clauseProblems(info, subset, pin) {
     const known = [...facts, ...[...admitted].flatMap(clauseFacts)];
     return { admitted, refused: group.map((clause, index) => admitted.has(clause) ? [] : inClause(clause, known).map(problem => ({ ...problem, index: index + 1 }))) };
   };
-  for (const fn of info.functions ?? []) {
+  const externs = externsOf(info).filter(entry => contracts.has(entry.name));
+  for (const fn of [...info.functions ?? [], ...externs]) {
+    if (externs.includes(fn)) {
+      const params = new Set((fn.params ?? []).map(param => param.name));
+      for (const kind of ["requires", "ensures"]) {
+        for (const [at, clause] of fn[kind].entries()) {
+          for (const name of irUnresolved(clause, params)) problems.push({ function: fn.name, clause: kind, index: at + 1, read: name, construct: "contract-name", detail: `names \`${name}\`, which lsc resolves to nothing where it writes the contract: a misspelled name, or a const of the file, which comes after it. Lean then takes it as any value, or as a name of its own, and the contract says something else. Write the value itself` });
+        }
+      }
+    }
     intTrees = integerTrees(fn);
     const base = [];
     for (const param of fn.params ?? []) if (param.ty?.kind === "nat") base.push({ a: "0", b: `v:${param.name}`, c: 0 });
@@ -11997,7 +12004,7 @@ const subset = {
     "entries": [
         { "id": "import", "kinds": ["ImportDeclaration"], "construct": "an import with names; which imported names a function may use is the closures check's", "family": "imports", "checkedAt": "b360450d23a5b82be14dd40a7e6d861cc537b5b0" },
         { "id": "type-declaration", "kinds": ["TypeAliasDeclaration", "InterfaceDeclaration"], "construct": "a type or interface at the top of the file; a union's field reads are the union-field check's", "family": "records", "checkedAt": "b360450d23a5b82be14dd40a7e6d861cc537b5b0" },
-        { "id": "function-declaration", "kinds": ["FunctionDeclaration"], "construct": "a function at the top of the file, exported or not, with plain parameters and no default, that binds each name once and none the file binds at its top; or a declare function with an //@ extern contract, its own or that of a function the file imports or of one member of an import, whose calls it then covers", "family": "functions", "checkedAt": "b360450d23a5b82be14dd40a7e6d861cc537b5b0" },
+        { "id": "function-declaration", "kinds": ["FunctionDeclaration"], "construct": "a function at the top of the file, exported or not, with plain parameters and no default, that binds each name once and none the file binds at its top; or a declare function with an //@ extern contract, its own or that of a function the file imports", "family": "functions", "checkedAt": "b360450d23a5b82be14dd40a7e6d861cc537b5b0" },
         { "id": "module-const", "kinds": ["VariableStatement"], "construct": "a const at the top of the file bound to a number, string or boolean literal", "family": "constants", "checkedAt": "b360450d23a5b82be14dd40a7e6d861cc537b5b0" },
         { "id": "test-call", "kinds": ["ExpressionStatement"], "construct": "in a SPOT file, a node:test call on its own with no //@ line, which lsc doesn't read", "family": "spots", "checkedAt": "b360450d23a5b82be14dd40a7e6d861cc537b5b0" },
         { "id": "block", "kinds": ["Block"], "construct": "a block that is a function's body, or an if, while or for statement's body", "family": "statements", "checkedAt": "b360450d23a5b82be14dd40a7e6d861cc537b5b0" },
@@ -12107,18 +12114,30 @@ async function faithfulClauseProblemsIn(file, root, extracted, lsc) {
         // Every function and clause lsc extract reads must be in its typed IR too, or a clause would go unchecked.
         if ("problem" in extracted)
             return [{ detail: `can't have its //@ clauses checked against the faithful subset: ${extracted.problem}`, unread: true }];
-        const missing = clauseEvidenceProblems(info, extracted.report.functions);
+        const missing = clauseEvidenceProblems(info, extracted.report.functions, extracted.report.externs.filter(extern => writesContract(source, extern.qualified)));
         if (missing.length)
             return missing.map(problem => ({ detail: problem.detail }));
     }
     const text = source.split(/\r?\n/);
-    return clauseProblems(info, faithfulSubset, { version: lscPin.version, commit: lscPin.commit }).map(problem => {
+    const externs = info?.externs;
+    const contracts = new Set((Array.isArray(externs) ? externs : []).map(extern => String(extern?.qualified)).filter(name => writesContract(source, name)));
+    return clauseProblems(info, faithfulSubset, { version: lscPin.version, commit: lscPin.commit }, contracts).map(problem => {
         const line = problem.function === undefined ? undefined : clauseLine(text, problem.function, problem.clause, problem.read);
         return { ...line === undefined ? {} : { line }, detail: `${problem.function === undefined ? "" : `\`${problem.function}\`'s ${problem.clause} `}${problem.detail} (faithful subset: ${problem.construct})` };
     });
 }
-/** The line of the first `//@ <clause>` in function `name` that holds `read`, or the function's own line. */
+/** Whether `source` itself writes the contract of the extern `name`: an `//@ extern` line names it, or it is a function the file declares, on whose text a line with no name sits. */
+const writesContract = (source, name) => [...source.matchAll(/^[ \t]*\/\/@ extern[ \t]+(\S+)/gm)].some(match => match[1] === name) || [...source.matchAll(/\bfunction\s+([\p{L}_$][\p{L}\p{N}_$]*)/gu)].some(match => match[1] === name);
+/** The line of the first `//@ <clause>` in function `name`, or in the contract an `//@ extern <name>` line opens, that holds `read`, or the function's own line. */
 function clauseLine(lines, name, clause, read) {
+    const extern = lines.findIndex(line => /^\s*\/\/@ extern[ \t]+(\S+)/.exec(line)?.[1] === name);
+    if (extern >= 0) {
+        for (let at = extern + 1; at < lines.length && /^\s*\/\//.test(lines[at]); at++) {
+            if (new RegExp(`^\\s*//@\\s*${clause}\\b`).test(lines[at]) && (read === undefined || lines[at].includes(read)))
+                return at + 1;
+        }
+        return extern + 1;
+    }
     const start = lines.findIndex(line => new RegExp(`\\bfunction\\s+${name}\\b`).test(line));
     if (start < 0)
         return undefined;
@@ -16342,7 +16361,7 @@ function unnamedInContract(type, extern) {
     if (implicits === undefined)
         return `can't be told from the names its axiom ${extern.flat}_spec binds: ${printedTail(type.slice(0, 200))}`;
     const free = implicits.filter(({ name, type: of }) => !(extern.typeParams.includes(name) && /^Type\b/.test(of))).map(({ name }) => name);
-    return free.length === 0 ? undefined : `names ${free.join(", ")}, which nothing here defines, so Lean's axiom ${extern.flat}_spec states it of every value of ${free.length === 1 ? "that name" : "those names"}, which can prove anything: write the value itself, or a name the file defines`;
+    return free.length === 0 ? undefined : `names ${free.join(", ")}, which nothing defines where lsc writes the contract, so Lean's axiom ${extern.flat}_spec states it of every value of ${free.length === 1 ? "that name" : "those names"}, which can prove anything: write the value itself`;
 }
 /** Why one audited constant fails the gate, whatever comment the source has: `externAxioms` are the axioms lsc wrote for externs, and `externAxiom` whether the constant is one. */
 function escapes(constant, externAxioms, externAxiom) {

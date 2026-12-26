@@ -1756,7 +1756,7 @@ test("LemmaScript: every function has the theorem prove_correct states, an //@ e
   for (const [axiom, qualified] of [["roundUp_spec", "roundUp"], ["bump_spec", "bump"]] as const) {
     const free = await stating("∀ {limt other : Int} (x : Int), @LE.le.{0} Int Int.instLEInt (up x) (limt + other)", axiom);
     assert.equal(free.ok, false, free.text);
-    assert.match(free.text, new RegExp(`^CONTRACT   src/price\\.ts  the contract of ${qualified} names limt, other, which nothing here defines, so Lean's axiom ${axiom} states it of every value of those names`, "m"));
+    assert.match(free.text, new RegExp(`^CONTRACT   src/price\\.ts  the contract of ${qualified} names limt, other, which nothing defines where lsc writes the contract, so Lean's axiom ${axiom} states it of every value of those names`, "m"));
   }
   assert.match(passed.text, /^justified {2}\/\/@ extern roundUp \(lsc's opaque roundUp, whose contract is the axiom roundUp_spec; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/price\.ts:7 {2}\/\/ TRUSTED: the package's rounding/m);
   assert.match(passed.text, /^proven {5}bump {2}imported from src\/bump\.ts, which this gate checks too$/m);

@@ -540,17 +540,6 @@ test("the pinned lsc writes a function with an //@ extern line of its own name a
         const spaced = await generate("spaced", `${["// TRUSTED: the digits as a character.", "//@  extern hexCharacter", "export function hexCharacter(digits: string): string {", "  return digits + \"!\";", "}", ...body.slice(3)].join("\n")}\n`);
         assert.match(spaced, /^def hexCharacter\b/m, spaced);
         assert.doesNotMatch(spaced, /^opaque hexCharacter\b/m, spaced);
-        // The name of an import, or of one member of it, on a declare function: an opaque of that name, which the call
-        // to the import reaches, and nothing of the declare function's own name.
-        for (const [name, opaque, call, imported] of [["imported", "double", "double(x)", "{ double }"], ["member", "math_double", "math.double(x)", "* as math"]] as const) {
-            await mkdir(join(root, name), { recursive: true });
-            await writeFile(join(root, name, "double.ts"), "export function double(x: number): number {\n  return x * 2;\n}\n");
-            const lean = await generate(name, `${[`import ${imported} from "./double";`, "// TRUSTED: double doubles.", `//@ extern ${opaque.replace("_", ".")}`, "//@ ensures \\result === x * 2", "declare function doubleContract(x: number): number;", "export function f(x: number): number {", `  return ${call};`, "}"].join("\n")}\n`);
-            assert.match(lean, new RegExp(`^opaque ${opaque} \\(x : Int\\) : Int$`, "m"), lean);
-            assert.match(lean, new RegExp(`^(?:@\\[grind\\] )?axiom ${opaque}_spec\\b`, "m"), lean);
-            assert.match(lean, new RegExp(`^def f [^\\n]*\\n\\s*${opaque} x$`, "m"), lean);
-            assert.doesNotMatch(lean, /doubleContract/, lean);
-        }
         // Another function's name: an opaque of that name, and nothing at all of this one, which the subset refuses.
         const other = await generate("other", `${["// TRUSTED: the digits as a character.", "//@ extern other", ...body].join("\n")}\n`);
         assert.match(other, /^opaque other \(digits : String\) : String$/m, other);

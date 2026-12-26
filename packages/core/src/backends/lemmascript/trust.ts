@@ -1311,7 +1311,7 @@ function unnamedInContract(type: string, extern: Extern): string | undefined {
   const implicits = leadingImplicits(type);
   if (implicits === undefined) return `can't be told from the names its axiom ${extern.flat}_spec binds: ${printedTail(type.slice(0, 200))}`;
   const free = implicits.filter(({ name, type: of }) => !(extern.typeParams.includes(name) && /^Type\b/.test(of))).map(({ name }) => name);
-  return free.length === 0 ? undefined : `names ${free.join(", ")}, which nothing here defines, so Lean's axiom ${extern.flat}_spec states it of every value of ${free.length === 1 ? "that name" : "those names"}, which can prove anything: write the value itself, or a name the file defines`;
+  return free.length === 0 ? undefined : `names ${free.join(", ")}, which nothing defines where lsc writes the contract, so Lean's axiom ${extern.flat}_spec states it of every value of ${free.length === 1 ? "that name" : "those names"}, which can prove anything: write the value itself`;
 }
 
 /** Why one audited constant fails the gate, whatever comment the source has: `externAxioms` are the axioms lsc wrote for externs, and `externAxiom` whether the constant is one. */

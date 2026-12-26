@@ -3191,30 +3191,42 @@ test("real LemmaScript: prove ends with the trust gate, which passes an //@ exte
     }
 });
 
-test("real LemmaScript: the trust gate refuses an //@ extern contract that names something undefined, which Lean's axiom states of every value and so proves anything, and takes one of an import's member", { skip: real, timeout: 1_800_000 }, async () => {
-    const typo = (limit: string) => [
+test("real LemmaScript: the trust gate refuses an //@ extern contract that names something undefined, which Lean's axiom states of every value and so proves anything, and one that Lean would read as something else than JavaScript does", { skip: real, timeout: 1_800_000 }, async () => {
+    const typo = (limit: string, claim: string, result: string) => [
         "// TRUSTED: up never passes the limit", "//@ extern up", `//@ ensures \\result <= ${limit}`, "declare function up(x: number): number;", "",
-        "//@ ensures \\result === 12345", "export function f(x: number): number {", "  return up(x) + x;", "}", "",
+        `//@ ensures \\result === ${claim}`, "export function f(x: number): number {", `  return ${result};`, "}", "",
     ].join("\n");
     const sound = [
-        "import * as fees from \"fees\";", "",
-        "// TRUSTED: the package's fee is never negative", "//@ extern fees.fee", "//@ ensures \\result >= 0", "declare function feeContract(x: number): number;", "",
-        "//@ ensures \\result >= 0", "export function charged(x: number): number {", "  return fees.fee(x);", "}", "",
+        "import { fee } from \"fees\";", "",
+        "// TRUSTED: the package's fee is never negative", "//@ extern fee", "//@ ensures \\result >= 0", "declare function feeContract(x: number): number;", "",
+        "//@ ensures \\result >= 0", "export function charged(x: number): number {", "  return fee(x);", "}", "",
     ].join("\n");
     const terminates = "set_option velvet.semantics.termination \"total\"\n\n";
     const cwd = await fixture(["pddtypo.types", "pddtypo.def", "pddtypo.proof", "pddsound.types", "pddsound.def", "pddsound.proof"], {
-        "pddtypo.ts": typo("limt"), "pddtypo.proof.lean": `import «pddtypo.def»\n\n${terminates}prove_correct f by\n  exact absurd (up_spec (limt := up 0 - 1) 0) (by omega)\n`,
-        "pddsound.ts": sound, "pddsound.proof.lean": `import «pddsound.def»\n\n${terminates}prove_correct charged by\n  velvet_vcgen [charged] with (expose_names; try finish)\n  simp only [Pure.charged]\n  exact fees_fee_spec x\n`,
+        "pddtypo.ts": typo("limt", "12345", "up(x) + x"), "pddtypo.proof.lean": `import «pddtypo.def»\n\n${terminates}prove_correct f by\n  exact absurd (up_spec (limt := up 0 - 1) 0) (by omega)\n`,
+        "pddsound.ts": sound, "pddsound.proof.lean": `import «pddsound.def»\n\n${terminates}prove_correct charged by\n  velvet_vcgen [charged] with (expose_names; try finish)\n  simp only [Pure.charged]\n  exact fee_spec x\n`,
     });
     try {
         const prove = (name: string) => runRealCommand(ls.commands.prove(unit({ name, source: `src/${name}.ts::${name}`, files: [`src/${name}.ts`] })), cwd);
         const misspelled = await prove("pddtypo");
         assert.equal(misspelled.code, 1, misspelled.out);
         assert.match(misspelled.out, /^proven {5}f {2}/m, "Lean accepts the proof, so nothing but the contract is wrong");
-        assert.match(misspelled.out, /^CONTRACT {3}src\/pddtypo\.ts {2}the contract of up names limt, which nothing here defines, so Lean's axiom up_spec states it of every value of that name, which can prove anything: /m);
+        assert.match(misspelled.out, /^CONTRACT {3}src\/pddtypo\.ts {2}the contract of up names limt, which nothing defines where lsc writes the contract, so Lean's axiom up_spec states it of every value of that name, which can prove anything: /m);
+        assert.match(misspelled.out, /^UNFAITHFUL src\/pddtypo\.ts:3 {2}`up`'s ensures names `limt`, which lsc resolves to nothing where it writes the contract: /m);
+        // Lean has a `default` of its own, a const of the file comes after the contract, and a natural number stops at 0.
+        for (const [limit, line] of [
+            ["default", /^UNFAITHFUL src\/pddtypo\.ts:3 {2}`up`'s ensures names `default`, /m],
+            ["LIMIT", /^UNFAITHFUL src\/pddtypo\.ts:3 {2}`up`'s ensures names `LIMIT`, .* or a const of the file, which comes after it/m],
+        ] as const) {
+            await writeFile(join(cwd, "src", "pddtypo.ts"), `${typo(limit, "x", "x")}const LIMIT = 10;\n`);
+            await writeFile(join(cwd, "src", "pddtypo.proof.lean"), `import «pddtypo.def»\n\n${terminates}prove_correct f by\n  velvet_vcgen [f] with (expose_names; try finish)\n  all_goals simp [Pure.f]\n`);
+            const other = await prove("pddtypo");
+            assert.equal(other.code, 1, other.out);
+            assert.match(other.out, line);
+        }
         const right = await prove("pddsound");
         assert.equal(right.code, 0, right.out);
-        assert.match(right.out, /^justified {2}\/\/@ extern fees\.fee \(lsc's opaque fees_fee, /m);
+        assert.match(right.out, /^justified {2}\/\/@ extern fee \(lsc's opaque fee, /m);
         assert.match(right.out, /\ntrust account: justified\n/);
     } finally {
         await rm(cwd, { recursive: true, force: true });

@@ -45,15 +45,8 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             // One named for a function the file imports is the contract of that import; its own name is unused.
             lines("import roundUp from \"round-up\";", "// TRUSTED: the package rounds up.", "//@ extern roundUp", "declare function roundUpContract(x: number): number;", "export function f(x: number): number {", "  return roundUp(x);", "}"),
             lines("import { up as roundUp } from \"round-up\";", "// TRUSTED: the package rounds up.", "//@ extern roundUp", "declare function roundUpContract(x: number): number;", "export function f(x: number): number {", "  return roundUp(x);", "}"),
-            // One named for a member of an import is the contract of the calls written so.
-            lines("import * as math from \"./double.ts\";", "// TRUSTED: double doubles.", "//@ extern math.double", "declare function doubleContract(x: number): number;", "export function f(x: number): number {", "  return math.double(x);", "}"),
         ],
         refuses: [
-            // A contract of one member is none of another's, a namespace is no function, and one member is all lsc sends.
-            [lines("import * as math from \"./double.ts\";", "// TRUSTED: half halves.", "//@ extern math.half", "declare function halfContract(x: number): number;", "export function f(x: number): number {", "  return math.double(x);", "}"), "property"],
-            [lines("import * as math from \"./double.ts\";", "// TRUSTED: a namespace.", "//@ extern math", "declare function mathContract(x: number): number;"), "function-declaration"],
-            [lines("import * as math from \"./double.ts\";", "// TRUSTED: a member's member.", "//@ extern math.double.call", "declare function callContract(x: number): number;"), "function-declaration"],
-            [lines("import type * as math from \"./double.ts\";", "// TRUSTED: a type.", "//@ extern math.double", "declare function doubleContract(x: number): number;"), "function-declaration"],
             // lsc keeps the first contract a name gets and drops the others without a word.
             [lines("import roundUp from \"round-up\";", "// TRUSTED: the package rounds up.", "//@ extern roundUp", "declare function roundUpContract(x: number): number;", "// TRUSTED: the package rounds up.", "//@ extern roundUp", "declare function roundUpAgain(x: number): number;", "export function f(x: number): number {", "  return roundUp(x);", "}"), "function-declaration"],
             // lsc reads the comment that ends the line before too, so this contract is b's, whatever the line above it says.

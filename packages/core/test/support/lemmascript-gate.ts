@@ -191,11 +191,16 @@ export function fakeRun(answers: { extract: Record<string, object>; audit: Recor
       return { code: 0, stdout: generated.map(path => `Generated: ${path}`).join("\n"), stderr: "" };
     }
     // lsc's typed IR of a stand-in file: no union for the union check to read, and each function its extract answer
-    // names, each of its clauses split at && as lsc splits it, and each conjunct `true`, which the faithful subset admits.
+    // names, each of its clauses split at && as lsc splits it, and each conjunct `true`, which the faithful subset admits;
+    // and each extern it names, whose clauses lsc leaves whole.
     if (tool === "lsc" && command === "info") {
-      const named = (answers.extract[argv.at(-1)!.split(/[\\/]/).at(-1)!] as { functions?: { name: string; requires?: string[]; ensures?: string[] }[] } | undefined)?.functions ?? [];
-      const conjuncts = (clauses: string[] = []) => clauses.flatMap(clause => clause.split("&&")).map(() => ({ kind: "bool", value: true, ty: { kind: "bool" } }));
-      return { code: 0, stdout: JSON.stringify({ typeDecls: [], functions: named.map(({ name, requires, ensures }) => ({ name, requires: conjuncts(requires), ensures: conjuncts(ensures), body: [] })) }), stderr: "" };
+      type Clauses = { requires?: string[]; ensures?: string[] };
+      const answer = answers.extract[argv.at(-1)!.split(/[\\/]/).at(-1)!] as { functions?: (Clauses & { name: string })[]; externs?: (Clauses & { qualified: string })[] } | undefined;
+      const named = answer?.functions ?? [];
+      const admitted = () => ({ kind: "bool", value: true, ty: { kind: "bool" } });
+      const conjuncts = (clauses: string[] = []) => clauses.flatMap(clause => clause.split("&&")).map(admitted);
+      const externs = (answer?.externs ?? []).map(({ qualified, requires, ensures }) => ({ qualified, requires: (requires ?? []).map(admitted), ensures: (ensures ?? []).map(admitted) }));
+      return { code: 0, stdout: JSON.stringify({ typeDecls: [], functions: named.map(({ name, requires, ensures }) => ({ name, requires: conjuncts(requires), ensures: conjuncts(ensures), body: [] })), externs }), stderr: "" };
     }
     if (tool === pinnedLake() && command === "lean") return fakeLakeLean(argv[2]!, answers.refute ?? {});
     if (tool === pinnedLake() && command === "env" && argv[3] === "--run" && basename(argv[4] ?? "") === "PddKitCommands.lean") return fakeCommands(argv[5]!, argv[6]!, argv[7]!, argv.slice(8), answers.refute ?? {});
