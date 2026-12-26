@@ -133,18 +133,23 @@ const isPlanDocument = (path: string) => path.startsWith("plans/") && path.endsW
  * the files git lists as modified or untracked are read (see blobIdOf), streamed, so the cost follows what changed and a
  * file whose content is the same gets the same id however its timestamps moved. Undefined when the project isn't a git
  * repository, or git's listing of it, or a file it lists, can't all be read, so no receipt can match files it didn't read.
+ * A file git marks assume-unchanged is left out of --modified, so git's verbose listing (`ls-files -v`, which tags those
+ * with a lowercase letter) names them too, and they are read the same way.
  */
 export async function worktreeState(root: string, signal?: AbortSignal): Promise<string | undefined> {
   const ids = new Map<string, string>();
   try {
     const index = readIndexEntries(await gitOutput(root, ["ls-files", "-s", "-z", "--", ...outsideState], signal));
     const changed = readNulList(await gitOutput(root, ["ls-files", "-z", "--modified", "--others", "--exclude-standard", "--", ...outsideState], signal));
-    if (index.unread.length > 0 || changed.unread.length > 0) return undefined;
+    const tagged = readNulList(await gitOutput(root, ["ls-files", "-z", "-v", "--", ...outsideState], signal));
+    if (index.unread.length > 0 || changed.unread.length > 0 || tagged.unread.length > 0) return undefined;
+    // Each record of `-v` is a tag, a space, then the path: a lowercase tag marks a file git assumes unchanged.
+    const assumed = tagged.records.filter(record => /^[a-z] /.test(record)).map(record => record.slice(2));
     const algorithm = index.records[0]?.object.length === 64 ? "sha256" : "sha1";
     for (const entry of index.records) {
       if (!isPlanDocument(entry.path)) ids.set(`${entry.path}\0${entry.stage}`, `${entry.mode} ${entry.object}`);
     }
-    const paths = [...new Set(changed.records)].filter(path => !isPlanDocument(path));
+    const paths = [...new Set([...changed.records, ...assumed])].filter(path => !isPlanDocument(path));
     const blobs = await eachAtMost(paths, hashingAtOnce, path => blobIdOf(root, path, algorithm));
     paths.forEach((path, at) => ids.set(`${path}\u00000`, blobs[at]!));
   } catch (error) {
