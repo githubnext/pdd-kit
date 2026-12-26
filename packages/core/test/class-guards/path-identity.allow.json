@@ -303,7 +303,7 @@
   {
     "rule": "PI-3",
     "file": "packages/core/src/backends/verus/account.ts",
-    "symbol": "trustAccount",
+    "symbol": "verifiedAmong",
     "count": 1,
     "reason": "A map keyed by Rust impl paths (crate::module::Type), not by file paths."
   },

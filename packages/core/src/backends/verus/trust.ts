@@ -1,5 +1,5 @@
 import { attributeItem, bodylessSpec, crateOf, datatypeAudited, externalAudited, functionAudited, itemKey, lineKey, piecesInOrder, trustFlagAssumes } from "./trust-list-rules.ts";
-import { friendlyName, parentPath, type ImplName, type RustName, type VirLog, type VirPathText } from "./vir.ts";
+import { friendlyName, parentPath, type ImplName, type RustName, type VirDatatype, type VirLog, type VirPathText } from "./vir.ts";
 import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 /** A piece of the verified crate that Verus's own log shows is taken on trust, or an assumption. */
@@ -77,8 +77,7 @@ export function trustItems(log: VirLog, scope: TrustScope = {}): TrustItem[] {
     for (const assumption of fn.assumptions) at("assume", true, "an assume, an admit or an assume_ in the function, however a macro wrote it, is an unproven assumption, never a trusted piece", assumption);
     for (const call of fn.undeclaredCalls.filter(entry => entry.callee === undefined || !functions.has(entry.callee))) at("assume_externals_available_without_declaration", false, `calls ${call.callee === undefined ? "a function" : friendlyName(call.callee)}, which Verus has no declaration for, through assume_externals_available_without_declaration`, call);
   }
-  // The types whose Drop impl Verus checks.
-  const verifiedDrops = new Set(log.functions.flatMap(fn => fn.dropOf ?? []));
+  const verifiedDrops = new Set(droppedChecked(log).map(datatype => datatype.path));
   for (const datatype of log.datatypes) {
     // Who wrote the spec decides, not the type it is about: vstd's specs of the standard library's types are the
     // toolchain's, and the project's own spec of one (an `external_type_specification` of `std::net::IpAddr`) is trust.
@@ -107,6 +106,12 @@ export function trustItems(log: VirLog, scope: TrustScope = {}): TrustItem[] {
     items.push({ id: "external", path, file: "", line: 1, assumption: false, ignored: true, detail: "Verus ignores the type, which is declared outside verus! or marked external" });
   }
   return items;
+}
+
+/** The types of `log` whose Drop impl Verus checks there. */
+export function droppedChecked(log: VirLog): VirDatatype[] {
+  const dropped = new Set(log.functions.flatMap(fn => fn.dropOf ?? []));
+  return log.datatypes.filter(datatype => datatype.destructor && dropped.has(datatype.path));
 }
 
 /**

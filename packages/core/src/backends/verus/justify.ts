@@ -13,7 +13,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 
 import { attributePathOf, buildOnlyRefusal, firstLinkingName, lastSegmentOf, linkingOf, mentions, namesOf, plainAttribute, readBuildOnly, takenOnTrust } from "./attribute-rules.ts";
 import { closingBracket, lineOf, verusBlocks } from "./rust-text-rules.ts";
-import { attributes, headEnd, implParts, maskRust, wordEndingAt, type RustComment } from "./rusttext.ts";
+import { attributes, closesGeneric, headEnd, implParts, maskRust, wordEndingAt, type RustComment } from "./rusttext.ts";
 import type { TrustItem } from "./trust.ts";
 import { friendlyName, type VirPathText } from "./vir.ts";
 import { printedPath } from "../../workflows/lib/printed-path.ts";
@@ -262,10 +262,10 @@ function quantifierTrigger(source: Source, start: number, inner: string): boolea
  * so one written with a raw identifier (`#[r#no_mangle]`), inside `unsafe(…)`, applied through `cfg_attr`, or written
  * inside its item (`#![no_mangle]` in a function's body) counts too, and so does one whose name can't be read (see
  * linkingOf). Verus's trigger for a quantifier (quantifierTrigger) is none, and neither is one in a `macro_rules!`
- * matcher (macroMatchers). `line` is the line of its item.
+ * matcher (macroMatchers, which `verusCall` is for), unless a macro may be `handed` the whole file. `line` is the line of its item.
  */
-export function linkingAttributes(source: Source): { name: string; how: "applied" | "conditional" | "unread"; line: number; at: number }[] {
-  const matchers = macroMatchers(source.code);
+export function linkingAttributes(source: Source, verusCall: VerusCall = () => false, handed = false): { name: string; how: "applied" | "conditional" | "unread"; line: number; at: number }[] {
+  const matchers = handed ? [] : macroMatchers(source, verusCall);
   return attributes(source.code).flatMap(attribute => {
     if (matchers.some(matcher => matcher.start <= attribute.start && attribute.start < matcher.end) || quantifierTrigger(source, attribute.start, attribute.inner)) return [];
     const found = linkingOf(attribute.inner);
@@ -328,14 +328,83 @@ function macroBodies(code: string): { open: number; close: number }[] {
 }
 
 /**
- * The matchers of the `macro_rules!` definitions of masked Rust `code`: for each rule, what stands before its `=>`. A
- * matcher is a pattern the macro's input is read by, so an attribute in it (`$(#[$m:meta])*`) is applied to nothing;
- * what a rule writes stands in its transcriber, after the `=>`. A definition handed to another macro is that macro's
- * input, which may write any of it out as code, so its matchers aren't read as ones. `verus!` writes its items as they are.
+ * Rust's own attributes that leave the tokens of what they are on as they are: no crate can give one of these names to a
+ * macro of its own, as rustc refuses the name as ambiguous. `cfg_attr` and `derive` aren't among them, since each can run
+ * a macro on the item, and neither is a tool's (`rustfmt::skip`), whose name a module can take.
  */
-function macroMatchers(code: string): { start: number; end: number }[] {
-  const bodies = new Map(macroBodies(code).map(body => [body.open, body.close]));
-  const handed = (open: number) => !bodies.has(open) && /!\s*(?:(?:r#)?[A-Za-z_][A-Za-z0-9_]*\s*)?$/.test(code.slice(Math.max(0, open - 128), open)) && !/(?<![A-Za-z0-9_:])verus\s*!\s*$/.test(code.slice(Math.max(0, open - 32), open));
+const inertAttribute = /^\s*(?:allow|warn|deny|forbid|expect|cfg|doc|deprecated|must_use|inline|cold|repr|non_exhaustive|macro_export|macro_use|feature|no_std|no_main|recursion_limit|type_length_limit|crate_type|crate_name)\s*(?:[=(]|$)/;
+
+/** Where the item, statement or expression that starts at `at` of masked Rust `code` may last end: at its body's brace or its `;`, or where what encloses it ends. */
+function itemEnd(code: string, at: number): number {
+  const bodied = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:default|unsafe|const|async|safe|extern(?:\s+"[^"]*")?)\s+)*(?:fn|mod|impl|trait|struct|enum|union|macro_rules)(?![A-Za-z0-9_])/.test(code.slice(at, at + 400));
+  let brackets = 0;
+  let angles = 0;
+  for (; at < code.length; at++) {
+    const char = code[at]!;
+    if ("([{".includes(char)) brackets++;
+    else if (")]}".includes(char)) {
+      if (brackets === 0) return at;
+      brackets--;
+      if (char === "}" && brackets === 0 && angles === 0 && bodied) return at + 1;
+    } else if (brackets > 0) continue;
+    else if (char === ";") return at + 1;
+    else if (char === "<") angles++;
+    else if (closesGeneric(code, at)) angles = Math.max(0, angles - 1);
+  }
+  return at;
+}
+
+/** The stretches of masked Rust `code` that an attribute which isn't {@link inertAttribute} is on: a macro may be handed all of each, and write any part of it out. */
+function rewritten(code: string): { start: number; end: number }[] {
+  return attributes(code).filter(attribute => !inertAttribute.test(plainAttribute(attribute.inner))).map(attribute => {
+    if (!isInnerAttribute(code, attribute.start)) return { start: attribute.start, end: itemEnd(code, pastAttributes(code, attribute.end)) };
+    let end = attribute.end;
+    for (let brackets = 0; end < code.length && brackets >= 0; end++) brackets += "([{".includes(code[end]!) ? 1 : ")]}".includes(code[end]!) ? -1 : 0;
+    return { start: Math.max(0, enclosingBrace(code, attribute.start)), end };
+  });
+}
+
+/** Whether the `verus!` call whose braces open at `open` of `source` is known to be of Verus's own macro. */
+export type VerusCall = (source: Source, open: number) => boolean;
+
+/**
+ * What rustc and Verus say of names the sources write, which their text alone doesn't tell: which `verus!` calls are of
+ * Verus's own macro, which macros ran from between two offsets, and which trait the `external_trait_specification` that
+ * the trait `name` declares, written as of `written`, is of; or why that can't be told.
+ */
+export type Told = {
+  verusCall: VerusCall;
+  macros: (source: Source, start: number, end: number) => { means: string } | { why: string };
+  spec: (source: Source, name: string, written: string) => { means: string } | { why: string };
+};
+
+/**
+ * The matchers of the `macro_rules!` definitions of `source`: for each rule, what stands before its `=>`. A matcher is a
+ * pattern the macro's input is read by, so an attribute in it (`$(#[$m:meta])*`) is applied to nothing; what a rule
+ * writes stands in its transcriber, after the `=>`. That holds only of a definition rustc itself reads as it is written.
+ * One that a macro is handed, by a call around it or by an attribute on it or on what encloses it, may come out as any
+ * other code, so its matchers aren't given. `verus!` writes its items as they are, when `verusCall` says it is Verus's.
+ */
+function macroMatchers(source: Source, verusCall: VerusCall): { start: number; end: number }[] {
+  const { code } = source;
+  const bodies = new Map([...code.matchAll(/(?<![A-Za-z0-9_])(?<!::\s*)macro_rules\s*!\s*(?:r#)?[A-Za-z_][A-Za-z0-9_]*\s*[({[]/g)].map(match => [match.index + match[0].length - 1, match.index]));
+  if (!bodies.size) return [];
+  const regions = rewritten(code);
+  const inWord = (at: number) => at >= 0 && /[\p{XID_Continue}\ud800-\udfff]/u.test(code[at]!);
+  const beforeSpace = (at: number) => {
+    while (at >= 0 && /\s/.test(code[at]!)) at--;
+    return at;
+  };
+  /** Whether the bracket at `open` holds what a macro other than Verus's own `verus!` is called with: `name!(…)`, or `name! word {…}`. */
+  const handed = (open: number) => {
+    let at = beforeSpace(open - 1);
+    if (inWord(at)) {
+      while (inWord(at)) at--;
+      if (code[at] === "#") at -= 2;
+      at = beforeSpace(at);
+    }
+    return code[at] === "!" && inWord(beforeSpace(at - 1)) && !bodies.has(open) && !(/(?<![A-Za-z0-9_])verus\s*!$/.test(code.slice(Math.max(0, at - 32), at + 1)) && verusCall(source, open));
+  };
   const matchers: { start: number; end: number }[] = [];
   // Whether each open bracket hands what it holds to a macro, and how many do.
   const around: boolean[] = [];
@@ -343,13 +412,14 @@ function macroMatchers(code: string): { start: number; end: number }[] {
   for (let at = 0; at < code.length; at++) {
     if (")]}".includes(code[at]!) && around.pop()) handedAround--;
     if (!"([{".includes(code[at]!)) continue;
-    const close = handedAround === 0 ? bodies.get(at) : undefined;
+    const definition = handedAround === 0 ? bodies.get(at) : undefined;
     around.push(handed(at));
     if (around.at(-1)) handedAround++;
+    if (definition === undefined || regions.some(region => region.start <= definition && definition < region.end)) continue;
     // Each rule is its matcher, a `=>`, and its transcriber, which one pair of brackets holds.
     let depth = 0;
     let start: number | undefined = at + 1;
-    for (let read = at + 1; close !== undefined && read < close - 1; read++) {
+    for (let read = at + 1; read < code.length && !(depth === 0 && ")]}".includes(code[read]!)); read++) {
       if ("([{".includes(code[read]!)) depth++;
       else if (")]}".includes(code[read]!) && --depth === 0) start ??= read + 1;
       else if (depth === 0 && start !== undefined && code.startsWith("=>", read)) {
@@ -370,7 +440,7 @@ const itemHead = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|safe|def
  * attributes before it are read), the inline modules around that item,
  * outermost first, whether the attribute holds a macro's `$` (`unread`), whether it is in a `macro_rules!` body
  * (`inMacro`), a template no build applies until the macro is used, and whether the attribute, the item or one of those
- * modules is `guarded`. `item` is undefined when the item isn't one a module holds directly, by name: one in a
+ * modules is `guarded`. `own` is the item's name, or `?` for none. `item` is undefined when the item isn't one a module holds directly, by name: one in a
  * function's body or an impl, or none.
  */
 /**
@@ -388,7 +458,7 @@ function attributeSpelling(text: string, code: string, literals: readonly { star
   return spelled;
 }
 
-function linkingPlaces(text: string): { name: string; at: number; spelled: string; item: string | undefined; modules: string[]; unread: boolean; inMacro: boolean; guarded: boolean }[] {
+export function linkingPlaces(text: string): { name: string; at: number; spelled: string; own: string; item: string | undefined; modules: string[]; unread: boolean; inMacro: boolean; guarded: boolean }[] {
   const { code, literals } = maskRust(text);
   const mods = inlineModules(code);
   const macros = macroBodies(code);
@@ -408,11 +478,12 @@ function linkingPlaces(text: string): { name: string; at: number; spelled: strin
       itemAt = pastAttributes(code, attribute.end);
       item = itemHead.exec(code.slice(itemAt, itemAt + 400))?.[1];
     }
+    const own = item ?? "?";
     const around = enclosingBrace(code, itemAt);
     const inside = mods.filter(mod => mod.open < itemAt && itemAt < mod.close).sort((a, b) => a.open - b.open);
     if (around >= 0 && !mods.some(mod => mod.open === around)) item = undefined;
-    const own = attributesBefore(code, itemAt).map(entry => entry.inner);
-    return [{ name, at: attribute.start, spelled: attributeSpelling(text, code, literals, attribute.start, attribute.end).replace(/^#!?/, "#"), item, modules: inside.map(mod => mod.name), unread: plain.includes("$"), inMacro: macros.some(body => body.open < attribute.start && attribute.start < body.close), guarded: guarded([attribute.inner, ...own, ...inside.flatMap(mod => attributesBefore(code, mod.at).map(entry => entry.inner))]) }];
+    const beside = attributesBefore(code, itemAt).map(entry => entry.inner);
+    return [{ name, own, at: attribute.start, spelled: attributeSpelling(text, code, literals, attribute.start, attribute.end).replace(/^#!?/, "#"), item, modules: inside.map(mod => mod.name), unread: plain.includes("$"), inMacro: macros.some(body => body.open < attribute.start && attribute.start < body.close), guarded: guarded([attribute.inner, ...beside, ...inside.flatMap(mod => attributesBefore(code, mod.at).map(entry => entry.inner))]) }];
   });
 }
 
@@ -592,7 +663,7 @@ function placeInList(source: Source, at: number, file: string): string {
  * A trusted item only the sources show, which no log of Verus's and no impl of the build says: a site for its TRUSTED
  * comment, and, for a trust list, the kind and the name its line gives, at the offset `at`.
  */
-export type SourceSite = Omit<Site, "top"> & { listed: { id: string; name: string }; at: number };
+export type SourceSite = Omit<Site, "top"> & { listed: { id: string; name: string; unpinned?: string }; at: number };
 
 /**
  * Every trusted item that only `sources` and `buildScripts` show, whichever way its reason is given, a TRUSTED comment
@@ -600,19 +671,24 @@ export type SourceSite = Omit<Site, "top"> & { listed: { id: string; name: strin
  * installs an item by other means than its name, each module only the build compiles, each attribute the build alone
  * applies and each build script. `refused` holds a line for each form no reason makes trusted: a hand-written
  * `#[automatically_derived]`, a build-only attribute that is no framework's macro on an item, and a build script that
- * can't be read. `show` names a file by its path from the crate.
+ * can't be read. `show` names a file by its path from the crate. A list's line holds what a name means when `told` says.
  */
-export function sourceTrust(sources: readonly Source[], show: (path: string) => string, buildScripts: readonly string[] = []): { sites: SourceSite[]; refused: string[] } {
+export function sourceTrust(sources: readonly Source[], show: (path: string) => string, buildScripts: readonly string[] = [], told?: Told): { sites: SourceSite[]; refused: string[] } {
   const sites: SourceSite[] = [];
   const refused: string[] = [];
+  // A macro handed a module whose code is in another file gets that file's definitions too.
+  const outlined = sources.some(source => rewritten(source.code).some(region => /^(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(?:r#)?[\p{XID_Start}_]\p{XID_Continue}*\s*;/u.test(source.code.slice(pastAttributes(source.code, region.start), region.end))));
+  /** The line's `name` of what is written as `written`, with what that means: `component = ui::component`. */
+  const meaning = (written: string, said: { means: string } | { why: string } | undefined) => said === undefined ? { text: written } : "why" in said ? { text: written, unpinned: said.why } : { text: `${written} = ${said.means}` };
   for (const source of sources) {
     const file = show(source.path);
     const lineAt = lineStarts(source.code);
     const where = (line: number) => `${printedPath(file)}:${line}`;
     const { literals } = maskRust(source.text);
+    const endOf = (at: number) => attributes(source.code).find(attribute => attribute.start === at)!.end;
     /** The attribute at `at` as the list writes it: whole, its arguments included, without its brackets. */
     const spelled = (at: number) => {
-      const end = attributes(source.code).find(attribute => attribute.start === at)!.end;
+      const end = endOf(at);
       return listWord(attributeSpelling(source.text, source.code, literals, at, end).replace(/^#!?\[|\]$/g, ""));
     };
     for (const attribute of attributes(source.code)) {
@@ -626,13 +702,17 @@ export function sourceTrust(sources: readonly Source[], show: (path: string) => 
       // The trait it is of is named inside: `type ExternalTraitSpecificationFor: core::iter::Iterator;`.
       const open = source.code.indexOf("{", start);
       const of = after === null || open < 0 ? undefined : /\bExternalTraitSpecificationFor\s*:([^;]*);/.exec(source.code.slice(open, closingBracket(source.code, open)))?.[1];
-      sites.push({ label: `external_trait_specification ${after?.[1] ?? "?"}`, source, line, item: `external_trait_specification ${after?.[1] ?? "?"} ${line}`, at: attribute.start, listed: { id: "external_trait_specification", name: `${of === undefined ? "" : `${listWords(of)} by `}${placeInList(source, attribute.start, file)}` } });
+      const spec = of === undefined ? { text: "?", unpinned: "the trait it is of can't be read" } : meaning(listWords(of), told?.spec(source, after![1]!, listWords(of)));
+      sites.push({ label: `external_trait_specification ${after?.[1] ?? "?"}`, source, line, item: `external_trait_specification ${after?.[1] ?? "?"} ${line}`, at: attribute.start, listed: { id: "external_trait_specification", name: `${spec.text} by ${placeInList(source, attribute.start, file)}`, ...spec.unpinned === undefined ? {} : { unpinned: spec.unpinned } } });
     }
-    for (const found of linkingAttributes(source)) sites.push({ label: found.how === "unread" ? `#[${found.name}] on the item here, whose name pdd-kit can't read, so it may link or install the item outside Rust's names and change what verified code does at link or run time` : `#[${found.name}] on the item here, which links or installs it outside Rust's names and can change what verified code does at link or run time`, source, line: found.line, item: `linking ${found.name} ${found.line}`, at: found.at, listed: { id: "linking_attribute", name: `${spelled(found.at)} on ${placeInList(source, found.at, file)}` } });
+    for (const found of linkingAttributes(source, outlined ? undefined : told?.verusCall, outlined)) sites.push({ label: found.how === "unread" ? `#[${found.name}] on the item here, whose name pdd-kit can't read, so it may link or install the item outside Rust's names and change what verified code does at link or run time` : `#[${found.name}] on the item here, which links or installs it outside Rust's names and can change what verified code does at link or run time`, source, line: found.line, item: `linking ${found.name} ${found.line}`, at: found.at, listed: { id: "linking_attribute", name: `${spelled(found.at)} on ${placeInList(source, found.at, file)}` } });
     for (const found of buildOnlyModules(source)) sites.push({ label: `unverified build-only code: mod ${found.name}, which only the build compiles`, source, line: found.line, item: `build-only mod ${found.name} ${found.line}`, at: found.at, listed: { id: "build_only_module", name: placeInList(source, found.at, file) } });
     for (const found of buildOnlyAttributes(source)) {
       if (found.refused !== undefined) refused.push(`REFUSED    #[cfg_attr(not(verus_keep_ghost), ${found.attribute})]  ${where(found.line)}  (${found.refused}: only a framework's macro on an item is taken on trust)`);
-      else sites.push({ label: `the build applies #[${found.attribute}] to ${found.item}, which Verus doesn't see`, source, line: found.line, item: `build-only ${found.attribute} on ${found.item} ${found.line}`, names: found.names, at: found.start, listed: { id: "build_only_attribute", name: `${spelled(found.start)} on ${placeInList(source, found.start, file)}` } });
+      else {
+        const applied = meaning(spelled(found.start), told?.macros(source, found.start, found.end));
+        sites.push({ label: `the build applies #[${found.attribute}] to ${found.item}, which Verus doesn't see`, source, line: found.line, item: `build-only ${found.attribute} on ${found.item} ${found.line}`, names: found.names, at: found.start, listed: { id: "build_only_attribute", name: `${applied.text} on ${placeInList(source, found.start, file)}`, ...applied.unpinned === undefined ? {} : { unpinned: applied.unpinned } } });
+      }
     }
   }
   for (const script of buildScripts) {
@@ -677,7 +757,7 @@ const firstCodeLine = (source: Source) => {
  */
 export type ResolvedPlaces = { sites: { label: string; source: Source; line: number; item: string; tags: readonly string[] }[]; missing: string[]; drops: ReadonlySet<VirPathText> };
 
-export function justify(items: readonly TrustItem[], sources: readonly Source[], crate: string, root: string, files?: ReadonlySet<string>, buildScripts: readonly string[] = [], resolved?: ResolvedPlaces, logsRead = true): Justification {
+export function justify(items: readonly TrustItem[], sources: readonly Source[], crate: string, root: string, files?: ReadonlySet<string>, buildScripts: readonly string[] = [], resolved?: ResolvedPlaces, logsRead = true, told?: Told): Justification {
   const byPath = new Map(sources.map(source => [source.path, source]));
   const sites: Site[] = [];
   const lines: string[] = [];
@@ -719,7 +799,7 @@ export function justify(items: readonly TrustItem[], sources: readonly Source[],
     }
     add({ label: `${item.id} ${friendlyName(item.path)}`, source, line: item.line, item: item.path });
   }
-  const written = sourceTrust(sources, path => relative(crate, path).split(sep).join("/"), buildScripts);
+  const written = sourceTrust(sources, path => relative(crate, path).split(sep).join("/"), buildScripts, told);
   for (const site of written.sites) add(site);
   for (const site of resolved?.sites ?? []) add({ label: site.label, source: site.source, line: site.line, item: site.item, tags: site.tags });
   for (const line of [...written.refused, ...resolved?.missing ?? []]) {

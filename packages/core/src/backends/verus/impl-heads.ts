@@ -5,16 +5,17 @@
  * account takes the trait an impl is of, the type it is for and every other item its head names from here. The tree is
  * rustc's debug output, read by its indentation: one that doesn't read so reads as none, and the account fails.
  */
+import { useTreePaths } from "./expand-rules.ts";
 import { maskRust } from "./rusttext.ts";
 import { isToolchainCrate } from "./trust-list-rules.ts";
 import { rustName, type RustName } from "./vir.ts";
 
 /**
- * A trait impl as rustc resolved it: whether it is `unsafe`, its trait's last segment as the code writes it, the trait's
- * full path, the full path of the type it is for when that is a type by name (its arguments left out), and each path its
+ * A trait impl as rustc resolved it: whether it is `unsafe`, its trait's last segment as the code writes it, and its
+ * type's (empty for a type that is no path), the trait's full path, the full path of the type it is for when that is a type by name (its arguments left out), and each path its
  * head writes with the full path of the item it `means`. `unpinned` says why the head can't be told whole, when it can't.
  */
-export type ResolvedHead = { unsafe: boolean; written: string; trait: RustName; self?: RustName; paths: { written: string; means: string }[]; unpinned?: string };
+export type ResolvedHead = { unsafe: boolean; written: string; writtenSelf: string; trait: RustName; self?: RustName; paths: { written: string; means: string }[]; unpinned?: string };
 
 /** One path of a tree: what it resolved to, its kind (`Struct`, `TyAlias`, `PrimTy`) and full path, and the index of a local item. */
 type Path = { written: string; kind: string; means: string; local?: number; hasArguments: boolean; indent: number; at: number };
@@ -162,7 +163,7 @@ export async function readImplHeads(tree: AsyncIterable<string> | Iterable<strin
     // A const argument's expression is a body of the impl's: its paths are the head's too.
     const parts = [node.slice(from + 1, to)];
     for (let at = 0; at < parts.length; at++) for (const { body } of referencesOf(`${parts[at]!}\n`)) if (body !== undefined) parts.push(bodies.get(body) ?? "");
-    const head: ResolvedHead = { unsafe: node.slice(of, self).includes(`\n${" ".repeat(32)}safety: Unsafe,\n`), written: "", trait: rustName(""), paths: [] };
+    const head: ResolvedHead = { unsafe: node.slice(of, self).includes(`\n${" ".repeat(32)}safety: Unsafe,\n`), written: "", writtenSelf: "", trait: rustName(""), paths: [] };
     for (const part of parts) {
       const lines = part.split("\n");
       for (const path of pathsOf(lines)) {
@@ -184,7 +185,7 @@ export async function readImplHeads(tree: AsyncIterable<string> | Iterable<strin
       return undefined;
     }
     const followed = type === undefined ? undefined : follow(type);
-    return { ...head, written: trait.written.split("::").at(-1)!, trait: rustName(trait.means), ...followed === undefined || "why" in followed || !["Struct", "Enum", "Union"].includes(followed.kind) ? {} : { self: rustName(followed.means) } };
+    return { ...head, written: trait.written.split("::").at(-1)!, writtenSelf: type?.written.split("::").at(-1) ?? "", trait: rustName(trait.means), ...followed === undefined || "why" in followed || !["Struct", "Enum", "Union"].includes(followed.kind) ? {} : { self: rustName(followed.means) } };
   };
   const visit = (index: number): void => {
     const item = items.get(index);
@@ -200,6 +201,60 @@ export async function readImplHeads(tree: AsyncIterable<string> | Iterable<strin
   visit(0);
   // Every item is one some other holds: an impl the walk didn't reach would be one the account doesn't see.
   return unread || [...items.values()].some(item => item.impl && !read.has(item.index)) ? undefined : heads;
+}
+
+/**
+ * What the `use` items of masked Rust `code`, a build's expansion, say a trait written there may be, read without asking
+ * rustc, which takes far longer. `names` gives every last segment a name may stand for: its own, and each a `use … as`
+ * anywhere renamed to it, through renames of renames. `leavesCrate` says whether a trait's path may lead into another
+ * crate than the standard library's and Verus's: by one of `crates`, the names the crate's dependencies have in it, by an
+ * import that leads there, or by a glob import of one, which can bring in any name. A re-export there can give a trait a
+ * name nothing here shows, so only rustc can say what that trait is.
+ */
+export function traitNames(code: string, crates: ReadonlySet<string>): { names: (name: string) => Set<string>; leavesCrate: (path: string) => boolean } {
+  const outside = new Set(crates);
+  for (const found of code.matchAll(/\bextern\s+crate\s+(?:r#)?([\p{XID_Start}_]\p{XID_Continue}*)(?:\s+as\s+(?:r#)?([\p{XID_Start}_]\p{XID_Continue}*))?/gu)) if (!isToolchainCrate(found[1]!)) outside.add(found[2] ?? found[1]!);
+  const renamed = new Map<string, Set<string>>();
+  const imported = new Map<string, string[]>();
+  const globs: string[] = [];
+  for (const use of code.matchAll(/(?<![\p{XID_Continue}'])use\s([^;]*);/gu)) {
+    for (const tree of useTreePaths(use[1]!.replace(/\s+as\s+/g, " as ").replace(/\s*(::|[{},])\s*/g, "$1").trim())) {
+      const [path, alias] = tree.replace(/(?<![\p{XID_Continue}])r#/gu, "").split(" as ") as [string, string | undefined];
+      const last = path.split("::").at(-1)!;
+      if (last === "*") {
+        globs.push(path.slice(0, -3));
+        continue;
+      }
+      const name = alias ?? last;
+      imported.set(name, [...imported.get(name) ?? [], path]);
+      if (alias !== undefined) renamed.set(alias, (renamed.get(alias) ?? new Set()).add(last));
+    }
+  }
+  const follow = (path: string, seen: Set<string>): boolean => {
+    const segments = path.split("::").filter(segment => !["", "crate", "self", "super"].includes(segment));
+    if (segments[0] === "$crate" || outside.has(segments[0] ?? "")) return true;
+    return segments.some(segment => {
+      if (seen.has(segment)) return false;
+      seen.add(segment);
+      return (imported.get(segment) ?? []).some(other => follow(other, seen));
+    });
+  };
+  const anyName = globs.some(glob => follow(glob, new Set()));
+  const names = (name: string, seen = new Set<string>()): Set<string> => {
+    if (seen.has(name)) return seen;
+    seen.add(name);
+    for (const original of renamed.get(name) ?? []) names(original, seen);
+    return seen;
+  };
+  return {
+    names: name => names(name),
+    leavesCrate: path => {
+      const plain = path.replace(/\s+/g, "").replace(/(?<![\p{XID_Continue}])r#/gu, "").replace(/^::/, "");
+      const first = plain.split("::")[0]!;
+      if (plain.includes("::") && isToolchainCrate(first) && !outside.has(first) && !imported.has(first) && !new RegExp(`\\bmod\\s+${first}\\b`).test(code)) return false;
+      return anyName || follow(plain, new Set());
+    },
+  };
 }
 
 /**
