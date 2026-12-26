@@ -4882,10 +4882,38 @@ function pathsOf(lines) {
     }
     return found;
 }
-/** The items and bodies a part of the tree refers to, in order: another item (`owner`), or a body of the same item. */
+/** The items and bodies a part of the tree refers to, in order: another item (`owner`), or a body of the item it is part of. */
 function referencesOf(text) {
     return [...text.matchAll(/\b(?:(?:Item|ImplItem|TraitItem|ForeignItem)Id \{\n +owner_id: DefId\(0:(\d+) ~|BodyId \{\n +hir_id: HirId\(DefId\(0:\d+ ~ [^\n]*\)\.(\d+)\),\n)/g)]
         .map(match => match[1] === undefined ? { body: match[2] } : { owner: Number(match[1]) });
+}
+/** The item whose whole text, up to its closing brace, `text` is, or undefined when it doesn't read as one. */
+function itemOf(text) {
+    const index = /^DefId\(0:(\d+) ~ .*\) => OwnerNodes \{\n/.exec(text)?.[1];
+    const bodiesAt = text.search(/^ {4}bodies: \{/m);
+    if (index === undefined || bodiesAt < 0)
+        return undefined;
+    const node = text.slice(0, bodiesAt);
+    const bodies = new Map();
+    const marks = [...text.slice(bodiesAt).matchAll(/^ {8}(\d+): Body \{$/gm)];
+    for (const [at, mark] of marks.entries())
+        bodies.set(mark[1], text.slice(bodiesAt + mark.index, marks[at + 1] === undefined ? text.length : bodiesAt + marks[at + 1].index));
+    const holds = [];
+    const within = (part) => {
+        for (const reference of referencesOf(part)) {
+            if (reference.owner !== undefined)
+                holds.push(reference.owner);
+            else
+                within(bodies.get(reference.body) ?? "");
+        }
+    };
+    within(node);
+    const impl = node.includes(`\n${" ".repeat(16)}kind: Impl(\n`);
+    if (!impl && !node.includes(`\n${" ".repeat(16)}kind: TyAlias(\n`))
+        return { index: Number(index), holds, impl, bodies: new Map() };
+    // Copies, so that the little kept of a tree doesn't hold all of it in memory.
+    const kept = (part) => Buffer.from(part).toString();
+    return { index: Number(index), holds, impl, node: kept(node), bodies: impl ? new Map([...bodies].map(([number, body]) => [number, kept(body)])) : new Map() };
 }
 /** Whether the type a path at `lines[path.at]` is projected from, `<X as Trait>::Item`, names one of the impl's own parameters. */
 function projectedFromParameter(lines, path) {
@@ -4895,29 +4923,32 @@ function projectedFromParameter(lines, path) {
     return lines.slice(Math.max(0, open), path.at).some(line => /^\s*(?:TyParam,|res: SelfTy)/.test(line));
 }
 /**
- * The trait impls of the crate whose HIR `tree` is, in the order the code writes them, wherever each is (a module, a
- * function's body, a const block), as `-Zunpretty=expanded` prints them; or undefined when the tree doesn't read as one.
+ * The trait impls of the crate whose HIR `tree` is, given in pieces: in the order the code writes them, wherever each is
+ * (a module, a function's body, a const block), as `-Zunpretty=expanded` prints them; or undefined when the tree doesn't
+ * read as one.
  * A type alias of the crate is followed to the type it names. One the account can't follow to a type by name, an alias
  * another crate declares, and an associated type of a type that is no parameter leave the head `unpinned`: what they mean
  * can change with no change to the head.
  */
-function readImplHeads(tree) {
-    // Each item of the crate, by its index: its own node, and each body it holds, by the body's number.
+async function readImplHeads(tree) {
+    // Each item of the crate, by its index; each ends at a brace at the start of a line.
     const items = new Map();
-    const starts = [...tree.matchAll(/^DefId\(0:(\d+) ~ .*\) => OwnerNodes \{$/gm)];
-    if (starts[0]?.index !== 0 || starts[0][1] !== "0")
-        return undefined;
-    for (const [index, start] of starts.entries()) {
-        const text = tree.slice(start.index, starts[index + 1]?.index ?? tree.length);
-        const bodiesAt = text.search(/^ {4}bodies: \{/m);
-        if (!text.endsWith("\n}\n") || bodiesAt < 0)
-            return undefined;
-        const bodies = new Map();
-        const marks = [...text.slice(bodiesAt).matchAll(/^ {8}(\d+): Body \{$/gm)];
-        for (const [at, mark] of marks.entries())
-            bodies.set(mark[1], text.slice(bodiesAt + mark.index, marks[at + 1] === undefined ? text.length : bodiesAt + marks[at + 1].index));
-        items.set(Number(start[1]), { node: text.slice(0, bodiesAt), bodies });
+    let rest = "";
+    for await (const piece of tree) {
+        let from = Math.max(0, rest.length - 2);
+        rest += piece;
+        let start = 0;
+        for (let end = rest.indexOf("\n}\n", from); end >= 0; end = rest.indexOf("\n}\n", from)) {
+            const item = itemOf(rest.slice(start, end + 3));
+            if (item === undefined || items.has(item.index))
+                return undefined;
+            items.set(item.index, item);
+            start = from = end + 3;
+        }
+        rest = rest.slice(start);
     }
+    if (rest !== "")
+        return undefined;
     /** The type `path` names through the crate's aliases, or why it can't be told. */
     const follow = (path) => {
         if (path.kind !== "TyAlias" || isToolchainCrate(path.means.split("::")[0]))
@@ -4936,24 +4967,24 @@ function readImplHeads(tree) {
     const heads = [];
     const read = new Set();
     let unread = false;
-    const headOf = (item) => {
-        const from = item.node.indexOf(`\n${" ".repeat(16)}kind: Impl(\n`);
-        const to = item.node.indexOf(`\n${" ".repeat(24)}items: [`, from);
-        const of = item.node.indexOf(`\n${" ".repeat(24)}of_trait: Some(\n`, from);
-        const self = item.node.indexOf(`\n${" ".repeat(24)}self_ty: Ty {\n`, from);
-        if (from < 0 || of < 0)
+    const headOf = ({ node = "", bodies }) => {
+        const from = node.indexOf(`\n${" ".repeat(16)}kind: Impl(\n`);
+        const to = node.indexOf(`\n${" ".repeat(24)}items: [`, from);
+        const of = node.indexOf(`\n${" ".repeat(24)}of_trait: Some(\n`, from);
+        const self = node.indexOf(`\n${" ".repeat(24)}self_ty: Ty {\n`, from);
+        if (of < 0)
             return undefined;
         if (to < 0 || self < of || to < self) {
             unread = true;
             return undefined;
         }
         // A const argument's expression is a body of the impl's: its paths are the head's too.
-        const parts = [item.node.slice(from + 1, to)];
+        const parts = [node.slice(from + 1, to)];
         for (let at = 0; at < parts.length; at++)
             for (const { body } of referencesOf(`${parts[at]}\n`))
                 if (body !== undefined)
-                    parts.push(item.bodies.get(body) ?? "");
-        const head = { unsafe: item.node.slice(of, self).includes(`\n${" ".repeat(32)}safety: Unsafe,\n`), written: "", trait: rustName(""), paths: [] };
+                    parts.push(bodies.get(body) ?? "");
+        const head = { unsafe: node.slice(of, self).includes(`\n${" ".repeat(32)}safety: Unsafe,\n`), written: "", trait: rustName(""), paths: [] };
         for (const part of parts) {
             const lines = part.split("\n");
             for (const path of pathsOf(lines)) {
@@ -4971,8 +5002,8 @@ function readImplHeads(tree) {
                     head.paths.push({ written, means: full });
             }
         }
-        const trait = pathsOf(item.node.slice(of + 1, self).split("\n"))[0];
-        const selfLines = item.node.slice(self + 1, to).split("\n");
+        const trait = pathsOf(node.slice(of + 1, self).split("\n"))[0];
+        const selfLines = node.slice(self + 1, to).split("\n");
         const type = selfLines.slice(0, 5).includes(`${" ".repeat(28)}kind: Path(`) ? pathsOf(selfLines)[0] : undefined;
         if (trait === undefined || trait.kind !== "Trait") {
             unread = true;
@@ -4988,22 +5019,15 @@ function readImplHeads(tree) {
             return;
         }
         read.add(index);
-        const head = headOf(item);
+        const head = item.impl ? headOf(item) : undefined;
         if (head !== undefined)
             heads.push(head);
-        const within = (text) => {
-            for (const reference of referencesOf(text)) {
-                if (reference.owner !== undefined)
-                    visit(reference.owner);
-                else
-                    within(item.bodies.get(reference.body) ?? "");
-            }
-        };
-        within(item.node);
+        for (const held of item.holds)
+            visit(held);
     };
     visit(0);
     // Every item is one some other holds: an impl the walk didn't reach would be one the account doesn't see.
-    return unread || [...items].some(([index, item]) => !read.has(index) && item.node.includes(`\n${" ".repeat(16)}kind: Impl(\n`)) ? undefined : heads;
+    return unread || [...items.values()].some(item => item.impl && !read.has(item.index)) ? undefined : heads;
 }
 /**
  * How a trust list names the impl whose head `text` writes: its trait, its type and its parameters and bounds as written,
@@ -9908,7 +9932,7 @@ const module_backends_verus_account = (() => {
 const { AsyncLocalStorage } = node_async_hooks;
 const { spawn, spawnSync } = node_child_process;
 const { createHash, randomBytes } = node_crypto;
-const { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, statSync, writeFileSync } = node_fs;
+const { accessSync, closeSync, constants, createReadStream, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, statSync, writeFileSync } = node_fs;
 const { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } = node_fs_promises;
 const { homedir, tmpdir } = node_os;
 const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } = node_path;
@@ -11060,6 +11084,25 @@ async function plainExpansion(where, packageName, flags, run, metadata, crate = 
     await run(["cargo", "clean", "-p", packageName, "--target-dir", checkedAgain(target)], { cwd: where, env });
     return run(["cargo", "rustc", "-q", "-p", packageName, ...flags, "--target-dir", target, "--", ...print], { cwd: where, env });
 }
+/**
+ * What rustc resolves the head of each trait impl to in a plain build of one target of the crate at `where`, a copy of
+ * the one at `crate`, in the order the code writes them (see readImplHeads). rustc's HIR is hundreds of times as long as
+ * the source, so it goes to a file and is read from there.
+ */
+async function resolvedHeads(where, packageName, flags, run, metadata, crate) {
+    const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-verus-names-"));
+    try {
+        const tree = join(scratch, "crate.hir");
+        const printed = await plainExpansion(where, packageName, flags, run, metadata, crate, ["--cap-lints=allow", "-Zunpretty=hir-tree", "-o", tree]);
+        if (printed.exit_code !== 0)
+            return { error: `rustc doesn't resolve its names: ${printedTail(lastChars(printed.stderr.trim(), 600))}` };
+        const heads = existsSync(tree) ? await readImplHeads(createReadStream(tree, { encoding: "utf8", highWaterMark: 1024 * 1024 })) : undefined;
+        return heads === undefined ? { error: "rustc's record of its names can't be read, so which trait and type each impl names can't be told" } : { heads };
+    }
+    finally {
+        await rm(scratch, { recursive: true, force: true });
+    }
+}
 /** The Rust toolchain the Verus on PATH runs on, as `verus --version` names it (`1.100.0-x86_64-unknown-linux-gnu`), or why it names none. */
 async function verusToolchain(run, cwd) {
     const version = await run(["verus", "--version"], { cwd, timeoutMs: quickTimeoutMs });
@@ -11632,10 +11675,10 @@ async function compiledImpls(crate, packageName, crateName, flags, edition, run,
         const mask = maskRust(text);
         const region = regions(sites, marks, mask.code);
         // rustc's own names for the same impls, from its HIR of the same copy: one for one and in the order written.
-        const resolution = await plainExpansion(copy.at(crate), packageName, flags, run, metadata, crate, ["--cap-lints=allow", "-Zunpretty=hir-tree"]);
-        if (resolution.exit_code !== 0)
-            return { error: `rustc doesn't resolve its names: ${printedTail(lastChars(resolution.stderr.trim(), 600))}` };
-        const heads = readImplHeads(resolution.stdout);
+        const names = await resolvedHeads(copy.at(crate), packageName, flags, run, metadata, crate);
+        if ("error" in names)
+            return names;
+        const { heads } = names;
         let paired = 0;
         const impls = [];
         const derivedOf = new Map();
@@ -11654,7 +11697,7 @@ async function compiledImpls(crate, packageName, crateName, flags, edition, run,
             const written = implTraitWritten(impl.head);
             if (parts === undefined || written === undefined)
                 continue;
-            const head = heads?.[paired++];
+            const head = heads[paired++];
             if (head === undefined || head.unsafe !== parts.unsafe || head.written !== unraw(parts.trait))
                 return { error: `rustc's record of its names has no impl like ${printedPath(impl.head)} at its place, so which trait and type it names can't be told` };
             const mark = new RegExp(`#\\[doc = "pdd-kit-site-${nonce}-(\\d+)"\\]`).exec(impl.attributes)?.[1];

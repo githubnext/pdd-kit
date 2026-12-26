@@ -1064,7 +1064,7 @@ test("the VIR reader and trust printer read logs Verus wrote: every function by 
 test("each trait impl's head is read by what rustc resolved it to, in the order the code writes them: an import, an alias and a leading `::` by the item they mean; one only an alias of more than a name or a projection tells is unpinned", async () => {
     const tree = await readFile(join(fixtures, "hir", "named.hir"), "utf8");
     const source = await readFile(join(fixtures, "hir", "src", "lib.rs"), "utf8");
-    const heads = readImplHeads(tree)!;
+    const heads = (await readImplHeads([tree]))!;
     assert.deepEqual(heads.map(head => [head.unsafe, head.written, head.trait, head.self]), [
         [false, "PartialEq", "core::cmp::PartialEq", "named::A"], [true, "Send", "core::marker::Send", "named::A"], [true, "Sync", "core::marker::Sync", "named::Held"], [false, "Same", "core::cmp::Eq", "named::A"],
         [false, "Pick", "named::inner::Pick", undefined], [false, "From", "core::convert::From", "named::A"], [false, "Pick", "named::inner::Pick", undefined],
@@ -1077,7 +1077,10 @@ test("each trait impl's head is read by what rustc resolved it to, in the order 
     assert.deepEqual(heads.map(head => head.unpinned), [undefined, undefined, undefined, undefined,
         "it names the type alias named::Long, which is more than another name of one type: write the type itself",
         "it names named::inner::Pick::Out of a type that is no parameter of the impl, which another impl decides: write the type itself", undefined]);
-    for (const cut of [tree.slice(0, -2), tree.slice(tree.indexOf("\n}\n") + 3), ""]) assert.equal(readImplHeads(cut), undefined, "a tree cut short is no tree");
+    // A file is read in pieces, which end anywhere.
+    const pieces = Array.from({ length: Math.ceil(tree.length / 997) }, (_, index) => tree.slice(index * 997, (index + 1) * 997));
+    assert.deepEqual(await readImplHeads(pieces), heads);
+    for (const cut of [tree.slice(0, -2), tree.slice(tree.indexOf("\n}\n") + 3), tree.replace("            Item {", "            Item {\n}\n"), ""]) assert.equal(await readImplHeads([cut]), undefined, "a tree cut short is no tree");
 });
 
 test("a list names an impl with each path in full and its raw names, comments and `#` plainly, and a path its text doesn't hold whole beside it", () => {

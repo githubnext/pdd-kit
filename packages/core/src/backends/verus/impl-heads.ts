@@ -63,10 +63,40 @@ function pathsOf(lines: readonly string[]): Path[] {
   return found;
 }
 
-/** The items and bodies a part of the tree refers to, in order: another item (`owner`), or a body of the same item. */
+/** The items and bodies a part of the tree refers to, in order: another item (`owner`), or a body of the item it is part of. */
 function referencesOf(text: string): { owner?: number; body?: string }[] {
   return [...text.matchAll(/\b(?:(?:Item|ImplItem|TraitItem|ForeignItem)Id \{\n +owner_id: DefId\(0:(\d+) ~|BodyId \{\n +hir_id: HirId\(DefId\(0:\d+ ~ [^\n]*\)\.(\d+)\),\n)/g)]
     .map(match => match[1] === undefined ? { body: match[2]! } : { owner: Number(match[1]) });
+}
+
+/**
+ * An item of the tree, as much of it as the reader keeps: the items written in it, in the order the code writes them, a
+ * body's where the body is; and for a trait's impl or a type alias, its own text (`node`) and, by number, its bodies'.
+ */
+type Item = { index: number; holds: number[]; impl: boolean; node?: string; bodies: ReadonlyMap<string, string> };
+
+/** The item whose whole text, up to its closing brace, `text` is, or undefined when it doesn't read as one. */
+function itemOf(text: string): Item | undefined {
+  const index = /^DefId\(0:(\d+) ~ .*\) => OwnerNodes \{\n/.exec(text)?.[1];
+  const bodiesAt = text.search(/^ {4}bodies: \{/m);
+  if (index === undefined || bodiesAt < 0) return undefined;
+  const node = text.slice(0, bodiesAt);
+  const bodies = new Map<string, string>();
+  const marks = [...text.slice(bodiesAt).matchAll(/^ {8}(\d+): Body \{$/gm)];
+  for (const [at, mark] of marks.entries()) bodies.set(mark[1]!, text.slice(bodiesAt + mark.index, marks[at + 1] === undefined ? text.length : bodiesAt + marks[at + 1]!.index));
+  const holds: number[] = [];
+  const within = (part: string): void => {
+    for (const reference of referencesOf(part)) {
+      if (reference.owner !== undefined) holds.push(reference.owner);
+      else within(bodies.get(reference.body!) ?? "");
+    }
+  };
+  within(node);
+  const impl = node.includes(`\n${" ".repeat(16)}kind: Impl(\n`);
+  if (!impl && !node.includes(`\n${" ".repeat(16)}kind: TyAlias(\n`)) return { index: Number(index), holds, impl, bodies: new Map() };
+  // Copies, so that the little kept of a tree doesn't hold all of it in memory.
+  const kept = (part: string) => Buffer.from(part).toString();
+  return { index: Number(index), holds, impl, node: kept(node), bodies: impl ? new Map([...bodies].map(([number, body]) => [number, kept(body)])) : new Map() };
 }
 
 /** Whether the type a path at `lines[path.at]` is projected from, `<X as Trait>::Item`, names one of the impl's own parameters. */
@@ -77,26 +107,30 @@ function projectedFromParameter(lines: readonly string[], path: Path): boolean {
 }
 
 /**
- * The trait impls of the crate whose HIR `tree` is, in the order the code writes them, wherever each is (a module, a
- * function's body, a const block), as `-Zunpretty=expanded` prints them; or undefined when the tree doesn't read as one.
+ * The trait impls of the crate whose HIR `tree` is, given in pieces: in the order the code writes them, wherever each is
+ * (a module, a function's body, a const block), as `-Zunpretty=expanded` prints them; or undefined when the tree doesn't
+ * read as one.
  * A type alias of the crate is followed to the type it names. One the account can't follow to a type by name, an alias
  * another crate declares, and an associated type of a type that is no parameter leave the head `unpinned`: what they mean
  * can change with no change to the head.
  */
-export function readImplHeads(tree: string): ResolvedHead[] | undefined {
-  // Each item of the crate, by its index: its own node, and each body it holds, by the body's number.
-  const items = new Map<number, { node: string; bodies: Map<string, string> }>();
-  const starts = [...tree.matchAll(/^DefId\(0:(\d+) ~ .*\) => OwnerNodes \{$/gm)];
-  if (starts[0]?.index !== 0 || starts[0][1] !== "0") return undefined;
-  for (const [index, start] of starts.entries()) {
-    const text = tree.slice(start.index, starts[index + 1]?.index ?? tree.length);
-    const bodiesAt = text.search(/^ {4}bodies: \{/m);
-    if (!text.endsWith("\n}\n") || bodiesAt < 0) return undefined;
-    const bodies = new Map<string, string>();
-    const marks = [...text.slice(bodiesAt).matchAll(/^ {8}(\d+): Body \{$/gm)];
-    for (const [at, mark] of marks.entries()) bodies.set(mark[1]!, text.slice(bodiesAt + mark.index, marks[at + 1] === undefined ? text.length : bodiesAt + marks[at + 1]!.index));
-    items.set(Number(start[1]), { node: text.slice(0, bodiesAt), bodies });
+export async function readImplHeads(tree: AsyncIterable<string> | Iterable<string>): Promise<ResolvedHead[] | undefined> {
+  // Each item of the crate, by its index; each ends at a brace at the start of a line.
+  const items = new Map<number, Item>();
+  let rest = "";
+  for await (const piece of tree) {
+    let from = Math.max(0, rest.length - 2);
+    rest += piece;
+    let start = 0;
+    for (let end = rest.indexOf("\n}\n", from); end >= 0; end = rest.indexOf("\n}\n", from)) {
+      const item = itemOf(rest.slice(start, end + 3));
+      if (item === undefined || items.has(item.index)) return undefined;
+      items.set(item.index, item);
+      start = from = end + 3;
+    }
+    rest = rest.slice(start);
   }
+  if (rest !== "") return undefined;
 
   /** The type `path` names through the crate's aliases, or why it can't be told. */
   const follow = (path: Path): { means: string; kind: string } | { why: string } => {
@@ -115,20 +149,20 @@ export function readImplHeads(tree: string): ResolvedHead[] | undefined {
   const heads: ResolvedHead[] = [];
   const read = new Set<number>();
   let unread = false;
-  const headOf = (item: { node: string; bodies: Map<string, string> }): ResolvedHead | undefined => {
-    const from = item.node.indexOf(`\n${" ".repeat(16)}kind: Impl(\n`);
-    const to = item.node.indexOf(`\n${" ".repeat(24)}items: [`, from);
-    const of = item.node.indexOf(`\n${" ".repeat(24)}of_trait: Some(\n`, from);
-    const self = item.node.indexOf(`\n${" ".repeat(24)}self_ty: Ty {\n`, from);
-    if (from < 0 || of < 0) return undefined;
+  const headOf = ({ node = "", bodies }: Item): ResolvedHead | undefined => {
+    const from = node.indexOf(`\n${" ".repeat(16)}kind: Impl(\n`);
+    const to = node.indexOf(`\n${" ".repeat(24)}items: [`, from);
+    const of = node.indexOf(`\n${" ".repeat(24)}of_trait: Some(\n`, from);
+    const self = node.indexOf(`\n${" ".repeat(24)}self_ty: Ty {\n`, from);
+    if (of < 0) return undefined;
     if (to < 0 || self < of || to < self) {
       unread = true;
       return undefined;
     }
     // A const argument's expression is a body of the impl's: its paths are the head's too.
-    const parts = [item.node.slice(from + 1, to)];
-    for (let at = 0; at < parts.length; at++) for (const { body } of referencesOf(`${parts[at]!}\n`)) if (body !== undefined) parts.push(item.bodies.get(body) ?? "");
-    const head: ResolvedHead = { unsafe: item.node.slice(of, self).includes(`\n${" ".repeat(32)}safety: Unsafe,\n`), written: "", trait: rustName(""), paths: [] };
+    const parts = [node.slice(from + 1, to)];
+    for (let at = 0; at < parts.length; at++) for (const { body } of referencesOf(`${parts[at]!}\n`)) if (body !== undefined) parts.push(bodies.get(body) ?? "");
+    const head: ResolvedHead = { unsafe: node.slice(of, self).includes(`\n${" ".repeat(32)}safety: Unsafe,\n`), written: "", trait: rustName(""), paths: [] };
     for (const part of parts) {
       const lines = part.split("\n");
       for (const path of pathsOf(lines)) {
@@ -142,8 +176,8 @@ export function readImplHeads(tree: string): ResolvedHead[] | undefined {
         if (!head.paths.some(other => other.written === written && other.means === full)) head.paths.push({ written, means: full });
       }
     }
-    const trait = pathsOf(item.node.slice(of + 1, self).split("\n"))[0];
-    const selfLines = item.node.slice(self + 1, to).split("\n");
+    const trait = pathsOf(node.slice(of + 1, self).split("\n"))[0];
+    const selfLines = node.slice(self + 1, to).split("\n");
     const type = selfLines.slice(0, 5).includes(`${" ".repeat(28)}kind: Path(`) ? pathsOf(selfLines)[0] : undefined;
     if (trait === undefined || trait.kind !== "Trait") {
       unread = true;
@@ -159,19 +193,13 @@ export function readImplHeads(tree: string): ResolvedHead[] | undefined {
       return;
     }
     read.add(index);
-    const head = headOf(item);
+    const head = item.impl ? headOf(item) : undefined;
     if (head !== undefined) heads.push(head);
-    const within = (text: string): void => {
-      for (const reference of referencesOf(text)) {
-        if (reference.owner !== undefined) visit(reference.owner);
-        else within(item.bodies.get(reference.body!) ?? "");
-      }
-    };
-    within(item.node);
+    for (const held of item.holds) visit(held);
   };
   visit(0);
   // Every item is one some other holds: an impl the walk didn't reach would be one the account doesn't see.
-  return unread || [...items].some(([index, item]) => !read.has(index) && item.node.includes(`\n${" ".repeat(16)}kind: Impl(\n`)) ? undefined : heads;
+  return unread || [...items.values()].some(item => item.impl && !read.has(item.index)) ? undefined : heads;
 }
 
 /**

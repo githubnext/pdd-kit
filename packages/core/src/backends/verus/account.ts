@@ -23,7 +23,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, statSync, writeFileSync, type Stats } from "node:fs";
+import { accessSync, closeSync, constants, createReadStream, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, statSync, writeFileSync, type Stats } from "node:fs";
 import { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
@@ -41,7 +41,7 @@ import { findUnzipLines, unzipLine } from "../unzip-rules.ts";
 import { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset, type DeriveEntry, type Expansion, type HygieneRecord } from "./derives.ts";
 import { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, headReads, implSelfWritten, implsIn, implTrait, implTraitWritten, macroDefinitions, placesOf, withoutGenerics, type ExpandedItem, type GhostScope, type ImplHead } from "./expand.ts";
 import { itemHeads } from "./expand-rules.ts";
-import { listedName, readImplHeads } from "./impl-heads.ts";
+import { listedName, readImplHeads, type ResolvedHead } from "./impl-heads.ts";
 import { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, sourceTrust, traitImpls, unmatchedLinking, type ResolvedPlaces, type Source } from "./justify.ts";
 import { closingBracket, lineOf } from "./rust-text-rules.ts";
 import { closingCount, driftOf, isErrorLine, runCut } from "./account-run-rules.ts";
@@ -1173,6 +1173,24 @@ async function plainExpansion(where: string, packageName: string, flags: readonl
   return run(["cargo", "rustc", "-q", "-p", packageName, ...flags, "--target-dir", target, "--", ...print], { cwd: where, env });
 }
 
+/**
+ * What rustc resolves the head of each trait impl to in a plain build of one target of the crate at `where`, a copy of
+ * the one at `crate`, in the order the code writes them (see readImplHeads). rustc's HIR is hundreds of times as long as
+ * the source, so it goes to a file and is read from there.
+ */
+async function resolvedHeads(where: string, packageName: string, flags: readonly string[], run: RunCommand, metadata: CargoMetadata, crate: string): Promise<{ heads: ResolvedHead[] } | { error: string }> {
+  const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-verus-names-"));
+  try {
+    const tree = join(scratch, "crate.hir");
+    const printed = await plainExpansion(where, packageName, flags, run, metadata, crate, ["--cap-lints=allow", "-Zunpretty=hir-tree", "-o", tree]);
+    if (printed.exit_code !== 0) return { error: `rustc doesn't resolve its names: ${printedTail(lastChars(printed.stderr.trim(), 600))}` };
+    const heads = existsSync(tree) ? await readImplHeads(createReadStream(tree, { encoding: "utf8", highWaterMark: 1024 * 1024 })) : undefined;
+    return heads === undefined ? { error: "rustc's record of its names can't be read, so which trait and type each impl names can't be told" } : { heads };
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
 /** The Rust toolchain the Verus on PATH runs on, as `verus --version` names it (`1.100.0-x86_64-unknown-linux-gnu`), or why it names none. */
 async function verusToolchain(run: RunCommand, cwd: string): Promise<{ toolchain: string } | { error: string }> {
   const version = await run(["verus", "--version"], { cwd, timeoutMs: quickTimeoutMs });
@@ -1732,9 +1750,9 @@ async function compiledImpls(crate: string, packageName: string, crateName: stri
     const mask = maskRust(text);
     const region = regions(sites, marks, mask.code);
     // rustc's own names for the same impls, from its HIR of the same copy: one for one and in the order written.
-    const resolution = await plainExpansion(copy.at(crate), packageName, flags, run, metadata, crate, ["--cap-lints=allow", "-Zunpretty=hir-tree"]);
-    if (resolution.exit_code !== 0) return { error: `rustc doesn't resolve its names: ${printedTail(lastChars(resolution.stderr.trim(), 600))}` };
-    const heads = readImplHeads(resolution.stdout);
+    const names = await resolvedHeads(copy.at(crate), packageName, flags, run, metadata, crate);
+    if ("error" in names) return names;
+    const { heads } = names;
     let paired = 0;
     const impls: CompiledImpl[] = [];
     const derivedOf = new Map<number, { definition: string; derives: string[]; name: string; site: Site; impls: { impl: CompiledImpl; text: string; at: number }[] }>();
@@ -1750,7 +1768,7 @@ async function compiledImpls(crate: string, packageName: string, crateName: stri
       const parts = implTrait(impl.head);
       const written = implTraitWritten(impl.head);
       if (parts === undefined || written === undefined) continue;
-      const head = heads?.[paired++];
+      const head = heads[paired++];
       if (head === undefined || head.unsafe !== parts.unsafe || head.written !== unraw(parts.trait)) return { error: `rustc's record of its names has no impl like ${printedPath(impl.head)} at its place, so which trait and type it names can't be told` };
       const mark = new RegExp(`#\\[doc = "pdd-kit-site-${nonce}-(\\d+)"\\]`).exec(impl.attributes)?.[1];
       const derived = /#\[automatically_derived\]/.test(impl.attributes);
@@ -1788,7 +1806,7 @@ async function compiledImpls(crate: string, packageName: string, crateName: stri
       if (!derivedOf.has(start)) derivedOf.set(start, { definition, derives, name, site: sites[owner.index]!, impls: [] });
       derivedOf.get(start)!.impls.push({ impl: compiled, text: text.slice(impl.at, impl.end), at: impl.at });
     }
-    if (heads!.length !== paired) return { error: `rustc's record of its names holds ${heads!.length} trait impl(s), and the build's expansion ${paired}, so which trait and type each names can't be told` };
+    if (heads.length !== paired) return { error: `rustc's record of its names holds ${heads.length} trait impl(s), and the build's expansion ${paired}, so which trait and type each names can't be told` };
     const types = [...derivedOf.values()];
     const references = await referenceDerives(types.map(({ definition, derives }) => ({ definition, derives })), crate, edition, run);
     if ("error" in references) return references;
