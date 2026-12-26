@@ -2186,6 +2186,10 @@ test("real Verus: an impl a macro writes inside another, which Verus verifies, l
     assert.equal(alone.at(-1), justifiedLine, alone.join("\n"));
     assert.equal((await account(calls, [])).at(-1), `trust account: matches ${list}`);
 
+    // Read from a copy whose ASCII stand-ins move what follows a name on its line, a verified impl is still found where it is.
+    const renamed = await account("verus! { pub fn 未验证() -> (r: u64) ensures r == 1 { 1 } impl Tag<u64> for T { fn f(&self) -> (r: u64) { 6 } } }\n");
+    assert.equal(renamed.at(-1), justifiedLine, renamed.join("\n"));
+
     const nested = (outer: string, inner: string) => `${calls}${outer}impl Tag<u8> for T { fn f(&self) -> u64 {\n    macro_rules! k { ($i:tt) => { verus! { $i Tag<u16> for T { fn f(&self) -> (r: u64) { 4 } } } } }\n${inner}    k!(impl);\n    99\n} }\n`;
     const lines = await account(nested("", ""));
     assert.match(lines.join("\n"), /^MISSING {4}trait impl Tag<u8> for base_probe::T, a trait Verus knows, which Verus doesn't verify/m);
