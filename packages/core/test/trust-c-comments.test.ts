@@ -26,6 +26,7 @@ function clangStd(std: string, folder: string): string {
  * Where clang's raw lexer, reading `text` as C of `std`, starts each `//` comment: at its first slash, past any line splice
  * before it. Lines end at \r\n, \r or \n, and a splice is a backslash (or C17's ??/) that spaces and tabs may part from
  * its newline, which after a backslash may be \n\r too, as clang reads them.
+ * Newer clangs line the dump up in columns, with a token's flags after its place.
  */
 function clangLineComments(text: string, std: string, folder: string): number[] {
   const file = join(folder, "probe.c");
@@ -37,7 +38,7 @@ function clangLineComments(text: string, std: string, folder: string): number[] 
     if (text[index] === "\r" || text[index] === "\n") lineStarts.push(index + 1);
   }
   const starts: number[] = [];
-  for (const match of (dump.stdout + dump.stderr).matchAll(/^comment '\/\/[\s\S]*?\tLoc=<[^>]*:(\d+):(\d+)>$/gm)) {
+  for (const match of (dump.stdout + dump.stderr).matchAll(/^comment\s+'\/\/[\s\S]*?\sLoc=<[^>]*:(\d+):(\d+)>(?:\s|$)/gm)) {
     // clang's column counts the line's bytes in UTF-8, and `at` counts UTF-16 code units.
     let at = lineStarts[Number(match[1]) - 1]!;
     for (let bytes = Number(match[2]) - 1; bytes > 0; ) {
