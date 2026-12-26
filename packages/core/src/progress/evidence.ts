@@ -11,7 +11,7 @@ import { planFormalLinks, planStatus } from "../plans/plan-shape.ts";
 import { linkedFiles } from "../plans/plan-tests.ts";
 import { planVerdict } from "../plans/plan-verdict-rules.ts";
 import { planFile, readProjectFile, type PlanProgress, type ProgressRecord, type StepClaim } from "./progress-record.ts";
-import { crateBoundary, inFingerprint, readReceipt, stemOf, unboundFilesIn, unboundReason, worktreeState } from "./receipts.ts";
+import { crateBoundary, fingerprintListing, inFingerprint, readReceipt, stemOf, unboundFilesIn, unboundReason, worktreeState, type ReceiptRun } from "./receipts.ts";
 import { allCovered, checkedConfig, currentProof, evidenceNeeded, proofToolOf, receiptCause, receiptProblem, sourceCovers } from "./step-rules.ts";
 
 /** The text of the project's file `path`, read never through a link (see readProjectFile); undefined when it can't be. */
@@ -42,7 +42,7 @@ async function provedFiles(root: string, slug: string, signal?: AbortSignal): Pr
 }
 
 /** Like the TLA+ prove command, require every *.cfg directly in each linked model folder with its sibling module. */
-async function proofInputs(root: string, linked: string[], signal?: AbortSignal): Promise<{ files: string[] } | { refused: string }> {
+async function proofInputs(root: string, linked: string[], listed: ReturnType<typeof fingerprintListing>, signal?: AbortSignal): Promise<{ files: string[] } | { refused: string }> {
   const models = linked.filter(file => file.endsWith(".tla") || file.endsWith(".cfg"));
   if (models.length === 0) return { files: linked };
   const files = linked.filter(file => !models.includes(file));
@@ -54,7 +54,7 @@ async function proofInputs(root: string, linked: string[], signal?: AbortSignal)
       if (configs.length === 0) return { refused: `no TLC configuration in ${printedPath(dir)} shows the model checked` };
       for (const config of configs) {
         const spec = `${stemOf(config)}.tla`;
-        if (!await inFingerprint(root, [config, spec], signal)) return { refused: `TLC needs both ${printedPath(spec)} and ${printedPath(config)} among the files whose fingerprint shows a run current` };
+        if (!await inFingerprint(root, [config, spec], signal, listed)) return { refused: `TLC needs both ${printedPath(spec)} and ${printedPath(config)} among the files whose fingerprint shows a run current` };
         files.push(config);
       }
     }
@@ -67,9 +67,35 @@ async function proofInputs(root: string, linked: string[], signal?: AbortSignal)
 /** Why the project can't keep a receipt, and the fix, loaded only here, so no status line or hook reads the mounts. */
 const receiptsRefused = async (root: string) => (await import("../windows-drive.ts")).receiptsRefusedBecause(root);
 
+/** Which of `files`, those the plan proves, each of a backend's runs was given to check, in the runs' order. */
+async function coveredBy(root: string, backend: string, runs: readonly ReceiptRun[], files: readonly string[]): Promise<string[][]> {
+  if (backend === "tla") {
+    return runs.map(({ targets }) => {
+      const [spec, config] = targets;
+      if (targets.length !== 2 || !spec || !config || spec.folder || config.folder) return [];
+      const checked = checkedConfig(spec.path, config.path, stemOf(spec.path));
+      return files.filter(file => file === checked);
+    });
+  }
+  const modules = new Map<string, string>();
+  if (backend === "lemmascript" && files.some(file => file.endsWith(".lean"))) {
+    for (const { path, folder } of runs.flatMap(run => run.targets)) {
+      if (folder || !isTypeScript(path) || modules.has(path)) continue;
+      const text = await readText(root, join(root, path));
+      if (text === undefined) continue;
+      const { dir, name } = leanBase(path, text);
+      modules.set(path, dir === "." ? name : `${dir}/${name}`);
+    }
+  }
+  const crates = new Map<string, string>();
+  if (backend === "verus") for (const file of files) if (file.endsWith(".rs")) crates.set(file, await crateBoundary(root, posix.dirname(file)));
+  return runs.map(({ targets }) => files.filter(file => targets.some(({ path, folder }) =>
+    sourceCovers(backend, path, folder, folder ? "" : stemOf(path), file, crates.get(file) ?? "", modules.get(path) ?? ""))));
+}
+
 /**
- * Why the plan's proof isn't shown to hold now: a backend's last proof run failed, or ran on other files, or the passing
- * runs together weren't given every file the plan proves to check.
+ * Why the plan's proof isn't shown to hold now: a backend's last proof run failed, or ran on other files, or read a file
+ * that could change unseen, or the passing runs together weren't given every file the plan proves to check.
  */
 async function provedRefusal(root: string, plan: PlanProgress | undefined, signal: AbortSignal | undefined, refusedReceipts: typeof receiptsRefused): Promise<string | undefined> {
   const backends = plan?.backends ?? [];
@@ -77,64 +103,57 @@ async function provedRefusal(root: string, plan: PlanProgress | undefined, signa
   // The files as they are now, recomputed for this claim: a run shows them proved only when it ran on these.
   const now = await worktreeState(root, signal);
   if (now === undefined) return `pdd-kit can't read the project's files through git, so it can't tell that a proof ran on them as they are: proved needs the project in a git repository`;
-  const unboundOf = unboundFilesIn(root, signal);
-  const runs = await Promise.all(backends.map(async backend => {
-    const tool = proofToolOf(backend);
-    const recorded = (await readReceipt(root, backend, tool))?.runs ?? [];
-    const current = recorded.filter(run => Number.isSafeInteger(run.exitCode) && currentProof(run.exitCode, run.worktree ?? "", now));
-    // A run shows its unit proven only while the fingerprint reads every file of it, as when its receipt was written.
-    // One that passed without a fingerprint shows nothing, but the files it couldn't bind are the reason to give.
-    const passedUnread = recorded.filter(run => run.exitCode === 0 && run.worktree === undefined && run.targets.length > 0);
-    const unbound = await Promise.all([...current, ...passedUnread].map(run => unboundOf(backend, run.targets).catch((error: unknown) => {
-      if (signal?.aborted) throw error;
-      return undefined;
-    })));
-    const unread = [...new Set(unbound.flatMap(files => files ?? []))].sort();
-    return { backend, command: `pdd-kit tool ${backend} ${tool}`, recorded, current: current.filter((_, at) => unbound[at]?.length === 0), unread };
-  }));
+  // Git lists the project once for this claim, since the record's lock is held meanwhile.
+  const listed = fingerprintListing(root, signal);
   const proved = await provedFiles(root, plan.slug, signal);
   // A run is shown current only on files the fingerprint reads: one git ignores, or a link, could change unseen.
   if ("files" in proved) {
-    const unread = (await Promise.all(proved.files.map(async file => await inFingerprint(root, [file], signal) ? [] : [file]))).flat();
+    const unread = (await Promise.all(proved.files.map(async file => await inFingerprint(root, [file], signal, listed) ? [] : [file]))).flat();
     if (unread.length > 0) return `${unread.map(printedPath).join(", ")} ${unread.length === 1 ? "isn't" : "aren't"} among the files whose fingerprint shows a run current (git ignores ${unread.length === 1 ? "it, or it is a link" : "them, or they are links"}), so no run on ${unread.length === 1 ? "it" : "them"} can be shown to hold now: let git read ${unread.length === 1 ? "it" : "them"} as ${unread.length === 1 ? "a file" : "files"} of the project`;
   }
-  const inputs = "files" in proved && backends.includes("tla") ? await proofInputs(root, proved.files, signal) : proved;
+  const inputs = "files" in proved && backends.includes("tla") ? await proofInputs(root, proved.files, listed, signal) : proved;
   const files = "files" in inputs ? inputs.files : [];
-  const checked: string[] = [];
-  const contributing: string[] = [];
-  for (const { backend, current } of runs) {
-    if (backend === "tla") {
-      const configs = new Set(current.map(({ targets }) => {
-        const [spec, config] = targets;
-        if (targets.length !== 2 || !spec || !config || spec.folder || config.folder) return "";
-        return checkedConfig(spec.path, config.path, stemOf(spec.path));
-      }));
-      const covered = files.filter(file => configs.has(file));
-      if (covered.length > 0) contributing.push(backend);
-      checked.push(...covered);
-      continue;
-    }
-    const targets = current.flatMap(run => run.targets);
-    const modules = new Map<string, string>();
-    if (backend === "lemmascript" && files.some(file => file.endsWith(".lean"))) {
-      for (const { path, folder } of targets) {
-        if (folder || !isTypeScript(path) || modules.has(path)) continue;
-        const text = await readText(root, join(root, path));
-        if (text === undefined) continue;
-        const { dir, name } = leanBase(path, text);
-        modules.set(path, dir === "." ? name : `${dir}/${name}`);
-      }
-    }
-    const covered: string[] = [];
-    for (const file of files) {
-      const crate = backend === "verus" && file.endsWith(".rs") ? await crateBoundary(root, posix.dirname(file)) : "";
-      if (targets.some(({ path, folder }) => sourceCovers(backend, path, folder, folder ? "" : stemOf(path), file, crate, modules.get(path) ?? ""))) covered.push(file);
-    }
-    if (covered.length > 0) contributing.push(backend);
-    checked.push(...covered);
-  }
+  const unboundOf = unboundFilesIn(root, signal, listed);
+  const runs = await Promise.all(backends.map(async backend => {
+    const tool = proofToolOf(backend);
+    const recorded = (await readReceipt(root, backend, tool))?.runs ?? [];
+    // A run that passed without a fingerprint shows nothing, but the files it couldn't bind are the reason to give.
+    const passed = recorded.filter(run => Number.isSafeInteger(run.exitCode) && currentProof(run.exitCode, run.worktree ?? "", now) || (run.exitCode === 0 && run.worktree === undefined && run.targets.length > 0));
+    const covered = await coveredBy(root, backend, passed, files);
+    const judged = await Promise.all(passed.map(async (run, at) => ({
+      covers: covered[at]!,
+      current: run.worktree !== undefined && run.read !== undefined,
+      listed: run.read !== undefined,
+      // Undefined when they can't be told, so the run shows nothing.
+      unread: await unboundOf(backend, run.targets, run.read).catch((error: unknown) => {
+        if (signal?.aborted) throw error;
+        return undefined;
+      }),
+    })));
+    // A run shows its unit proven only while the fingerprint reads every file it read, as when its receipt was written.
+    const current = judged.filter(run => run.current && run.unread?.length === 0);
+    return { backend, command: `pdd-kit tool ${backend} ${tool}`, recorded, current, blocked: judged.filter(run => !current.includes(run)) };
+  }));
+  const checked = runs.flatMap(({ current }) => current.flatMap(run => run.covers));
+  const contributing = runs.filter(({ current }) => current.some(run => run.covers.length > 0)).map(run => run.backend);
   const complete = allCovered(files, checked) && allCovered(backends, contributing);
-  for (const { command, recorded, current, unread } of runs) {
+  /**
+   * Why a backend's passing runs on files this plan still needs from it show nothing, when a file one read is the reason.
+   * A run on none of them, such as one of another crate, says nothing of this plan.
+   */
+  const blockedReason = ({ backend, command, current, blocked }: (typeof runs)[number]): string | undefined => {
+    const wanted = (file: string) => current.length === 0 || !contributing.includes(backend) || !checked.includes(file);
+    const needed = "refused" in inputs ? blocked : blocked.filter(run => run.covers.some(wanted));
+    const unread = [...new Set(needed.flatMap(run => run.unread ?? []))].sort();
+    if (unread.length > 0) {
+      const { why, fix } = unboundReason(unread);
+      return `${command} passed, but ${why}: ${fix.charAt(0).toLowerCase()}${fix.slice(1)}`;
+    }
+    if (needed.some(run => !run.listed)) return `${command} passed, but its receipt doesn't say which files it read, as an earlier pdd-kit's doesn't, so a change to one of them couldn't be seen: run it again and finish independent review before recording proved`;
+    return undefined;
+  };
+  for (const run of runs) {
+    const { command, recorded, current } = run;
     const passed = recorded.some(run => run.exitCode === 0);
     const exitCode = passed ? 0 : recorded[0]?.exitCode ?? 0;
     if (!Number.isSafeInteger(exitCode)) return `the recorded exit code for ${command} isn't a safe integer`;
@@ -145,12 +164,10 @@ async function provedRefusal(root: string, plan: PlanProgress | undefined, signa
     if (problem === "unwritable") return `there is no receipt of a passing run of ${command} on the files as they are now, and none can be written here. ${unkept!.trimEnd().replace(/\.$/, "")}. Then run it again there, and finish independent review before recording proved`;
     if (problem === "none") return `no run of ${command} is recorded for this project: run it and finish independent review before recording proved`;
     if (problem === "failed") return `the last run of ${command} failed (exit ${recorded[0]!.exitCode}): fix what it named and run it again`;
-    if (problem === "stale" && unread.length > 0) {
-      const { why, fix } = unboundReason(unread);
-      return `${command} passed, but ${why}: ${fix.charAt(0).toLowerCase()}${fix.slice(1)}`;
-    }
-    if (problem === "stale") return `the project's files changed since ${command} last passed: run it again and finish independent review before recording proved`;
+    if (problem === "stale") return blockedReason(run) ?? `the project's files changed since ${command} last passed: run it again and finish independent review before recording proved`;
     if (problem === "uncovered") {
+      const blocked = runs.map(blockedReason).find(reason => reason !== undefined);
+      if (blocked !== undefined) return blocked;
       const uncovered = files.filter(file => !checked.includes(file));
       if (uncovered.length > 0) return `proved needs a passing run of ${runs.map(run => run.command).join(" or ")} covering: ${uncovered.map(printedPath).join(", ")}`;
       const missing = runs.filter(run => !contributing.includes(run.backend));

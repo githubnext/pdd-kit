@@ -230,7 +230,7 @@ test("proved's evidence names the receipt that can't be written on a Windows dri
   await issueReceipt(root, "verus", "trust", 1, crate);
   assert.match(await refusal(withoutMetadata) ?? "", named, "a failed run from before can't be replaced");
   await everywhereElse(/^the last run of pdd-kit tool verus trust failed \(exit 1\)/);
-  assert.ok(await issueReceipt(root, "verus", "trust", 0, crate));
+  assert.ok(await issueReceipt(root, "verus", "trust", 0, crate, undefined, undefined, []));
   for (const id of [ext4, withoutMetadata, withMetadata]) assert.equal(await refusal(id), undefined, "a receipt that holds counts wherever the project is");
   await writeFile(join(root, "lib.rs"), "fn g() {}\n");
   assert.match(await refusal(withoutMetadata) ?? "", named, "the files changed");

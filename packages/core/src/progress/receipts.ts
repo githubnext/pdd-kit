@@ -24,8 +24,12 @@ import { currentProof, recordedWorktree } from "./step-rules.ts";
  */
 export interface ReceiptTarget { path: string; folder: boolean }
 
-/** What one run of a gate tool found about the project's files as they were then, and what it was given to check. */
-export interface ReceiptRun { exitCode: number; worktree: string | undefined; targets: ReceiptTarget[]; at: string }
+/**
+ * What one run of a gate tool found about the project's files as they were then, and what it was given to check. `read`
+ * are the project's files it and its tools read, the links to them and the lockfiles that pin the rest, by their paths
+ * from the project's top; without it, as in a receipt of an earlier pdd-kit, a passing run shows nothing proven.
+ */
+export interface ReceiptRun { exitCode: number; worktree: string | undefined; targets: ReceiptTarget[]; at: string; read?: string[] }
 
 /** A backend's tool's runs in the project: the last run of each set of targets it was given, newest first. */
 export interface Receipt { backend: string; tool: string; runs: ReceiptRun[] }
@@ -167,27 +171,40 @@ export async function worktreeState(root: string, signal?: AbortSignal): Promise
   return hash.digest("hex");
 }
 
+/** Whether the files' fingerprint reads what is at a path, given from the project's top with `/` between names. */
+type Reads = (path: string) => boolean;
+
 /**
- * Whether the files' fingerprint reads each of `paths`, given from the project's top with `/` between names: git lists
- * it as a file of the project it doesn't ignore (as worktreeState reads them), outside .pdd-kit, and it is a file reached
- * through no link, at it or on the way to it, whose target's content the fingerprint wouldn't read. A run is shown
- * current on such a file alone.
+ * What git's one listing of the project says the files' fingerprint reads (see Reads): what git lists as a file of the
+ * project it doesn't ignore (as worktreeState reads them), outside .pdd-kit. Git runs once, when the listing is first
+ * needed, however many paths are asked about.
  */
-export async function inFingerprint(root: string, paths: readonly string[], signal?: AbortSignal): Promise<boolean> {
+export function fingerprintListing(root: string, signal?: AbortSignal): () => Promise<Reads> {
+  let listing: Promise<Reads> | undefined;
+  return () => listing ??= gitOutput(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...outsideState], signal)
+    .then(output => readsFile(root, new Set(completeGitList(output.toString("utf8")).filter(path => !isPlanDocument(path)))));
+}
+
+/** Whether the fingerprint reads `path` as a file reached through no link, whose target's content it wouldn't read. */
+async function readsAsFile(root: string, path: string, reads: Reads): Promise<boolean> {
+  if (!reads(path)) return false;
+  // Opened below the root without following a link, on the way or at the file: a folder that is a link keeps its files
+  // in git's index, but the fingerprint reads only the link's text.
+  const opened = await openBelow(root, join(root, path)).catch(() => undefined);
+  if (opened?.kind === "file") await opened.handle.close();
+  return opened?.kind === "file";
+}
+
+/**
+ * Whether the files' fingerprint reads each of `paths`, given from the project's top with `/` between names, as a file
+ * reached through no link (see fingerprintListing and readsAsFile). A run is shown current on such a file alone. `listed`
+ * is the listing to ask, when the caller has one.
+ */
+export async function inFingerprint(root: string, paths: readonly string[], signal?: AbortSignal, listed = fingerprintListing(root, signal)): Promise<boolean> {
   if (paths.length === 0) return true;
-  if (paths.some(path => path === "" || path === ".pdd-kit" || path.startsWith(".pdd-kit/") || isPlanDocument(path))) return false;
   try {
-    // Only whether each path is listed matters, so the listing is matched name for name, and a name it can't decode simply
-    // matches none of them.
-    const listed = new Set((await gitOutput(root, ["--literal-pathspecs", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...paths], signal)).toString("utf8").split("\0"));
-    if (!paths.every(path => listed.has(path))) return false;
-    // Opened below the root without following a link, on the way or at the file: a folder that is a link keeps its files
-    // in git's index, but the fingerprint reads only the link's text.
-    for (const path of paths) {
-      const opened = await openBelow(root, join(root, path));
-      if (opened.kind !== "file") return false;
-      await opened.handle.close();
-    }
+    const reads = await listed();
+    for (const path of paths) if (!await readsAsFile(root, path, reads)) return false;
     return true;
   } catch (error) {
     if (signal?.aborted) throw error;
@@ -205,7 +222,7 @@ const isCargoBuild = (names: ReadonlySet<string>) => names.has(".rustc_info.json
 const folded = (path: string) => path.normalize("NFC").toLowerCase();
 
 /** What git's list of the files it reads says of a path, by the name the disk gives it or by another that opens the same file. */
-function readsFile(root: string, read: ReadonlySet<string>): (path: string) => boolean {
+function readsFile(root: string, read: ReadonlySet<string>): Reads {
   let spellings: Map<string, string[]> | undefined;
   return path => {
     if (read.has(path)) return true;
@@ -227,12 +244,14 @@ async function entriesOf(path: string) {
   }
 }
 
-/** Whether the folder at `path`, outside the project, holds a Rust file, at any depth but through no link in it. */
+/** Whether the folder at `path`, outside the project, holds a Rust file of the crate that links it: at any depth, but through no link in it, and in no package, which is a crate of its own. */
 async function holdsRust(path: string): Promise<boolean> {
   const folder = await containedFolder(dirname(path));
   try {
     const search = async (at: string): Promise<boolean> => {
-      for (const { name, kind } of await folder.list(at) ?? []) {
+      const entries = await folder.list(at) ?? [];
+      if (entries.some(entry => entry.name === "Cargo.toml")) return false;
+      for (const { name, kind } of entries) {
         if (name.endsWith(".rs") || (kind === "folder" && !isNotSource(name) && await search(join(at, name)))) return true;
       }
       return false;
@@ -314,28 +333,22 @@ async function lemmascriptFiles(project: ContainedWrites, root: string, named: r
 }
 
 /**
- * Gives the files a `backend`'s run on `targets` read that the files' fingerprint doesn't (see inFingerprint), so that
+ * Gives the files a `backend`'s run on `targets` read that the files' fingerprint doesn't (see fingerprintListing), so that
  * they could change with no receipt going stale: a passing run is recorded, and shows a file proven, only when there are
- * none. As far as pdd-kit can name a run's files, they are the targets themselves, a LemmaScript unit's Lean files, a Go
- * package's files, and every Rust file of a Verus crate, whichever of them `--files` named. The function rejects when
- * they can't be told. Git lists the project once and each crate is walked once, however many runs are asked about.
+ * none. They are of two kinds. `read` are those the run's gate said it read (see ReceiptRun), each of which git must
+ * list: what is at one was settled when the run was recorded, so a link among them is bound by its own text. The rest are
+ * the unit's own as they are now, so that one added since counts too: the targets themselves, a LemmaScript unit's Lean
+ * files, a Go package's files, and every Rust file of a Verus crate, whichever of them `--files` named. The function
+ * rejects when they can't be told. Git lists the project once and each crate is walked once, however many runs are asked
+ * about.
  */
-export function unboundFilesIn(root: string, signal?: AbortSignal): (backend: string, targets: readonly ReceiptTarget[]) => Promise<string[]> {
-  let listing: Promise<(path: string) => boolean> | undefined;
+export function unboundFilesIn(root: string, signal?: AbortSignal, listed = fingerprintListing(root, signal)): (backend: string, targets: readonly ReceiptTarget[], read?: readonly string[]) => Promise<string[]> {
   const crates = new Map<string, Promise<string[]>>();
-  const listed = () => listing ??= gitOutput(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...outsideState], signal)
-    .then(output => readsFile(root, new Set(completeGitList(output.toString("utf8")).filter(path => !isPlanDocument(path)))));
-  const isRead = async (path: string, reads: (path: string) => boolean) => {
-    if (!reads(path)) return false;
-    const opened = await openBelow(root, join(root, path)).catch(() => undefined);
-    if (opened?.kind === "file") await opened.handle.close();
-    return opened?.kind === "file";
-  };
-  return async (backend, targets) => {
+  return async (backend, targets, read = []) => {
     const reads = await listed();
     const named = targets.filter(target => !target.folder).map(target => target.path);
     const files = new Set(named);
-    const unread = new Set<string>();
+    const unread = new Set(read.filter(path => !reads(path)));
     if (backend === "gobra") for (const file of (await goInputs(named, root)).dependencies) files.add(pathFrom(root, file));
     if (backend === "lemmascript" || backend === "verus") {
       const project = await containedFolder(root);
@@ -350,7 +363,7 @@ export function unboundFilesIn(root: string, signal?: AbortSignal): (backend: st
       }
     }
     const checked = [...files];
-    const bound = await eachAtMost(checked, hashingAtOnce, path => isRead(path, reads));
+    const bound = await eachAtMost(checked, hashingAtOnce, path => readsAsFile(root, path, reads));
     checked.forEach((path, at) => void (bound[at] || unread.add(path)));
     return [...unread].sort();
   };
@@ -370,9 +383,10 @@ export function unboundReason(files: readonly string[]): { why: string; fix: str
  * Records that `backend`'s `tool` exited with `exitCode` on the project's files as they are now, given `targets` to
  * check, when the project keeps a progress record: the run replaces the last one given the same targets, and the runs
  * of other targets stay. For a proof, `before` is the fingerprint when the tool started ("" if unreadable). Only a
- * stable run can show a current proof. Returns whether the receipt was written and, when given, the fingerprint held.
+ * stable run can show a current proof, and only with `read`, the files filesToBind gives of those the run read. Returns
+ * whether the receipt was written and, when given, the fingerprint held.
  */
-export async function issueReceipt(root: string, backend: string, tool: string, exitCode: number, targets: readonly ReceiptTarget[] = [], signal?: AbortSignal, before?: string): Promise<boolean> {
+export async function issueReceipt(root: string, backend: string, tool: string, exitCode: number, targets: readonly ReceiptTarget[] = [], signal?: AbortSignal, before?: string, read?: readonly string[]): Promise<boolean> {
   // An exit status is a whole number, as the proved rules below read it: anything else is no run to record.
   const at = new Date().toISOString();
   if (!Number.isSafeInteger(exitCode) || !await keepsProgress(root)) return false;
@@ -383,6 +397,7 @@ export async function issueReceipt(root: string, backend: string, tool: string, 
   const stable = before === undefined || currentProof(exitCode, before, now);
   const worktree = recordedWorktree(exitCode, stable ? now : "") || undefined;
   const run: ReceiptRun = { exitCode, worktree, targets: [...targets], at };
+  if (read !== undefined && exitCode === 0) run.read = [...read];
   const key = targetsKey(run.targets);
   const written = await writeState(root, receiptName(backend, tool), text => {
     const earlier = parseReceipt(text, backend, tool)?.runs ?? [];
@@ -393,6 +408,8 @@ export async function issueReceipt(root: string, backend: string, tool: string, 
   });
   return written && stable;
 }
+
+const isPaths = (value: unknown): value is string[] => Array.isArray(value) && value.every(entry => typeof entry === "string");
 
 const isTarget = (value: unknown): value is ReceiptTarget =>
   typeof value === "object" && value !== null && typeof (value as ReceiptTarget).path === "string" && typeof (value as ReceiptTarget).folder === "boolean";
@@ -406,7 +423,8 @@ function runOf(value: unknown): ReceiptRun | undefined {
   if (run.worktree !== undefined && run.worktree !== null && typeof run.worktree !== "string") return undefined;
   const targets = run.targets ?? [];
   if (!Array.isArray(targets) || !targets.every(isTarget)) return undefined;
-  return { exitCode: run.exitCode, worktree: typeof run.worktree === "string" ? run.worktree : undefined, targets: targets.map(({ path, folder }) => ({ path, folder })), at: run.at };
+  if (run.read !== undefined && !isPaths(run.read)) return undefined;
+  return { exitCode: run.exitCode, worktree: typeof run.worktree === "string" ? run.worktree : undefined, targets: targets.map(({ path, folder }) => ({ path, folder })), at: run.at, ...run.read === undefined ? {} : { read: run.read } };
 }
 
 /**
