@@ -168,12 +168,16 @@ export interface BackendGate {
 }
 
 /**
- * What a gate judged: its text and exit code, and `after`, what to print once its run is recorded (its receipt left), such
- * as a report of what it read, which never changes its verdict, its exit code or what it recorded.
+ * What a gate judged: its text and exit code; `read`, how to tell the files it and its tools read, by their full paths,
+ * those of its toolchain among them, for the receipt of a run that passed in the project at `root`: it rejects when they
+ * can't be told, and a proof gate that has none leaves no receipt that shows a proof; and `after`, what to print once its
+ * run is recorded (its receipt left), such as a report of what it read. Neither ever changes its verdict or its exit code,
+ * and `after` never what it recorded.
  */
 export interface GateResult {
   text: string;
   exitCode: number;
+  read?: (root: string, signal: AbortSignal) => Promise<readonly string[]>;
   after?: (signal: AbortSignal) => Promise<string>;
 }
 

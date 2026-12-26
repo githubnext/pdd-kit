@@ -87,9 +87,10 @@ function sameText(a: string, b: string): boolean {
  * Runs the gate `args` name, Lean's audit running `auditProgram`, PddKitAudit.lean, which an `--audit` must name, and
  * gives back what to print and the exit code, and for LemmaScript a line for each of Lean's programs that ran, saying
  * whether it ran natively or through Lean's interpreter (helpers.ts), which isn't part of the account, and Lean's audit of
- * each file the gate audited (`audits`, by the file as the gate read it), which isn't either.
+ * each file the gate audited (`audits`, by the file as the gate read it), which isn't either; and for Pulse for C the files
+ * its tools opened (`read`), for a receipt of the run.
  */
-export async function trustGate(args: readonly string[], auditProgram: string, signal?: AbortSignal): Promise<{ text: string; exitCode: number; notes?: string[]; audits?: Map<string, GateAudit> }> {
+export async function trustGate(args: readonly string[], auditProgram: string, signal?: AbortSignal): Promise<{ text: string; exitCode: number; notes?: string[]; audits?: Map<string, GateAudit>; read?: string[] }> {
   const [backend, ...rest] = args;
   // Help is a call of its own: alone, or right after the backend. A gate's 0 means it checked, so a help word anywhere
   // else, an option's value or a file, makes the call a mistake rather than a pass.
@@ -165,7 +166,7 @@ export async function trustGate(args: readonly string[], auditProgram: string, s
     if (runs.some(run => !run.files.length)) return refused(backend, `--run ${runs.find(run => !run.files.length)!.out} needs the .c files PAL translates in that run.`);
     const owned = new Set(runs.flatMap(run => run.files.map(file => resolve(file))));
     const result = await palTrust({ runs: runs satisfies PalRun[], root: top, ...whole ? {} : { owned: (path: string) => owned.has(path) } });
-    return { text: result.text, exitCode: result.ok ? 0 : 1 };
+    return { text: result.text, exitCode: result.ok ? 0 : 1, read: result.read };
   }
   if (backend === "pulse-csharp") {
     const option = (name: string) => {

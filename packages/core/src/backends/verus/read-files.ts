@@ -1,0 +1,158 @@
+/**
+ * The files rustc read in the Verus account's own builds, from the dependency file each build leaves, for the receipt of
+ * an account that passed. The account cleans a package before each build of it, so what a build left is read as soon as
+ * it ends (watchBuilds), and told apart once the account has passed (verusReads).
+ */
+import { existsSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+
+import { leavesFolder } from "../../leaves-folder.ts";
+import { readRustDepInfo } from "../../readers/rust-dep-info.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
+import { realPathAsStored } from "../../workflows/lib/repository-paths.ts";
+import { containedFolder, type ContainedWrites } from "../contained-writes.ts";
+import { buildFolders, type CargoMetadata, type RunCommand } from "./account.ts";
+
+/** A dependency file a build left or used: the files it names, as written, when it was written, whether by rustc, and whether by this build. */
+type DependencyFile = { files: string[]; written: number; rustc: boolean; fresh: boolean };
+
+/** One of the account's builds: whether it verified, the folders it ran in and built in, and the dependency files there once it ended, or why they can't be read. */
+type Build = { verified: boolean; cwd: string; target: string; left: DependencyFile[]; problem?: string };
+
+const inside = (path: string, folder: string) => !leavesFolder(relative(folder, path));
+
+/** Every file under `folder` that `keep` takes, by its name, but in a folder `skip` names, read through `held`'s handles. */
+async function filesUnder(held: ContainedWrites, folder: string, skip: (name: string) => boolean, keep: (name: string) => boolean = () => true): Promise<string[]> {
+  const found: string[] = [];
+  for (const { name, kind } of await held.list(folder) ?? []) {
+    const path = join(folder, name);
+    if (kind === "folder") found.push(...skip(name) ? [] : await filesUnder(held, path, skip, keep));
+    else if (keep(name)) found.push(path);
+  }
+  return found;
+}
+
+/** `work` on the folder at `path`, held while it runs by a handle to the folder above it, since a handle lists only what is below its own. */
+async function holding<T>(path: string, work: (held: ContainedWrites) => Promise<T>): Promise<T> {
+  const held = await containedFolder(dirname(path));
+  try {
+    return await work(held);
+  } finally {
+    held.close();
+  }
+}
+
+/** Each dependency file in the target folder `target`, with when it was written: rustc's, beside each crate's output, and Cargo's own, of a whole target. */
+const dependencyFiles = async (held: ContainedWrites, target: string) => new Map(
+  (await filesUnder(held, target, name => name === "incremental" || name === ".fingerprint", name => name.endsWith(".d"))).map(path => [path, statSync(path).mtimeMs]));
+
+/** `run`, and what each build it ran left. It changes no command and no result, and a dependency file it can't read stops nothing but the receipt. */
+export function watchBuilds(run: RunCommand): { run: RunCommand; builds: readonly Build[] } {
+  const builds: Build[] = [];
+  const known = new Map<string, { written: number; files: string[] }>();
+  const filesOf = async (held: ContainedWrites, path: string, written: number) => {
+    const last = known.get(path);
+    if (last?.written === written) return last.files;
+    const text = (await held.read(path))?.text;
+    if (text === undefined) throw new Error(`the dependency file ${printedPath(path)} is gone`);
+    const files = readRustDepInfo(text);
+    known.set(path, { written, files });
+    return files;
+  };
+  return {
+    builds,
+    run: async (argv, options) => {
+      const at = argv.indexOf("--target-dir");
+      const target = at > 0 && argv[0] === "cargo" && argv[1] !== "clean" ? argv[at + 1] : undefined;
+      if (target === undefined) return await run(argv, options);
+      const before = await attempt(async () => existsSync(target) ? await holding(target, held => dependencyFiles(held, target)) : new Map<string, number>());
+      const result = await run(argv, options);
+      const left = await attempt(async () => existsSync(target) ? await holding(target, async held => {
+        const files: DependencyFile[] = [];
+        for (const [path, written] of await dependencyFiles(held, target)) {
+          files.push({ files: await filesOf(held, path, written), written, rustc: ["deps", "out"].includes(basename(dirname(path))), fresh: !("problem" in before) && before.value.get(path) !== written });
+        }
+        return files;
+      }) : []);
+      const problem = "problem" in before ? before.problem : "problem" in left ? left.problem : undefined;
+      builds.push({ verified: argv[1] === "verus" && result.exit_code === 0, cwd: options.cwd, target, left: "value" in left ? left.value : [], ...problem === undefined ? {} : { problem } });
+      return result;
+    },
+  };
+}
+
+/** What `work` gives, or why it failed: reading what a build left never fails the account. */
+async function attempt<T>(work: () => Promise<T>): Promise<{ value: T } | { problem: string }> {
+  try {
+    return { value: await work() };
+  } catch (error) {
+    return { problem: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** The folder of the account's copy of the build that `cwd` is in (account.ts's copyBuild), or undefined when it is in none. */
+function copyRoot(cwd: string): string | undefined {
+  for (let dir = cwd; dirname(dir) !== dir; dir = dirname(dir)) if (basename(dir).startsWith("pdd-kit-verus-copy-")) return dir;
+  return undefined;
+}
+
+/** The packages that are folders, never a registry's or a repository's, which the build of the crate at `crate` can hold: its own and each it depends on, however deep. */
+function pathPackages(crate: string, metadata: CargoMetadata) {
+  const members = metadata.packages.filter(entry => entry.id === undefined || (metadata.workspace_members ?? []).includes(entry.id));
+  const own = members.filter(entry => entry.manifest_path !== undefined && realPathAsStored(dirname(entry.manifest_path)) === crate);
+  const nodes = new Map((metadata.resolve?.nodes ?? []).map(node => [node.id, (node.deps ?? []).map(dep => dep.pkg)]));
+  const reached = new Set<string | undefined>();
+  const queue = (own.length > 0 ? own : members).map(entry => entry.id);
+  while (queue.length > 0) {
+    const id = queue.pop();
+    if (reached.has(id)) continue;
+    reached.add(id);
+    if (id !== undefined) queue.push(...nodes.get(id) ?? []);
+  }
+  return metadata.packages.filter(entry => entry.source == null && reached.has(entry.id));
+}
+
+/**
+ * The files the account's `builds` of the crate at `opened` read: each that rustc names, a file read in a copy of the
+ * build by its place in the project; what a build script told Cargo it depends on; the manifest of each package that is
+ * a folder, as `metadata`, cargo's metadata of the build graph, lists them; and the lockfile and settings Cargo and
+ * rustup read in the project at `root`. The target folder also holds what earlier builds left, of this checkout's other
+ * crates too, so a dependency file no build here wrote counts only when it is of a package of the graph as it is now, and
+ * as Cargo would use it: Cargo compiles a crate again when a file of it is gone or newer than its last build.
+ */
+export async function verusReads(builds: readonly Build[], opened: string, metadata: CargoMetadata, root: string): Promise<string[]> {
+  const crate = realPathAsStored(opened);
+  const workspace = metadata.workspace_root ?? crate;
+  const { base } = buildFolders(crate, metadata);
+  const packages = pathPackages(crate, metadata);
+  const roots = new Set(packages.flatMap(entry => entry.targets ?? []).flatMap(entry => entry.src_path ?? []));
+  const read = new Set<string>();
+  for (const { verified, cwd, target, left, problem } of builds) {
+    const copy = copyRoot(cwd);
+    // A crate of the account's own, such as one that asks which vstd a new crate gets.
+    if (copy === undefined && !inside(cwd, base)) continue;
+    if (problem !== undefined) throw new Error(`the files the crate is compiled from can't be told: ${problem}`);
+    if (verified && !left.some(file => file.fresh && file.rustc)) throw new Error("rustc left no dependency file of a build Verus verified, so the files the crate is compiled from can't be told");
+    // rustc names a workspace's own files from its root, where Cargo runs it, and any other by its full path.
+    const placed = (file: string) => !isAbsolute(file) ? `${workspace}${sep}${file}` : copy !== undefined && file.startsWith(`${copy}${sep}`) ? `${base}${file.slice(copy.length)}` : file;
+    for (const { files, written, rustc, fresh } of left) {
+      const paths = files.map(placed);
+      const used = () => copy === undefined && rustc && paths.some(path => roots.has(path))
+        && paths.every(path => (statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? Infinity) <= written);
+      if (fresh || used()) for (const path of paths) if (!inside(path, target)) read.add(path);
+    }
+  }
+  if (read.size === 0) throw new Error("rustc left no dependency file, so the files the crate is compiled from can't be told");
+  const files: string[] = [];
+  for (const path of read) {
+    // A build script may watch a folder, which stands for every file in it.
+    if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) files.push(path);
+    else files.push(...await holding(path, held => filesUnder(held, path, name => [".git", "target", "node_modules"].includes(name))));
+  }
+  const settings = [join(workspace, "Cargo.toml"), join(workspace, "Cargo.lock"), ...packages.flatMap(entry => entry.manifest_path ?? [])];
+  for (let dir: string = crate; inside(dir, realPathAsStored(root)); dir = dirname(dir)) {
+    settings.push(...["config.toml", "config"].map(name => join(dir, ".cargo", name)), ...["rust-toolchain.toml", "rust-toolchain"].map(name => join(dir, name)));
+    if (dirname(dir) === dir) break;
+  }
+  return [...files, ...settings.filter(path => existsSync(path))];
+}

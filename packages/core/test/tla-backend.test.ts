@@ -3,7 +3,7 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -526,6 +526,15 @@ test("real TLC: pdd-kit tool tla tlc exits 0 only on a pass, and 1 on a violated
     const pass = await tlc("pass.cfg");
     assert.equal(pass.code, 0, pass.text);
     assert.match(pass.text, /^PASS: /);
+    // For its receipt, the run's files are those TLC parsed, none of its jar's, whatever the caller's locale.
+    await mkdir(join(dir, "\u00e9"));
+    await writeFile(join(dir, "\u00e9", "Base.tla"), "---- MODULE Base ----\nEXTENDS Naturals\nLimit == 1\n====\n");
+    await writeFile(join(dir, "\u00e9", "Main.tla"), "---- MODULE Main ----\nEXTENDS Base\nVARIABLE x\nInit == x = 0\nNext == x < Limit /\\ x' = x + 1\nSmall == x <= Limit\n====\n");
+    await writeFile(join(dir, "\u00e9", "Main.cfg"), "INIT Init\nNEXT Next\nINVARIANT Small\nCHECK_DEADLOCK FALSE\n");
+    const main = join(await realpath(dir), "\u00e9", "Main.tla");
+    const run = await tlaTools.tlc.run([main], signal());
+    assert.equal(run.exitCode, 0, run.text);
+    assert.deepEqual([...new Set(await run.read!(dir, signal()))].sort(), ["Base.tla", "Main.cfg", "Main.tla"].map(name => join(dirname(main), name)));
     const violated = await tlc("violated.cfg");
     assert.equal(violated.code, 1, violated.text);
     assert.match(violated.text, /^COUNTEREXAMPLE: invariant Small is violated/);

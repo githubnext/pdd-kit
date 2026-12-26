@@ -563,7 +563,7 @@ const declarationsAt = (readings: readonly Reading[], origin: ModuleOrigin, name
 type FuncModule = { run: number; module: string; origin: ModuleOrigin; kind: "external" | "pure" | "defined"; contract: Contract | undefined; clean: boolean; proved: boolean };
 
 /** The trust account of PAL's runs, as lines ending with the verdict, and whether it holds. */
-export async function palTrust(options: PalTrustOptions): Promise<{ text: string; ok: boolean }> {
+export async function palTrust(options: PalTrustOptions): Promise<{ text: string; ok: boolean; read: string[] }> {
   const root = resolve(options.root);
   const show = (path: string) => shownPath(root, path);
   const lines: string[] = [];
@@ -1044,5 +1044,9 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
   for (const line of trust.lines) lines.push(/^(?:MISSING|STRAY) /.test(line) ? ledger.refusal(line) : line);
   const verdict = ledger.verdict();
   lines.push(...verdict.lines);
-  return { text: lines.join("\n"), ok: verdict.justified };
+  // What the account rests on beside PAL's and F*'s output: every file either preprocessor opened for a run's C files,
+  // and each compilation database that names how the build compiles a file.
+  const commands = await Promise.all(databases.values());
+  const opened = [...readings.flat().flatMap(({ opened }) => [...opened.pal, ...opened.build]), ...commands.flatMap(command => typeof command === "object" ? [command.database] : [])];
+  return { text: lines.join("\n"), ok: verdict.justified, read: [...new Set(opened)] };
 }

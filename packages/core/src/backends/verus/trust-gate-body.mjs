@@ -13585,7 +13585,7 @@ async function checkTrust(args, release) {
     process.stdout.write(`${account.lines.join("\n")}\n`);
     return account.matches ? 0 : 1;
 }
-return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, accountTargetsHome, accountTargetsMark, systemToolTimeoutMs, boundedRun, windowsToolPath, cutShort, logDrift, specModuleName, specModulePaths, forgetBinary, itemMarkPlaces, langTraits, refutedItems, judgeRefute, refuteTargets, refuteRuns, refuteNameProblem, spotsIn, rustToolchainReady, archivedRust, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
+return { cargoMetadata, cargoPackages, accountTarget, accountTargetProblem, accountFolders, accountTargetsHome, accountTargetsMark, systemToolTimeoutMs, boundedRun, windowsToolPath, cutShort, logDrift, buildFolders, specModuleName, specModulePaths, forgetBinary, itemMarkPlaces, langTraits, refutedItems, judgeRefute, refuteTargets, refuteRuns, refuteNameProblem, spotsIn, rustToolchainReady, archivedRust, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
 })();
 
 const verusGateModule = module_backends_verus_account;

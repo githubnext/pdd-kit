@@ -81,14 +81,14 @@ export type CargoPackage = { id?: string; name: string; version?: string; source
  * build graph and, for each, the dependencies it names (each by the name its code uses, a rename included, with the
  * kinds it is one of: null for a normal one).
  */
-type CargoMetadata = {
+export type CargoMetadata = {
   packages: CargoPackage[];
   workspace_members?: string[];
   workspace_root?: string;
   resolve?: { nodes: { id: string; deps?: { name: string; pkg: string; dep_kinds?: { kind?: string | null }[] }[] }[] } | null;
 };
 
-async function cargoMetadata(crate: string, run: RunCommand, graph: boolean): Promise<{ error: string } | { error?: undefined; metadata: CargoMetadata }> {
+export async function cargoMetadata(crate: string, run: RunCommand, graph: boolean): Promise<{ error: string } | { error?: undefined; metadata: CargoMetadata }> {
   const result = await run(["cargo", "metadata", ...graph ? [] : ["--no-deps"], "--format-version", "1"], { cwd: crate, timeoutMs: quickTimeoutMs });
   if (result.exit_code !== 0) {
     const said = printedTail(lastChars(`${result.stderr}${result.error === undefined || result.stderr.includes(result.error) ? "" : result.error}`.trim(), 600));
@@ -999,7 +999,7 @@ function realPath(path: string): string {
  */
 type BuildFolders = { base: string; folders: string[]; packages: string[] };
 
-function buildFolders(crate: string, metadata: CargoMetadata, project = projectRootOf(crate)): BuildFolders {
+export function buildFolders(crate: string, metadata: CargoMetadata, project = projectRootOf(crate)): BuildFolders {
   const packages = [...new Set([realPath(crate), ...metadata.packages.flatMap(entry => entry.source == null && entry.manifest_path !== undefined ? [realPath(dirname(entry.manifest_path))] : [])])];
   const all = [...new Set([realPath(project), ...metadata.workspace_root === undefined ? [] : [realPath(metadata.workspace_root)], ...packages])].sort((a, b) => a.length - b.length);
   const folders = all.filter((folder, index) => !all.slice(0, index).some(outer => folder === outer || folder.startsWith(`${outer}${sep}`)));

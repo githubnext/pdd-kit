@@ -206,7 +206,8 @@ const trustHelp: ToolHelp = {
   expectedOutput: `assumptions: 0\n${justifiedLine}`,
 };
 
-const trust = trustTool("pulse-c", trustHelp);
+/** The gate itself hands back every file PAL's and the build's preprocessors opened, the C files and spec headers among them. */
+const trust = trustTool("pulse-c", trustHelp, async () => []);
 
 /** Optional commands for the pulse-c backend: each prints what it finds, never a verdict, except trust and trust-gate, the prove command's gate and the writer of CI's. */
 export const pulseCTools = { survey: surveyTool, report, toolchain, trust, "trust-gate": trustGateTool("pulse-c") } satisfies Record<string, BackendTool | BackendGate>;

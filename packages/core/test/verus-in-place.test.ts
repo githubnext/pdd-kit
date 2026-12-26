@@ -2,7 +2,7 @@ import { setVariables, temporary, withVariables } from "./support/hermetic.ts";
 import { personalHomes } from "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { chmod, cp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync, realpathSync } from "node:fs";
 import { delimiter, dirname, join, parse, relative, sep } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -25,6 +25,8 @@ import { runProcess } from "../src/workflows/lib/processes.ts";
 import { fakeVerus } from "./support/fake-verus.ts";
 import { writeStandIn } from "./support/stand-in.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
+import { verusTools } from "../src/backends/verus/tools.ts";
+import { filesToBind } from "../src/progress/read-files.ts";
 import { assertLinearTime } from "./support/linear-time.ts";
 import { ownTargetDir } from "./support/cargo-target.ts";
 import { implTable, tableMacros, tablePreamble } from "./support/verus-impl-table.ts";
@@ -1857,6 +1859,36 @@ test("real Verus: a crate whose files open with doc comments for themselves (`//
     t.after(() => { process.env.PATH = saved; });
     const account = await trustAccount(await realProbe(t, "inner_doc_comments"), undefined, spawnCommand, verusRelease);
     assert.equal(account.lines.at(-1), justifiedLine, account.lines.join("\n"));
+});
+
+test("real Verus: a passing account's files, for its receipt, are the ones rustc read: a #[path] and an include! file outside the crate, a module folder with a Cargo.toml, a linked folder, and a path dependency, of this crate and no other", { skip: realVerus || needsNativeAddon, timeout: 1_800_000 }, async t => {
+    await ownTargetDir(t, "verus-files-read");
+    const saved = process.env.PATH;
+    process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
+    t.after(() => { process.env.PATH = saved; });
+    const crate = await realpath(await realProbe(t, "inner_doc_comments"));
+    const write = async (path: string, text: string) => {
+        await mkdir(dirname(join(crate, path)), { recursive: true });
+        await writeFile(join(crate, path), text);
+    };
+    const manifest = (name: string) => `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n\n[workspace]\n`;
+    await write("helper/Cargo.toml", manifest("helper"));
+    await write("helper/src/lib.rs", "pub fn help() {}\n");
+    await write("other/Cargo.toml", manifest("other"));
+    await write("other/src/lib.rs", "pub fn other() {}\n");
+    await write(".made/part.rs", "pub fn part() {}\n");
+    await write("shared/linked.rs", "pub fn linked() {}\n");
+    await write("src/mods/mod.rs", "pub fn inside() {}\n");
+    await write("src/mods/Cargo.toml", "");
+    await symlink(join("..", "shared"), join(crate, "src", "away"), "dir");
+    await writeFile(join(crate, "Cargo.toml"), (await readFile(join(crate, "Cargo.toml"), "utf8")).replace("[dependencies]\n", `[dependencies]\nhelper = { path = "helper" }\n`));
+    await writeFile(join(crate, "src", "lib.rs"), `${await readFile(join(crate, "src", "lib.rs"), "utf8")}\ninclude!("../.made/part.rs");\n#[path = "away/linked.rs"] pub mod linked;\npub mod mods;\n`);
+    const result = await verusTools.trust.run(["--crate", crate], new AbortController().signal);
+    assert.equal(result.exitCode, 0, result.text);
+    const { files, outside } = filesToBind(crate, await result.read!(crate, new AbortController().signal));
+    assert.deepEqual(outside, []);
+    for (const file of [".made/part.rs", "Cargo.lock", "Cargo.toml", "helper/Cargo.toml", "helper/src/lib.rs", "shared/linked.rs", "src/away", "src/lib.rs", "src/mods/mod.rs"]) assert.ok(files.includes(file), `${file}: ${files.join(" ")}`);
+    assert.deepEqual(files.filter(file => file.startsWith("other/")), [], "a crate it doesn't depend on");
 });
 
 test("real Verus: a crate with a non-ASCII function name and a non-ASCII char literal passes the account, since the copy with ASCII stand-ins renames the name and keeps the literal", { skip: realVerus, timeout: 1_800_000 }, async t => {

@@ -63,7 +63,7 @@ const tlc: BackendGate = {
     const text = [describeTlcOutcome(outcome), "", `$ ${run.command}`, `exit ${run.exitCode ?? "by signal"}`, printedTail(tail(run.output, 20_000))].join("\n");
     // Its verdict, as the backend's check and prove commands take TLC's: only a pass is 0, and a spec or configuration
     // TLC couldn't read (its exit 150 or 151) checked nothing.
-    return { text, exitCode: outcome.kind === "pass" ? 0 : run.exitCode === 150 || run.exitCode === 151 ? 125 : 1 };
+    return { text, exitCode: outcome.kind === "pass" ? 0 : run.exitCode === 150 || run.exitCode === 151 ? 125 : 1, read: async () => (await import("./read-files.ts")).modulesRead(run, path, configPath) };
   },
 };
 
