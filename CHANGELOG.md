@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.0.20] - 2026-12-26
+
+TLA+ checks no longer pass a model when TLC checked nothing, or when it warned that it could miss a violation.
+
+- **Liveness under a constraint.** A false liveness property could pass when the configuration has a `CONSTRAINT` or `ACTION_CONSTRAINT`. TLC warns about this, and `pdd-kit tool tla tlc`, prove and CI now report the run as `UNCHECKED`. A safety property under a constraint still passes. ([#809](https://github.com/githubnext/pdd-kit/issues/809), [#810](https://github.com/githubnext/pdd-kit/pull/810))
+- **Models with no state.** A model whose initial predicate contradicts itself passed, though TLC explored nothing. It is now `UNCHECKED`. A module that checks only its `ASSUME`s still passes. ([#807](https://github.com/githubnext/pdd-kit/pull/807))
+- **Breaking change:** a TLA+ model that passed before can now be `UNCHECKED`. For liveness, remove the constraint and bound the counter in the action's guard. For a model with no state, fix its initial predicate or its constants. Then run `pdd-ship` again to update the TLA+ step in your CI.
+- **Verus: two impls in one place.** A dependency's macro could make `pdd-kit tool verus trust` take an impl that Verus never checked for one that it did. The check now compares what the impls are, not only where they are. It also no longer reports a binary's verified impls when the binary shares its library's name. Run `pdd-kit tool verus trust-gate` to update the gate your CI runs. ([#814](https://github.com/githubnext/pdd-kit/issues/814), [#816](https://github.com/githubnext/pdd-kit/pull/816))
+
+Thanks to [@kanaiyathacker1980](https://github.com/kanaiyathacker1980) for finding both TLA+ problems, and for fixing one of them in [#807](https://github.com/githubnext/pdd-kit/pull/807).
+
 ## [0.0.19] - 2026-12-26
 
 The trust checks for Verus and LemmaScript, and the progress record, now catch cases where a proof could count for more than it showed.
