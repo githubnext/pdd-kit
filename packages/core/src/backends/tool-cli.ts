@@ -17,7 +17,7 @@ import { repositoryRoot } from "../plans/plan-tests.ts";
 import { environmentShells, formatSessionEnvironment, sessionEnvironment, type EnvironmentShell } from "../session.ts";
 import { runProgress, progressSummary } from "../progress/progress-cli.ts";
 import { isPlanKey, keepsProgress, progressRoot } from "../progress/progress-record.ts";
-import { crateBoundary, gobraInFingerprint, inFingerprint, issueReceipt, receiptTools, worktreeState, type ReceiptTarget } from "../progress/receipts.ts";
+import { crateBoundary, issueReceipt, receiptTools, unboundFiles, unboundReason, worktreeState, type ReceiptTarget } from "../progress/receipts.ts";
 import { backendGate, covers } from "../progress/step-rules.ts";
 import { trustGateFolderOf } from "./trust-kit/file.ts";
 import { recordGateSteps, type GateRun } from "../progress/record-steps.ts";
@@ -168,12 +168,22 @@ export function checkedTargets(backend: string, tool: string, args: readonly str
     }
     return targets;
   }
-  const sources = operands(args, help);
-  if (backend === "pulse-c") sources.push(...args.filter((_, index) => args[index - 1] === "--spec"));
-  return sources.flatMap(word => {
+  return sourceWords(backend, args, help).flatMap(word => {
     const path = fromTop(word);
     return path === undefined || path === "." ? [] : [{ path, folder: false }];
   });
+}
+
+/** The source files a trust gate that takes files is given, as the call names them. */
+function sourceWords(backend: string, args: readonly string[], help: ToolHelp): string[] {
+  return [...operands(args, help), ...backend === "pulse-c" ? args.filter((_, index) => args[index - 1] === "--spec") : []];
+}
+
+/** The source files a run was given that aren't in the project at `root`, which none of its receipt's targets names. */
+function filesOutside(backend: string, tool: string, args: readonly string[], help: ToolHelp, cwd: string, root: string): string[] {
+  if (tool === "tlc" || backend === "verus") return [];
+  const fromTop = projectPaths(root, cwd);
+  return sourceWords(backend, args, help).filter(word => fromTop(word) === undefined);
 }
 
 /** The exact spec and configuration read by tla tlc, from the project top, or no unambiguous pair in the project. */
@@ -190,14 +200,11 @@ function tlcReads(args: readonly string[], fromTop: (word: string) => string | u
 }
 
 /**
- * The targets a gate run's receipt binds: {@link checkedTargets}, each file among them only when the files' fingerprint
- * reads it ({@link inFingerprint}), and a TLC run's model only when the fingerprint reads both the spec and the
- * configuration TLC read, so a passing receipt goes stale whenever what was checked changes.
+ * The targets a gate run's receipt names: {@link checkedTargets}, or none for a Verus crate the call names twice or
+ * reaches through a link inside the project, or whose `--files` are another crate's.
  */
-export async function receiptTargets(backend: string, tool: string, args: readonly string[], help: ToolHelp, cwd: string, root: string, signal?: AbortSignal): Promise<ReceiptTarget[]> {
+export async function receiptTargets(backend: string, tool: string, args: readonly string[], help: ToolHelp, cwd: string, root: string): Promise<ReceiptTarget[]> {
   const targets = checkedTargets(backend, tool, args, help, cwd, root);
-  if (tool === "tlc") return await inFingerprint(root, targets.map(target => target.path), signal) ? targets : [];
-  if (backend === "gobra" && tool === "trust") return await gobraInFingerprint(root, targets, signal) ? targets : [];
   if (backend === "verus") {
     const at = args.indexOf("--crate");
     if (at !== args.lastIndexOf("--crate")) return [];
@@ -212,22 +219,28 @@ export async function receiptTargets(backend: string, tool: string, args: readon
       }
     }
   }
-  const kept = await Promise.all(targets.map(async target => target.folder || await inFingerprint(root, [target.path], signal)));
-  return targets.filter((_, at) => kept[at]);
+  return targets;
 }
 
 /**
  * Leaves a receipt of a gate tool's run, given `args` to check, in the project's progress record, warning when it can't:
- * the run stands, but the record can't count it, and when the project is on a Windows drive under WSL, that is the
+ * the run stands, but the record can't count it. A passing run is recorded only when the files' fingerprint reads every
+ * file of its unit ({@link unboundFiles}), so the receipt goes stale whenever what was checked changes; a failed one
+ * replaces an earlier pass whatever git reads. When the project is on a Windows drive under WSL, that is the
  * likely cause, unless `onDriveWarned` says the run's own warning already explained it.
  */
 async function leaveReceipt(root: string, backend: string, tool: string, exitCode: number, io: Io, signal: AbortSignal, check?: { args: readonly string[]; help: ToolHelp; before: string }, onDriveWarned = false): Promise<boolean> {
   try {
-    const targets = check === undefined ? []
-      : backend === "gobra" && tool === "trust" && exitCode !== 0
-        ? checkedTargets(backend, tool, check.args, check.help, process.cwd(), root)
-        : await receiptTargets(backend, tool, check.args, check.help, process.cwd(), root, signal);
+    const targets = check === undefined ? [] : await receiptTargets(backend, tool, check.args, check.help, process.cwd(), root);
     if (check !== undefined && targets.length === 0) return false;
+    // With no fingerprint to read the unit's files, as outside a git repository, the receipt shows nothing proven anyway.
+    const unbound = check === undefined || check.before === "" || exitCode !== 0 ? []
+      : [...await unboundFiles(root, backend, targets, signal), ...filesOutside(backend, tool, check.args, check.help, process.cwd(), root)];
+    if (unbound.length > 0) {
+      const { why, fix } = unboundReason(unbound);
+      io.err(`pdd-kit didn't record this run for the progress record: ${why}.\n${backend} ${tool} ran, and its output and exit code stand, but the run can't count toward proved. ${fix}.\n`);
+      return false;
+    }
     return await issueReceipt(root, backend, tool, exitCode, targets, signal, check?.before);
   } catch (error) {
     io.err(`pdd-kit couldn't record this run for the progress record: ${error instanceof Error ? error.message : String(error)}\n`);

@@ -11,7 +11,7 @@ import { planFormalLinks, planStatus } from "../plans/plan-shape.ts";
 import { linkedFiles } from "../plans/plan-tests.ts";
 import { planVerdict } from "../plans/plan-verdict-rules.ts";
 import { planFile, readProjectFile, type PlanProgress, type ProgressRecord, type StepClaim } from "./progress-record.ts";
-import { crateBoundary, gobraInFingerprint, inFingerprint, readReceipt, stemOf, worktreeState } from "./receipts.ts";
+import { crateBoundary, inFingerprint, readReceipt, stemOf, unboundFiles, unboundReason, worktreeState } from "./receipts.ts";
 import { allCovered, checkedConfig, currentProof, evidenceNeeded, proofToolOf, receiptProblem, sourceCovers } from "./step-rules.ts";
 
 /** The text of the project's file `path`, read never through a link (see readProjectFile); undefined when it can't be. */
@@ -78,10 +78,13 @@ async function provedRefusal(root: string, plan: PlanProgress | undefined, signa
     const tool = proofToolOf(backend);
     const recorded = (await readReceipt(root, backend, tool))?.runs ?? [];
     const current = recorded.filter(run => Number.isSafeInteger(run.exitCode) && currentProof(run.exitCode, run.worktree ?? "", now));
-    const usable = backend === "gobra"
-      ? (await Promise.all(current.map(async run => await gobraInFingerprint(root, run.targets, signal) ? [run] : []))).flat()
-      : current;
-    return { backend, command: `pdd-kit tool ${backend} ${tool}`, recorded, current: usable };
+    // A run shows its unit proven only while the fingerprint reads every file of it, as when its receipt was written.
+    const unbound = await Promise.all(current.map(run => unboundFiles(root, backend, run.targets, signal).catch((error: unknown) => {
+      if (signal?.aborted) throw error;
+      return undefined;
+    })));
+    const unread = [...new Set(unbound.flatMap(files => files ?? []))].sort();
+    return { backend, command: `pdd-kit tool ${backend} ${tool}`, recorded, current: current.filter((_, at) => unbound[at]?.length === 0), unread };
   }));
   const proved = await provedFiles(root, plan.slug, signal);
   // A run is shown current only on files the fingerprint reads: one git ignores, or a link, could change unseen.
@@ -125,13 +128,17 @@ async function provedRefusal(root: string, plan: PlanProgress | undefined, signa
     checked.push(...covered);
   }
   const complete = allCovered(files, checked) && allCovered(backends, contributing);
-  for (const { command, recorded, current } of runs) {
+  for (const { command, recorded, current, unread } of runs) {
     const passed = recorded.some(run => run.exitCode === 0);
     const exitCode = passed ? 0 : recorded[0]?.exitCode ?? 0;
     if (!Number.isSafeInteger(exitCode)) return `the recorded exit code for ${command} isn't a safe integer`;
     const problem = receiptProblem(recorded.length > 0, exitCode, current.length > 0, complete);
     if (problem === "none") return `no run of ${command} is recorded for this project: run it and finish independent review before recording proved`;
     if (problem === "failed") return `the last run of ${command} failed (exit ${recorded[0]!.exitCode}): fix what it named and run it again`;
+    if (problem === "stale" && unread.length > 0) {
+      const { why, fix } = unboundReason(unread);
+      return `${command} passed, but ${why}: ${fix.charAt(0).toLowerCase()}${fix.slice(1)}`;
+    }
     if (problem === "stale") return `the project's files changed since ${command} last passed: run it again and finish independent review before recording proved`;
     if (problem === "uncovered") {
       if ("refused" in inputs) return inputs.refused;

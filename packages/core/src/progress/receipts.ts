@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { join, posix } from "node:path";
 
 import { goInputs } from "../backends/gobra/unit.ts";
+import { unitInputs } from "../backends/lemmascript/unit.ts";
+import { printedPath } from "../workflows/lib/printed-path.ts";
 import { pathFrom } from "../workflows/lib/repository-paths.ts";
 import { containedFolder } from "../backends/contained-writes.ts";
 import { Writable } from "node:stream";
@@ -9,7 +11,7 @@ import { pipeline } from "node:stream/promises";
 
 import { notOnPath, resolveProgram, spawnProgram } from "../program-launch.ts";
 import { readIndexEntries } from "../readers/git-index.ts";
-import { readNulList } from "../readers/git-list.ts";
+import { completeGitList, readNulList } from "../readers/git-list.ts";
 import { keepsProgress, readProjectFile, stateFolder, writeState } from "./progress-record.ts";
 import { openBelow } from "./project-files.ts";
 import { currentProof, recordedWorktree } from "./step-rules.ts";
@@ -184,16 +186,72 @@ export async function inFingerprint(root: string, paths: readonly string[], sign
   }
 }
 
-export async function gobraInFingerprint(root: string, targets: readonly ReceiptTarget[], signal?: AbortSignal): Promise<boolean> {
-  const named = targets.map(target => target.path);
-  if (!named.length || !await inFingerprint(root, named, signal)) return false;
-  try {
-    const { dependencies } = await goInputs(named, root);
-    return await inFingerprint(root, [...dependencies].map(file => pathFrom(root, file)), signal);
-  } catch (error) {
-    if (signal?.aborted) throw error;
-    return false;
+/** Whether `path`, below the project's `root`, is a link or is reached through one. */
+async function isLinked(root: string, path: string): Promise<boolean> {
+  const opened = await openBelow(root, join(root, path)).catch(() => undefined);
+  if (opened?.kind === "file") await opened.handle.close();
+  return opened === undefined || opened.kind === "link";
+}
+
+/**
+ * The Rust files of the Verus crates at `crates` that git ignores or that are links, from the project's top: Verus's trust
+ * account reads each of them, but for the folders it skips. A package inside a crate is another crate.
+ */
+async function unreadRustFiles(root: string, crates: ReadonlySet<string>, signal?: AbortSignal): Promise<string[]> {
+  const listed = async (...args: string[]) => {
+    const files = completeGitList((await gitOutput(root, ["ls-files", "-z", ...args, "--exclude-standard", "--", "*.rs"], signal)).toString("utf8"))
+      .filter(path => !path.split("/").some(name => ["target", "node_modules", ".lake", ".pdd-kit"].includes(name)));
+    const boundaries = await eachAtMost(files, hashingAtOnce, path => crateBoundary(root, posix.dirname(path)));
+    return files.filter((_, at) => crates.has(boundaries[at]!));
+  };
+  const read = [...new Set(await listed("--cached", "--others"))];
+  const linked = await eachAtMost(read, hashingAtOnce, path => isLinked(root, path));
+  return [...await listed("--others", "--ignored"), ...read.filter((_, at) => linked[at])];
+}
+
+/**
+ * The files of the project at `root` that `backend`'s run on `targets` read, as far as pdd-kit can name them, from the
+ * project's top: the targets themselves, a LemmaScript unit's Lean files, a Go package's files, and the Rust files of a
+ * Verus crate that git doesn't read, whichever of them `--files` named.
+ */
+async function filesRead(root: string, backend: string, targets: readonly ReceiptTarget[], signal?: AbortSignal): Promise<string[]> {
+  const named = targets.filter(target => !target.folder).map(target => target.path);
+  if (backend === "gobra") return [...new Set([...named, ...[...(await goInputs(named, root)).dependencies].map(file => pathFrom(root, file))])];
+  if (backend === "verus") {
+    const crates = new Set(await Promise.all(targets.map(async ({ path, folder }) => folder ? path : await crateBoundary(root, posix.dirname(path)))));
+    return [...new Set([...named, ...await unreadRustFiles(root, crates, signal)])];
   }
+  if (backend !== "lemmascript") return named;
+  const project = await containedFolder(root);
+  try {
+    const inputs = await unitInputs(named.map(path => join(root, path)), async file => (await project.read(file).catch(() => undefined))?.text);
+    const there = await Promise.all(inputs.map(async file => await project.kind(file).catch(() => "other") !== "missing"));
+    return [...new Set([...named, ...inputs.filter((_, at) => there[at]).map(file => pathFrom(root, file))])];
+  } finally {
+    project.close();
+  }
+}
+
+/**
+ * The files `backend`'s run on `targets` read that the files' fingerprint doesn't (see inFingerprint), so that they
+ * could change with no receipt going stale: a passing run is recorded, and shows a file proven, only when there are
+ * none. Rejects when the run's files can't be told.
+ */
+export async function unboundFiles(root: string, backend: string, targets: readonly ReceiptTarget[], signal?: AbortSignal): Promise<string[]> {
+  const files = await filesRead(root, backend, targets, signal);
+  if (await inFingerprint(root, files, signal)) return [];
+  const read = await eachAtMost(files, hashingAtOnce, file => inFingerprint(root, [file], signal));
+  return files.filter((_, at) => !read[at]).sort();
+}
+
+/** Why a passing run doesn't bind `files`, the files unboundFiles gives, at most five of them named, and what to do. */
+export function unboundReason(files: readonly string[]): { why: string; fix: string } {
+  const one = files.length === 1;
+  const shown = `${files.slice(0, 5).map(printedPath).join(", ")}${files.length > 5 ? ` and ${files.length - 5} more` : ""}`;
+  return {
+    why: `git doesn't read ${shown}, ${one ? "a file" : "files"} of the unit, as ${one ? "a file" : "files"} of the project (git ignores ${one ? "it, or it is a link or outside the project" : "them, or they are links or outside the project"}), so a later change to ${one ? "it" : "them"} couldn't be seen`,
+    fix: `Let git track the ${one ? "file" : "files"}, or take ${one ? "it" : "them"} out of the unit, then run the check again`,
+  };
 }
 
 /**
