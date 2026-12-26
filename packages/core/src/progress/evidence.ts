@@ -11,7 +11,7 @@ import { planFormalLinks, planStatus } from "../plans/plan-shape.ts";
 import { linkedFiles } from "../plans/plan-tests.ts";
 import { planVerdict } from "../plans/plan-verdict-rules.ts";
 import { planFile, readProjectFile, type PlanProgress, type ProgressRecord, type StepClaim } from "./progress-record.ts";
-import { crateBoundary, inFingerprint, readReceipt, stemOf, unboundFiles, unboundReason, worktreeState } from "./receipts.ts";
+import { crateBoundary, inFingerprint, readReceipt, stemOf, unboundFilesIn, unboundReason, worktreeState } from "./receipts.ts";
 import { allCovered, checkedConfig, currentProof, evidenceNeeded, proofToolOf, receiptProblem, sourceCovers } from "./step-rules.ts";
 
 /** The text of the project's file `path`, read never through a link (see readProjectFile); undefined when it can't be. */
@@ -74,12 +74,15 @@ async function provedRefusal(root: string, plan: PlanProgress | undefined, signa
   // The files as they are now, recomputed for this claim: a run shows them proved only when it ran on these.
   const now = await worktreeState(root, signal);
   if (now === undefined) return `pdd-kit can't read the project's files through git, so it can't tell that a proof ran on them as they are: proved needs the project in a git repository`;
+  const unboundOf = unboundFilesIn(root, signal);
   const runs = await Promise.all(backends.map(async backend => {
     const tool = proofToolOf(backend);
     const recorded = (await readReceipt(root, backend, tool))?.runs ?? [];
     const current = recorded.filter(run => Number.isSafeInteger(run.exitCode) && currentProof(run.exitCode, run.worktree ?? "", now));
     // A run shows its unit proven only while the fingerprint reads every file of it, as when its receipt was written.
-    const unbound = await Promise.all(current.map(run => unboundFiles(root, backend, run.targets, signal).catch((error: unknown) => {
+    // One that passed without a fingerprint shows nothing, but the files it couldn't bind are the reason to give.
+    const passedUnread = recorded.filter(run => run.exitCode === 0 && run.worktree === undefined && run.targets.length > 0);
+    const unbound = await Promise.all([...current, ...passedUnread].map(run => unboundOf(backend, run.targets).catch((error: unknown) => {
       if (signal?.aborted) throw error;
       return undefined;
     })));

@@ -17,7 +17,7 @@ import { repositoryRoot } from "../plans/plan-tests.ts";
 import { environmentShells, formatSessionEnvironment, sessionEnvironment, type EnvironmentShell } from "../session.ts";
 import { runProgress, progressSummary } from "../progress/progress-cli.ts";
 import { isPlanKey, keepsProgress, progressRoot } from "../progress/progress-record.ts";
-import { crateBoundary, issueReceipt, receiptTools, unboundFiles, unboundReason, worktreeState, type ReceiptTarget } from "../progress/receipts.ts";
+import { crateBoundary, issueReceipt, receiptTools, unboundFilesIn, unboundReason, worktreeState, type ReceiptTarget } from "../progress/receipts.ts";
 import { backendGate, covers } from "../progress/step-rules.ts";
 import { trustGateFolderOf } from "./trust-kit/file.ts";
 import { recordGateSteps, type GateRun } from "../progress/record-steps.ts";
@@ -225,20 +225,23 @@ export async function receiptTargets(backend: string, tool: string, args: readon
 /**
  * Leaves a receipt of a gate tool's run, given `args` to check, in the project's progress record, warning when it can't:
  * the run stands, but the record can't count it. A passing run is recorded only when the files' fingerprint reads every
- * file of its unit ({@link unboundFiles}), so the receipt goes stale whenever what was checked changes; a failed one
+ * file of its unit ({@link unboundFilesIn}), so the receipt goes stale whenever what was checked changes; without that, its receipt
+ * holds no fingerprint and shows nothing proven. A failed run
  * replaces an earlier pass whatever git reads. When the project is on a Windows drive under WSL, that is the
  * likely cause, unless `onDriveWarned` says the run's own warning already explained it.
  */
 async function leaveReceipt(root: string, backend: string, tool: string, exitCode: number, io: Io, signal: AbortSignal, check?: { args: readonly string[]; help: ToolHelp; before: string }, onDriveWarned = false): Promise<boolean> {
   try {
     const targets = check === undefined ? [] : await receiptTargets(backend, tool, check.args, check.help, process.cwd(), root);
-    if (check !== undefined && targets.length === 0) return false;
+    const outside = check === undefined || exitCode !== 0 ? [] : filesOutside(backend, tool, check.args, check.help, process.cwd(), root);
+    if (check !== undefined && targets.length === 0 && outside.length === 0) return false;
     // With no fingerprint to read the unit's files, as outside a git repository, the receipt shows nothing proven anyway.
     const unbound = check === undefined || check.before === "" || exitCode !== 0 ? []
-      : [...await unboundFiles(root, backend, targets, signal), ...filesOutside(backend, tool, check.args, check.help, process.cwd(), root)];
+      : [...targets.length === 0 ? [] : await unboundFilesIn(root, signal)(backend, targets), ...outside];
     if (unbound.length > 0) {
       const { why, fix } = unboundReason(unbound);
       io.err(`pdd-kit didn't record this run for the progress record: ${why}.\n${backend} ${tool} ran, and its output and exit code stand, but the run can't count toward proved. ${fix}.\n`);
+      if (targets.length > 0) await issueReceipt(root, backend, tool, exitCode, targets, signal, "");
       return false;
     }
     return await issueReceipt(root, backend, tool, exitCode, targets, signal, check?.before);

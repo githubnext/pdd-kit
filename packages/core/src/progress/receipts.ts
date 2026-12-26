@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
-import { join, posix } from "node:path";
+import { existsSync } from "node:fs";
+import { stat } from "node:fs/promises";
+import { dirname, join, posix } from "node:path";
 
 import { goInputs } from "../backends/gobra/unit.ts";
 import { unitInputs } from "../backends/lemmascript/unit.ts";
 import { printedPath } from "../workflows/lib/printed-path.ts";
-import { pathFrom } from "../workflows/lib/repository-paths.ts";
-import { containedFolder } from "../backends/contained-writes.ts";
+import { pathFrom, realPathAsStored, repositoryPath } from "../workflows/lib/repository-paths.ts";
+import { containedFolder, type ContainedWrites } from "../backends/contained-writes.ts";
 import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
@@ -186,62 +188,136 @@ export async function inFingerprint(root: string, paths: readonly string[], sign
   }
 }
 
-/** Whether `path`, below the project's `root`, is a link or is reached through one. */
-async function isLinked(root: string, path: string): Promise<boolean> {
-  const opened = await openBelow(root, join(root, path)).catch(() => undefined);
-  if (opened?.kind === "file") await opened.handle.close();
-  return opened === undefined || opened.kind === "link";
-}
+/** The folders in a crate whose Rust files are never its source: what Verus's trust account skips, and pdd-kit's own. */
+const notCrateSource = new Set([".git", "target", "node_modules", ".lake", ".pdd-kit"]);
 
-/**
- * The Rust files of the Verus crates at `crates` that git ignores or that are links, from the project's top: Verus's trust
- * account reads each of them, but for the folders it skips. A package inside a crate is another crate.
- */
-async function unreadRustFiles(root: string, crates: ReadonlySet<string>, signal?: AbortSignal): Promise<string[]> {
-  const listed = async (...args: string[]) => {
-    const files = completeGitList((await gitOutput(root, ["ls-files", "-z", ...args, "--exclude-standard", "--", "*.rs"], signal)).toString("utf8"))
-      .filter(path => !path.split("/").some(name => ["target", "node_modules", ".lake", ".pdd-kit"].includes(name)));
-    const boundaries = await eachAtMost(files, hashingAtOnce, path => crateBoundary(root, posix.dirname(path)));
-    return files.filter((_, at) => crates.has(boundaries[at]!));
-  };
-  const read = [...new Set(await listed("--cached", "--others"))];
-  const linked = await eachAtMost(read, hashingAtOnce, path => isLinked(root, path));
-  return [...await listed("--others", "--ignored"), ...read.filter((_, at) => linked[at])];
-}
+/** Whether `names`, what a folder holds, are those of a build folder Cargo made, wherever a project's settings put it. */
+const isCargoBuild = (names: ReadonlySet<string>) => names.has("CACHEDIR.TAG") && names.has(".rustc_info.json");
 
-/**
- * The files of the project at `root` that `backend`'s run on `targets` read, as far as pdd-kit can name them, from the
- * project's top: the targets themselves, a LemmaScript unit's Lean files, a Go package's files, and the Rust files of a
- * Verus crate that git doesn't read, whichever of them `--files` named.
- */
-async function filesRead(root: string, backend: string, targets: readonly ReceiptTarget[], signal?: AbortSignal): Promise<string[]> {
-  const named = targets.filter(target => !target.folder).map(target => target.path);
-  if (backend === "gobra") return [...new Set([...named, ...[...(await goInputs(named, root)).dependencies].map(file => pathFrom(root, file))])];
-  if (backend === "verus") {
-    const crates = new Set(await Promise.all(targets.map(async ({ path, folder }) => folder ? path : await crateBoundary(root, posix.dirname(path)))));
-    return [...new Set([...named, ...await unreadRustFiles(root, crates, signal)])];
-  }
-  if (backend !== "lemmascript") return named;
-  const project = await containedFolder(root);
+/** What the folder at `path` itself holds: a handle lists only folders below its own, so this one is bound above it. */
+async function entriesOf(path: string) {
+  const above = await containedFolder(dirname(path));
   try {
-    const inputs = await unitInputs(named.map(path => join(root, path)), async file => (await project.read(file).catch(() => undefined))?.text);
-    const there = await Promise.all(inputs.map(async file => await project.kind(file).catch(() => "other") !== "missing"));
-    return [...new Set([...named, ...inputs.filter((_, at) => there[at]).map(file => pathFrom(root, file))])];
+    return await above.list(path) ?? [];
   } finally {
-    project.close();
+    above.close();
+  }
+}
+
+/** Whether the folder at `path`, outside the project, holds a Rust file, at any depth but through no link in it. */
+async function holdsRust(path: string): Promise<boolean> {
+  const folder = await containedFolder(dirname(path));
+  try {
+    const search = async (at: string): Promise<boolean> => {
+      for (const { name, kind } of await folder.list(at) ?? []) {
+        if (name.endsWith(".rs") || (kind === "folder" && !notCrateSource.has(name) && await search(join(at, name)))) return true;
+      }
+      return false;
+    };
+    return await search(path);
+  } finally {
+    folder.close();
   }
 }
 
 /**
- * The files `backend`'s run on `targets` read that the files' fingerprint doesn't (see inFingerprint), so that they
- * could change with no receipt going stale: a passing run is recorded, and shows a file proven, only when there are
- * none. Rejects when the run's files can't be told.
+ * The Rust files of the crate at `crate`, a folder from the project's top, that `read`, the files git reads, leaves out,
+ * from the project's top: one git ignores, one of another repository inside the crate, and a link, to a file or to a
+ * folder outside the project that holds one. A link to a folder of the project leads to files read where they are. A
+ * package inside the crate is another crate, and Cargo's build folder holds no source.
  */
-export async function unboundFiles(root: string, backend: string, targets: readonly ReceiptTarget[], signal?: AbortSignal): Promise<string[]> {
-  const files = await filesRead(root, backend, targets, signal);
-  if (await inFingerprint(root, files, signal)) return [];
-  const read = await eachAtMost(files, hashingAtOnce, file => inFingerprint(root, [file], signal));
-  return files.filter((_, at) => !read[at]).sort();
+async function unreadRustFiles(project: ContainedWrites, root: string, crate: string, read: ReadonlySet<string>): Promise<string[]> {
+  const unread: string[] = [];
+  const seen = new Set<string>();
+  const visit = async (folder: string): Promise<void> => {
+    if (seen.has(folder)) return;
+    seen.add(folder);
+    const entries = folder === "" ? await entriesOf(root) : await project.list(join(root, folder)) ?? [];
+    const names = new Set(entries.map(entry => entry.name));
+    if ((folder !== crate && names.has("Cargo.toml")) || isCargoBuild(names)) return;
+    for (const { name, kind } of entries) {
+      if (notCrateSource.has(name)) continue;
+      const path = posix.join(folder, name);
+      if (kind === "folder") await visit(path);
+      else if (kind === "link") {
+        // A link that leads nowhere holds nothing a build could read.
+        const target = existsSync(join(root, path)) ? realPathAsStored(join(root, path)) : undefined;
+        if (target === undefined) continue;
+        const inside = repositoryPath(root, target);
+        if (name.endsWith(".rs")) unread.push(path);
+        else if (!(await stat(target)).isDirectory()) continue;
+        else if (inside === undefined ? await holdsRust(target) : inside === ".") unread.push(path);
+        else if (inside !== undefined) await visit(inside);
+      } else if (name.endsWith(".rs") && !read.has(path)) unread.push(path);
+    }
+  };
+  await visit(crate);
+  return unread;
+}
+
+/** The closest folder at or above `folder`, from the project's top, that holds a Cargo.toml of any kind, or the top. */
+async function crateOf(project: ContainedWrites, root: string, folder: string): Promise<string> {
+  for (let at = folder; at !== "." && at !== ""; at = posix.dirname(at)) {
+    if ((await project.list(join(root, at)))?.some(entry => entry.name === "Cargo.toml")) return at;
+  }
+  return "";
+}
+
+/** A LemmaScript unit's files, the TypeScript files `named` and the Lean files of each; rejects when one git reads isn't text, since then its Lean files can't be told. */
+async function lemmascriptFiles(project: ContainedWrites, root: string, named: readonly string[], read: ReadonlySet<string>): Promise<string[]> {
+  const inputs = await unitInputs(named.map(path => join(root, path)), async file => {
+    try {
+      return (await project.read(file))?.text;
+    } catch {
+      if (!read.has(pathFrom(root, file))) return undefined;
+      throw new Error(`${printedPath(pathFrom(root, file))} can't be read as text, so which Lean files it names can't be told`);
+    }
+  });
+  const there = await Promise.all(inputs.map(async file => await project.kind(file).catch(() => "other") !== "missing"));
+  return inputs.filter((_, at) => there[at]).map(file => pathFrom(root, file));
+}
+
+/**
+ * Gives the files a `backend`'s run on `targets` read that the files' fingerprint doesn't (see inFingerprint), so that
+ * they could change with no receipt going stale: a passing run is recorded, and shows a file proven, only when there are
+ * none. As far as pdd-kit can name a run's files, they are the targets themselves, a LemmaScript unit's Lean files, a Go
+ * package's files, and every Rust file of a Verus crate, whichever of them `--files` named. The function rejects when
+ * they can't be told. Git lists the project once and each crate is walked once, however many runs are asked about.
+ */
+export function unboundFilesIn(root: string, signal?: AbortSignal): (backend: string, targets: readonly ReceiptTarget[]) => Promise<string[]> {
+  let listing: Promise<ReadonlySet<string>> | undefined;
+  const crates = new Map<string, Promise<string[]>>();
+  const listed = () => listing ??= gitOutput(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...outsideState], signal)
+    .then(output => new Set(completeGitList(output.toString("utf8")).filter(path => !isPlanDocument(path))));
+  const isRead = async (path: string, read: ReadonlySet<string>) => {
+    if (!read.has(path)) return false;
+    const opened = await openBelow(root, join(root, path)).catch(() => undefined);
+    if (opened?.kind === "file") await opened.handle.close();
+    return opened?.kind === "file";
+  };
+  return async (backend, targets) => {
+    const read = await listed();
+    const named = targets.filter(target => !target.folder).map(target => target.path);
+    const files = new Set(named);
+    const unread = new Set<string>();
+    if (backend === "gobra") for (const file of (await goInputs(named, root)).dependencies) files.add(pathFrom(root, file));
+    if (backend === "lemmascript" || backend === "verus") {
+      const project = await containedFolder(root);
+      try {
+        if (backend === "lemmascript") for (const file of await lemmascriptFiles(project, root, named, read)) files.add(file);
+        else for (const crate of new Set(await Promise.all(targets.map(({ path, folder }) => crateOf(project, root, folder ? path : posix.dirname(path)))))) {
+          if (!crates.has(crate)) crates.set(crate, unreadRustFiles(project, root, crate, read));
+          for (const file of await crates.get(crate)!) unread.add(file);
+        }
+      } finally {
+        project.close();
+      }
+    }
+    const checked = [...files];
+    const bound = await eachAtMost(checked, hashingAtOnce, path => isRead(path, read));
+    checked.forEach((path, at) => void (bound[at] || unread.add(path)));
+    return [...unread].sort();
+  };
 }
 
 /** Why a passing run doesn't bind `files`, the files unboundFiles gives, at most five of them named, and what to do. */
