@@ -1937,7 +1937,7 @@ test("real Verus: compared with a trust list, the account still holds each SPOT 
         ["unsafe_impl core::marker::Send for base_probe::fn", "unsafe_impl <X> core::marker::Send for base_probe::try::H<X>"]);
     // A binary's Drop impl is its own, though the crates share a name and its log holds the library's drop too.
     await writeFile(join(dir, "src", "main.rs"), "use vstd::prelude::*;\nverus! { pub fn two(_t: &base_probe::Kept) -> (r: u64) ensures r == 2 { 2 } }\npub struct Out { pub x: u64 }\nimpl Drop for Out { fn drop(&mut self) {} }\nfn main() {}\n");
-    await listsExactly(`${proven}impl Drop for Kept { fn drop(&mut self) {} }\n`, ["drop base_probe::Kept", "trait_impl core::ops::drop::Drop for base_probe::Kept", "trait_impl core::ops::drop::Drop for base_probe::Out"]);
+    await listsExactly(`${proven}impl Drop for Kept { fn drop(&mut self) {} }\n`, ["drop base_probe::Kept", "trait_impl core::ops::drop::Drop for base_probe::Kept", "trait_impl core::ops::drop::Drop for base_probe::Out in base_probe --bin base_probe"]);
     await rm(join(dir, "src", "main.rs"));
     // Without a list, an impl Verus verifies needs nothing though its head holds braces, nor does a derive on such a type.
     const braced = `${proven}verus! {\npub trait Lim<const N: usize> { fn lim(&self) -> (r: usize) ensures r <= N; }\npub struct Held<const N: usize> { pub x: u64 }\nimpl<const N: usize> Lim<{ N }> for Held<N> { fn lim(&self) -> (r: usize) { 0 } }\nimpl Lim<{ 3 }> for Kept { fn lim(&self) -> (r: usize) { 3 } }\n}\npub trait Q<const B: bool> {}\n#[derive(Clone, PartialEq)]\npub struct C<X: Q<{ 2 > 1 }>> { pub x: X }\npub unsafe trait Fits<const N: usize> {}\nfn hidden() {\n    // TRUSTED: the probe reads nothing of it.\n    unsafe impl Fits<{ 1 + 2 }> for Kept {}\n}\n`;
@@ -2169,8 +2169,8 @@ test("real Verus: a trust list must name the trust only the sources show, a link
         return (await trustAccount(dir, list, spawnCommand, verusRelease)).lines;
     };
     const names = [
-        "build_only_attribute cfg_attr(not(verus_keep_ghost),derive(Debug)) on Shown in src/lib.rs", "build_only_module glue in src/lib.rs", "build_script build.rs",
-        "external_trait_specification crate::Plain by ExPlain in src/verus_specs.rs", "linking_attribute no_mangle on malloc in src/lib.rs",
+        "build_only_attribute cfg_attr(not(verus_keep_ghost),derive(Debug)) = core::fmt::macros::Debug on Shown in src/lib.rs", "build_only_module glue in src/lib.rs", "build_script build.rs",
+        "external_trait_specification crate::Plain = base_probe::Plain by ExPlain in src/verus_specs.rs", "linking_attribute no_mangle on malloc in src/lib.rs",
     ];
     const unlisted = await account(lib, []);
     assert.deepEqual(unlisted.flatMap(line => /^NOT LISTED (\S+ .*?) {2}/.exec(line)?.[1] ?? []).sort(), names, unlisted.join("\n"));
