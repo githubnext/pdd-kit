@@ -1538,6 +1538,8 @@ jobs:
             if ! grep -qx '\''Model checking completed. No error has been found.'\'' "$out"; then echo "UNCHECKED: TLC didn'\''t finish exploring the states of $spec with $cfg" >&2; status=1; fi
             left=$(grep -E '\''^[0-9]+ states generated, [0-9]+ distinct states found, [0-9]+ states left on queue\.$'\'' "$out" | tail -n 1 | sed -E '\''s/.* ([0-9]+) states left on queue\./\1/'\'')
             if [ "${left:-none}" != 0 ]; then echo "UNCHECKED: TLC stopped with ${left:-an unknown number of} states left on its queue for $spec with $cfg" >&2; status=1; fi
+            found=$(grep -E '\''^[0-9]+ states generated, [0-9]+ distinct states found, [0-9]+ states left on queue\.$'\'' "$out" | tail -n 1 | sed -E '\''s/.* generated, ([0-9]+) distinct .*/\1/'\'')
+            if [ "$found" = 0 ]; then echo "UNCHECKED: TLC found no state for $spec with $cfg, so it explored nothing" >&2; status=1; fi
             if ! gaps=$(awk '\''{ text = text $0 "\n" }
           END {
             n = length(text); at = 1; count = 0

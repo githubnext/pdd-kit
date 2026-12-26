@@ -303,7 +303,7 @@ TLA+ checks protocols between several actors, and state machines that no in-plac
 
 Run `node bin/pdd-kit.mjs tool tla knowledge packages/core/src/mcp/McpRoots.model/McpRoots.tla` for one unit's checks. The CI command uses Bash and `find` to collect the direct configurations of each `.model` folder. Keep replay inputs and negative tests in subfolders. When moving a model, update its manifest paths from the repository root and its imports from the harness directory.
 
-- **`tlc`:** Classifies a run as `PASS`, `COUNTEREXAMPLE`, `UNCHECKED`, or `ERROR`. A run is `UNCHECKED` after an incomplete exploration, a depth bound, a timeout, a simulation, symmetry with liveness, or a configuration that checks nothing. It exits `0` only on `PASS`, `125` when TLC could not read the spec or configuration, and `1` otherwise.
+- **`tlc`:** Classifies a run as `PASS`, `COUNTEREXAMPLE`, `UNCHECKED`, or `ERROR`. A run is `UNCHECKED` after an incomplete exploration, a depth bound, a timeout, a simulation, symmetry with liveness, a configuration that checks nothing, or a model with no state. It exits `0` only on `PASS`, `125` when TLC could not read the spec or configuration, and `1` otherwise.
 - **`cfg`:** Writes a validated TLC configuration from a JSON model.
 - **`apalache`:** Runs the pinned Apalache with the arguments that you give.
 

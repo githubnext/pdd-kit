@@ -269,7 +269,7 @@ test("the check and prove commands run TLC from the pinned jar on every configur
         assert.ok(script.includes("tlc2.TLC -workers auto -cleanup"));
         assert.ok(script.includes("TLC checked nothing"), "a folder with no configuration fails");
     }
-    for (const refusal of ["UNCHECKED: TLC didn't finish exploring", "states left on its queue", "under SYMMETRY", "names no invariant and no property"]) {
+    for (const refusal of ["UNCHECKED: TLC didn't finish exploring", "states left on its queue", "under SYMMETRY", "names no invariant and no property", "TLC found no state"]) {
         assert.ok(prove.includes(refusal), refusal);
         assert.ok(!check.includes(refusal), refusal);
     }
@@ -599,6 +599,34 @@ test("real TLC: the prove command reads the configuration as TLC does, so a comm
     const symmetric = prove(project, tools, "Token symmetry");
     assert.equal(symmetric.status, 0, symmetric.stdout + symmetric.stderr);
     assert.match(symmetric.stdout, /Model checking completed\. No error has been found\./);
+});
+
+test("real TLC: a model with no state is unchecked, though TLC completes and its invariant would be violated in any run", { timeout: 900_000 }, async t => {
+    const tools = await realTlaTools(t);
+    if (tools === undefined) return;
+    const project = temporary("pdd-kit-tla-project-");
+    t.after(() => rm(project, { recursive: true, force: true }));
+    const folder = join(project, "verified", "tla", "NoState");
+    await mkdir(folder, { recursive: true });
+    const invariant = "INIT Init\nNEXT Next\nINVARIANT Small\n";
+    const models = {
+        Contradiction: ["x = 0 /\\ x > 1", invariant],
+        EmptyConstant: ["x \\in Start", invariant],
+        Constrained: ["x = 0", `${invariant}CONSTRAINT Large\n`],
+        Liveness: ["x = 0 /\\ x > 1", "SPECIFICATION Spec\nPROPERTY Reaches\n"],
+    } as const;
+    for (const [module, [init, config]] of Object.entries(models)) {
+        await writeFile(join(folder, `${module}.tla`), `---- MODULE ${module} ----\nEXTENDS Naturals\nCONSTANT Start\nVARIABLE x\nInit == ${init}\nNext == x' = x + 1\nSpec == Init /\\ [][Next]_x\nSmall == x < 1\nLarge == x > 5\nReaches == <>(x = 5)\n====\n`);
+        await writeFile(join(folder, `${module}.cfg`), `CONSTANT Start = {}\n${config}`);
+    }
+    const proved = prove(project, tools, "No state");
+    assert.equal(proved.status, 1, proved.stdout + proved.stderr);
+    assert.equal(proved.stdout.match(/Model checking completed\. No error has been found\./g)?.length, 4, "TLC completed each run and found nothing");
+    for (const [module, [, config]] of Object.entries(models)) {
+        assert.match(proved.stderr, new RegExp(`UNCHECKED: TLC found no state for verified/tla/NoState/${module}\\.tla`));
+        const run = await runTlc(`${module}.tla`, { cwd: folder, signal: signal(), jar: tlaJar(tools), config: `${module}.cfg` });
+        assert.match(describeTlcOutcome(parseTlcOutput(run.output, { exitCode: run.exitCode, config })), /^UNCHECKED, never proven:\n {2}- TLC found no state/, module);
+    }
 });
 
 test("real TLC: the tlc tool reads liveness under symmetry and a check of nothing from the configuration and TLC's options, not from TLC's warnings", { timeout: 900_000 }, async t => {

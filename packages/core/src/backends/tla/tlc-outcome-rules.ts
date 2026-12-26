@@ -24,7 +24,7 @@ export interface TlcSeen {
   timedOut: boolean;
   /** The run checked temporal properties under symmetry, by its configuration or by TLC's own warning. */
   livenessUnderSymmetry: boolean;
-  /** The configuration names no invariant and no property, with deadlock checking off. */
+  /** The configuration names no invariant and no property, with deadlock checking off, or TLC found no state to check them on. */
   checksNothing: boolean;
   /** TLC exited other than 0, or was killed. */
   failedExit: boolean;
