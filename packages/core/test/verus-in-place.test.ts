@@ -1263,6 +1263,13 @@ test("the spec module scaffold writes passes the trust check's spec-module rule:
 const realVerus = process.env.PDD_VERUS_BIN === undefined ? "set PDD_VERUS_BIN to the verus binary of an unpacked release bundle to run tests against real Verus" : false;
 
 /**
+ * Puts the Verus at PDD_VERUS_BIN first on PATH for one test, with the person's own pdd-kit tools folder, where
+ * `pdd-kit tool verus install` puts a release: the trust account trusts a Verus there, and the session's tools folder
+ * (support/setup.ts) is an empty one.
+ */
+const useRealVerus = (t: TestContext) => setVariables(t, { PDD_KIT_TOOLS_HOME: personalHomes.tools, PATH: `${dirname(process.env.PDD_VERUS_BIN!)}${delimiter}${process.env.PATH}` });
+
+/**
  * A copy of a probe as a crate of its own, its manifest the one `cargo verus new` writes with the cfg lint, in a git
  * repository. Beside its sources a probe may have a file `edition` naming its edition; a file `dependencies` of lines for
  * its manifest's [dependencies], and a folder `beside` of crates it depends on by path, copied beside it, `{vstd}` in
@@ -1300,9 +1307,7 @@ async function realProbe(t: TestContext, name: string, shared?: string): Promise
 
 test("real Verus: a first --no-cheating run that leaves only part of its log, or is stopped after writing it, leaves the resolution assumes unchecked", { skip: realVerus || needsNativeAddon, timeout: 1_800_000 }, async t => {
     await ownTargetDir(t, "verus-partial-no-cheating-log");
-    const saved = process.env.PATH;
-    process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
-    t.after(() => { process.env.PATH = saved; });
+    useRealVerus(t);
     const dir = await realProbe(t, "v8_r3_resolution_clean");
     // Each run with --no-cheating refuses nothing and writes its whole log; this keeps the forms before the last one.
     const cut: RunCommand = async (argv, options) => {
@@ -1329,9 +1334,7 @@ test("real Verus: a first --no-cheating run that leaves only part of its log, or
 
 test("real Verus: each of the reviewers' evasions makes the account fail, and a clean crate, verifier-only uses of ghost items alone (in a crate of its own, and in a workspace in a subfolder of the repository), a free function verified code never calls, inline and integration-test SPOTs, a binary-only crate's SPOTs, a refute named only in a comment and a View of an outside type in the spec module pass", { skip: realVerus, timeout: 3_600_000 }, async t => {
     await ownTargetDir(t, "verus-evasions");
-    const saved = process.env.PATH;
-    process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
-    t.after(() => { process.env.PATH = saved; });
+    useRealVerus(t);
     // One crate folder for every probe, so the account's own target directory, one per checkout, builds vstd once.
     const shared = temporary("pdd-kit-real-probes-");
     t.after(() => rm(shared, { recursive: true, force: true }));
@@ -1552,9 +1555,7 @@ test("real Verus: each of the reviewers' evasions makes the account fail, and a 
 
 test("real Verus: each rule of the last review is what fails its probe, since the probe with only the offending piece fixed passes; verus! code can't name a type Verus doesn't know, through an alias, a generic, a const or a static, or call a function outside verus! that returns one hidden", { skip: realVerus, timeout: 3_600_000 }, async t => {
     await ownTargetDir(t, "verus-rules");
-    const saved = process.env.PATH;
-    process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
-    t.after(() => { process.env.PATH = saved; });
+    useRealVerus(t);
     const shared = temporary("pdd-kit-real-rules-");
     t.after(() => rm(shared, { recursive: true, force: true }));
     const account = async (name: string, edit: (text: string) => string, file = "lib.rs") => {
@@ -1598,9 +1599,7 @@ test("real Verus: each rule of the last review is what fails its probe, since th
 
 test("real Verus: the impl table: each row's impl, by where it comes from, where it sits, its trait and its type, gets the verdict the table gives, and a trusted one passes once its TRUSTED lines sit on it", { skip: realVerus, timeout: 3_600_000 }, async t => {
     await ownTargetDir(t, "verus-impl-table");
-    const saved = process.env.PATH;
-    process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
-    t.after(() => { process.env.PATH = saved; });
+    useRealVerus(t);
     const root = temporary("pdd-kit-real-table-");
     t.after(() => rm(root, { recursive: true, force: true }));
     await mkdir(join(root, "tbl_macros", "src"), { recursive: true });
@@ -1660,9 +1659,7 @@ test("real Verus: the impl table: each row's impl, by where it comes from, where
 
 test("real Verus: a new crate scaffold makes, with its spec module as scaffold writes it and one verified function, passes the trust account", { skip: realVerus, timeout: 1_800_000 }, async t => {
     await ownTargetDir(t, "verus-scaffold-account");
-    const saved = process.env.PATH;
-    process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
-    t.after(() => { process.env.PATH = saved; });
+    useRealVerus(t);
     const dir = temporary("pdd-kit-real-scaffold-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     const crate = join(dir, "fresh");
@@ -1754,9 +1751,7 @@ const everydayVerus = "use vstd::prelude::*;\n\nverus! {\n\npub struct MyState {
 
 test("real Verus: everyday verus! code passes the account with nothing to justify, its derives rustc's own, token for token; a ghost import that shadows a glob-imported function that runs fails the account, since Verus's mode check refuses the call and so writes no log that says the import is ghost; a verified dependency's spec fn imported for the verifier alone passes", { skip: realVerus, timeout: 1_800_000 }, async t => {
     await ownTargetDir(t, "verus-everyday");
-    const saved = process.env.PATH;
-    process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
-    t.after(() => { process.env.PATH = saved; });
+    useRealVerus(t);
     const dir = await realProbe(t, "base_probe");
     await writeFile(join(dir, "src", "lib.rs"), everydayVerus);
     const everyday = await trustAccount(dir, undefined, spawnCommand, verusRelease);
@@ -1812,10 +1807,7 @@ test("real Verus: everyday verus! code passes the account with nothing to justif
 
 test("real Verus: compared with a trust list, the account still holds each SPOT to a verified run and each impl the build compiles unverified to a line, and matches once the list names them all", { skip: realVerus, timeout: 1_800_000 }, async t => {
     await ownTargetDir(t, "verus-list-obligations");
-    setVariables(t, { PDD_KIT_TOOLS_HOME: personalHomes.tools });
-    const saved = process.env.PATH;
-    process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
-    t.after(() => { process.env.PATH = saved; });
+    useRealVerus(t);
     const dir = await realProbe(t, "base_probe");
     const list = join(dir, "trusted.txt");
     const spot = (attributes = "") => `\n#[cfg(test)]\nmod spots {\n    use super::*;\n    use vstd::pervasive::runtime_assert;\n    verus! {\n    /// pdd_spot: three goes to four.\n    ${attributes}#[test]\n    fn spot_inc_three() {\n        let r = inc(3);\n        runtime_assert(r == 4);\n    }\n    } // verus!\n}\n`;
@@ -1881,18 +1873,14 @@ test("real Verus: compared with a trust list, the account still holds each SPOT 
 
 test("real Verus: a crate whose files open with doc comments for themselves (`//!`, `/*!`), in its root, a module file and an inline module, passes the account, since the copy the account builds still compiles", { skip: realVerus, timeout: 1_800_000 }, async t => {
     await ownTargetDir(t, "verus-inner-doc");
-    const saved = process.env.PATH;
-    process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
-    t.after(() => { process.env.PATH = saved; });
+    useRealVerus(t);
     const account = await trustAccount(await realProbe(t, "inner_doc_comments"), undefined, spawnCommand, verusRelease);
     assert.equal(account.lines.at(-1), justifiedLine, account.lines.join("\n"));
 });
 
 test("real Verus: a crate with a non-ASCII function name and a non-ASCII char literal passes the account, since the copy with ASCII stand-ins renames the name and keeps the literal", { skip: realVerus, timeout: 1_800_000 }, async t => {
     await ownTargetDir(t, "verus-non-ascii-literals");
-    const saved = process.env.PATH;
-    process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
-    t.after(() => { process.env.PATH = saved; });
+    useRealVerus(t);
     const account = await trustAccount(await realProbe(t, "non_ascii_literals"), undefined, spawnCommand, verusRelease);
     const text = account.lines.join("\n");
     assert.match(text, /its sources have 1 non-ASCII identifier\(s\) \(café\)/, "the char literal 'é' is no identifier");
@@ -1902,9 +1890,7 @@ test("real Verus: a crate with a non-ASCII function name and a non-ASCII char li
 
 test("real Verus: a crate whose function name is spelled decomposed, as rustc's NFC spelling of it isn't, passes the account from the copy with an ASCII stand-in", { skip: realVerus, timeout: 1_800_000 }, async t => {
     await ownTargetDir(t, "verus-non-ascii-decomposed");
-    const saved = process.env.PATH;
-    process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
-    t.after(() => { process.env.PATH = saved; });
+    useRealVerus(t);
     const account = await trustAccount(await realProbe(t, "non_ascii_decomposed"), undefined, spawnCommand, verusRelease);
     const text = account.lines.join("\n");
     assert.match(text, /its sources have 1 non-ASCII identifier\(s\) \(nai\u0308ve\)/, text);
@@ -1913,9 +1899,7 @@ test("real Verus: a crate whose function name is spelled decomposed, as rustc's 
 
 test("real Verus: a crate whose own build uses another Rust than Verus's gets a note naming both and pinning Verus's, and its expansions are compared with Verus's own Rust, so another compiler's derives are no difference", { skip: realVerus, timeout: 1_800_000 }, async t => {
     await ownTargetDir(t, "verus-other-rust");
-    const saved = process.env.PATH;
-    process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
-    t.after(() => { process.env.PATH = saved; });
+    useRealVerus(t);
     const release = (toolchain: string) => /^release:\s*(\S+)/m.exec(execFileSync("rustc", ["-vV"], { encoding: "utf8", env: { ...process.env, RUSTUP_TOOLCHAIN: toolchain } }))?.[1];
     const checked = release(/^\s*Toolchain:\s*(\S+)/m.exec(execFileSync(process.env.PDD_VERUS_BIN!, ["--version"], { encoding: "utf8" }))![1]!)!;
     // The newest other Rust installed, whose Cargo still reads what the crate's dependencies need.
@@ -1937,9 +1921,7 @@ test("real Verus: a crate whose own build uses another Rust than Verus's gets a 
 
 test("real Verus: router glue the pinned Verus can't compile, a build-only module under its TRUSTED comment, with a binary that holds no verified code, passes; the same module implementing a trait for the crate's type fails", { skip: realVerus, timeout: 1_800_000 }, async t => {
     await ownTargetDir(t, "verus-router-glue");
-    const saved = process.env.PATH;
-    process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
-    t.after(() => { process.env.PATH = saved; });
+    useRealVerus(t);
     const dir = await realProbe(t, "base_probe");
     await writeFile(join(dir, "src", "lib.rs"), [
         "use vstd::prelude::*;", "", "verus! {", "",
@@ -1999,9 +1981,7 @@ async function buildOnlyProject(t: TestContext, lib: string): Promise<string> {
 
 test("real Verus: an attribute the build alone applies passes only as a listed assumption whose TRUSTED comment names it and that is the only difference; unlisted, with a body that differs too, inverted, or under a comment naming another attribute, it fails", { skip: realVerus, timeout: 3_600_000 }, async t => {
     await ownTargetDir(t, "verus-build-only");
-    const saved = process.env.PATH;
-    process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
-    t.after(() => { process.env.PATH = saved; });
+    useRealVerus(t);
     const lib = (comment: string, attribute: string, body = "count") => [
         "use vstd::prelude::*;", "#[allow(unused_imports)]", "use bo_macros::component;", "", "verus! {", "",
         ...comment ? [comment] : [], attribute, "#[allow(non_snake_case)]", "pub fn Badge(count: u32) -> (r: u32)", "    ensures r == count,", "{", `    ${body}`, "}", "", "} // verus!", "",
@@ -2052,9 +2032,7 @@ test("runProcess keeps more than 8,000 stderr characters when maxStderrChars is 
 
 test("real Verus: a crate with an opaque external_type_specification and a transparent one on a crate struct with a non-builtin derive passes --no-cheating without marking the transparent struct trusted; SwitchOnTrusted on that transparent struct is still caught", { skip: realVerus, timeout: 1_800_000 }, async t => {
     await ownTargetDir(t, "verus-transparent-spec-no-mark");
-    const saved = process.env.PATH;
-    process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
-    t.after(() => { process.env.PATH = saved; });
+    useRealVerus(t);
     const dir = await realProbe(t, "v8_r4_type_spec_resolution");
     await writeFile(join(dir, "Cargo.toml"), (await readFile(join(dir, "Cargo.toml"), "utf8")).replace(/^\[dependencies\]$/m, `[dependencies]\nspoof_macro = { path = "${join(probeMacros, "spoof_macro")}" }`));
     await writeFile(join(dir, "src", "verus_specs.rs"), [
@@ -2104,9 +2082,7 @@ test("real Verus: a crate with an opaque external_type_specification and a trans
 
 test("real Verus: pdd_refute checks --lib first and stops on the first rejecting target instead of running remaining integration test targets", { skip: realVerus, timeout: 1_800_000 }, async t => {
     await ownTargetDir(t, "verus-refute-early-break");
-    const saved = process.env.PATH;
-    process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
-    t.after(() => { process.env.PATH = saved; });
+    useRealVerus(t);
     const dir = await realProbe(t, "base_probe");
     await writeFile(join(dir, "src", "lib.rs"), [
         "use vstd::prelude::*;", "", "verus! {", "",
