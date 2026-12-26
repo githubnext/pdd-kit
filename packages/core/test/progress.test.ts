@@ -18,13 +18,17 @@ import { checkedTargets, receiptTargets, runTool } from "../src/backends/tool-cl
 import type { ToolHelp } from "../src/backends/tool-help.ts";
 import type { BackendGate, ProofBackend } from "../src/backends/types.ts";
 import { changeProgress, declarePlans, keepsProgress, parseRecord, progressFile, RecordBusy, writeState, readProgress, RecordUnreadable, type ProgressRecord } from "../src/progress/progress-record.ts";
-import { issueReceipt, readReceipt, unboundFilesIn, worktreeState } from "../src/progress/receipts.ts";
+import { issueReceipt as leaveReceipt, readReceipt, unboundFilesIn, worktreeState, type ReceiptTarget } from "../src/progress/receipts.ts";
 import { readIndexEntries } from "../src/readers/git-index.ts";
 import { progressDisplay, progressPanel } from "../src/progress/view.ts";
 import { eventually } from "./support/eventually.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
 const native = { skip: needsNativeAddon };
+
+/** A gate run's receipt, as a gate that read only its unit's own files leaves it, unless `read` names others. */
+const issueReceipt = (root: string, backend: string, tool: string, exitCode: number, targets: readonly ReceiptTarget[] = [], signal?: AbortSignal, before?: string, read: readonly string[] = [], absent: readonly string[] = []) =>
+  leaveReceipt(root, backend, tool, exitCode, targets, signal, before, { read, absent });
 
 /** Whether this host lets a test make a symbolic link: Windows needs a right to, which a runner may not have. */
 const linksMade = async () => {
@@ -661,6 +665,192 @@ test("a passing run given a file outside the project leaves no receipt that leav
   assert.match(only.err, /^pdd-kit didn't record this run/);
 });
 
+test("the fix for a file git doesn't read never has git track a secret or one person's settings, and has it track any other", native, async t => {
+  const root = await project(t, true);
+  await seed(root, atAttack("fees"));
+  await writeFile(join(root, ".gitignore"), ".env\n*.user\nmade.txt\n");
+  for (const file of [".env", "app.csproj.user", "made.txt"]) await writeFile(join(root, file), "");
+  const fixFor = async (...files: string[]) => (await tool(root, [withFakeGates("verus", { trust: 0, ready: 0 }, () => files.map(file => join(root, file)))], "verus", "trust")).err.split("the run can't count toward proved. ")[1];
+  assert.equal(await fixFor(".env"), "Take .env out of what the unit reads, and don't let git track it, since it can hold secrets, then run the check again.\n");
+  assert.equal(await fixFor("app.csproj.user"), "Move what the build needs from app.csproj.user, one person's Visual Studio settings, which MSBuild reads, into the project file, and remove it, then run the check again.\n");
+  assert.equal(await fixFor("made.txt"), "Let git track the file, or take it out of the unit, then run the check again.\n");
+  assert.match((await fixFor(".env", "made.txt"))!, /^Take \.env out of .*\. Let git track the file, or take it out of the unit, then run the check again\.\n$/);
+  await writeFile(join(root, ".gitignore"), "");
+  assert.equal(await fixFor("app.csproj.user"), undefined, "one git reads is bound");
+});
+
+test("a passing run binds what its gate read outside the unit: a file git ignores there leaves nothing proven, and one it reads makes a later change stale", native, async t => {
+  const root = await project(t, true);
+  await planLinking(root, "fees", ["k/src/lib.rs"]);
+  await seed(root, atAttack("fees"));
+  for (const file of ["k/Cargo.toml", "k/src/lib.rs", "shared/out.rs"]) {
+    await mkdir(dirname(join(root, file)), { recursive: true });
+    await writeFile(join(root, file), "");
+  }
+  const outside = await project(t);
+  await writeFile(join(outside, "far.rs"), "");
+  const run = (...read: string[]) => tool(root, [withFakeGates("verus", { trust: 0, ready: 0 }, () => read)], "verus", "trust", "--crate", "k");
+  await writeFile(join(root, ".gitignore"), "shared/\n");
+  const ignored = await run(join(root, "k", "src", "lib.rs"), join(root, "shared", "out.rs"));
+  assert.equal(ignored.code, 0);
+  assert.match(ignored.err, /^pdd-kit didn't record this run for the progress record: git doesn't read shared\/out\.rs, a file of the unit/);
+  await expectRefusal(root, "fees", "proved", /pdd-kit tool verus trust passed, but git doesn't read shared\/out\.rs, a file of the unit/);
+  await writeFile(join(root, ".gitignore"), "");
+  assert.match((await run(join(outside, "far.rs"))).err, /git doesn't read \S*far\.rs, a file of the unit/, "a file outside the project");
+  assert.equal((await run(join(root, "k", "src", "lib.rs"), join(root, "shared", "out.rs"))).err, "");
+  assert.deepEqual((await readReceipt(root, "verus", "trust"))?.runs[0]?.files?.read, ["k/src/lib.rs", "shared/out.rs"]);
+  await writeFile(join(root, "shared", "out.rs"), "fn changed() {}\n");
+  await expectRefusal(root, "fees", "proved", /the project's files changed/);
+  await writeFile(join(root, "shared", "out.rs"), "");
+  await recordStep(root, "fees", "proved");
+});
+
+test("a compile_commands.json git ignores neither stops a passing C run's receipt nor blocks proved, and one git reads makes a later change stale", { skip: noLinks }, async t => {
+  const root = await project(t, true);
+  const outside = await project(t);
+  await writeFile(join(outside, "compile_commands.json"), "[]");
+  await writeFile(join(root, "ring.c"), "");
+  await planLinking(root, "ring", ["ring.c"]);
+  const fake = withFakeGates("pulse-c", { trust: 0, ready: 0 }, () => [join(root, "ring.c")]);
+  const real = fake.tools.trust as BackendGate;
+  const database = join(root, "compile_commands.json");
+  const trust: BackendGate = { ...real, run: async (args, signal) => ({ ...await real.run(args, signal), generated: [database] }) };
+  const run = () => tool(root, [{ ...fake, tools: { ...fake.tools, trust } }], "pulse-c", "trust", "--run", "out", "ring.c");
+  const bound = async () => (await readReceipt(root, "pulse-c", "trust"))?.runs[0]?.files?.read;
+  await writeFile(join(root, ".gitignore"), "compile_commands.json\n");
+  for (const place of ["a file", "a link out of the project"]) {
+    await seed(root, atAttack("ring", ["pulse-c"]));
+    await rm(database, { force: true });
+    if (place === "a file") await writeFile(database, "[]");
+    else await symlink(join(outside, "compile_commands.json"), database);
+    assert.equal((await run()).err, "", place);
+    assert.deepEqual(await bound(), ["ring.c"], place);
+    await recordStep(root, "ring", "proved");
+  }
+  await seed(root, atAttack("ring", ["pulse-c"]));
+  await rm(database);
+  await writeFile(database, "[]");
+  await writeFile(join(root, ".gitignore"), "");
+  assert.equal((await run()).err, "");
+  assert.deepEqual(await bound(), ["ring.c", "compile_commands.json"]);
+  await writeFile(database, "[{}]");
+  await expectRefusal(root, "ring", "proved", /the project's files changed/);
+  await writeFile(database, "[]");
+  await recordStep(root, "ring", "proved");
+});
+
+test("a place a passing run found nothing at blocks proved once a file git ignores is there, and a file git reads there makes the run stale", native, async t => {
+  const root = await project(t, true);
+  await planLinking(root, "fees", ["lib.rs"]);
+  await seed(root, atAttack("fees"));
+  await writeFile(join(root, ".gitignore"), ".cargo/\n");
+  const settings = join(root, ".cargo", "config.toml");
+  const run = () => tool(root, [withFakeGates("verus", { trust: 0, ready: 0 }, () => [join(root, "lib.rs")], [settings, join(root, "rust-toolchain.toml")])], "verus", "trust");
+  assert.equal((await run()).err, "");
+  assert.deepEqual((await readReceipt(root, "verus", "trust"))?.runs[0]?.files, { read: ["lib.rs"], absent: [".cargo/config.toml", "rust-toolchain.toml"] });
+  await mkdir(dirname(settings));
+  await writeFile(settings, "");
+  await expectRefusal(root, "fees", "proved", /git doesn't read \.cargo\/config\.toml, a file of the unit/);
+  assert.match((await run()).err, /git doesn't read \.cargo\/config\.toml, a file of the unit/, "nor is a new run recorded with it");
+  await rm(settings);
+  assert.equal((await run()).err, "");
+  await writeFile(join(root, "rust-toolchain.toml"), "");
+  await expectRefusal(root, "fees", "proved", /the project's files changed/);
+  await rm(join(root, "rust-toolchain.toml"));
+  await recordStep(root, "fees", "proved");
+});
+
+test("a receipt keeps one list for the runs that read the same files, and gives each run its own", native, async t => {
+  const root = await project(t, true);
+  await seed(root, atAttack("fees"));
+  for (const file of ["a.rs", "b.rs", "c.rs"]) assert.ok(await issueReceipt(root, "verus", "trust", 0, [{ path: file, folder: false }], undefined, undefined, file === "c.rs" ? ["c.rs"] : ["lib.rs", "b.rs"], ["build.rs"]));
+  const kept = JSON.parse(await readFile(join(root, ".pdd-kit", "state", "receipts", "verus-trust.json"), "utf8")) as { files: unknown[] };
+  assert.equal(kept.files.length, 2);
+  assert.deepEqual((await readReceipt(root, "verus", "trust"))?.runs.map(run => [run.targets[0]!.path, run.files]), [
+    ["c.rs", { read: ["c.rs"], absent: ["build.rs"] }], ["b.rs", { read: ["lib.rs", "b.rs"], absent: ["build.rs"] }], ["a.rs", { read: ["lib.rs", "b.rs"], absent: ["build.rs"] }],
+  ]);
+});
+
+test("a passing receipt that doesn't say which files its run read, as an earlier pdd-kit left it, shows nothing proven until the run is made again", native, async t => {
+  const root = await project(t, true);
+  await planLinking(root, "fees", ["lib.rs"]);
+  await seed(root, atAttack("fees"));
+  assert.ok(await leaveReceipt(root, "verus", "trust", 0, [{ path: "", folder: true }]));
+  assert.equal((await readReceipt(root, "verus", "trust"))?.runs[0]?.files, undefined);
+  await expectRefusal(root, "fees", "proved", /pdd-kit tool verus trust passed, but its receipt doesn't say which files it read, as an earlier pdd-kit's doesn't, .*run it again/);
+  assert.equal((await tool(root, [withFakeGates("verus", { trust: 0, ready: 0 })], "verus", "trust")).err, "");
+  await recordStep(root, "fees", "proved");
+});
+
+test("a gate that can't tell which files it read leaves its verdict standing and no receipt that shows a proof", native, async t => {
+  const root = await project(t, true);
+  await seed(root, atAttack("fees"));
+  const ran = await tool(root, [withFakeGates("verus", { trust: 0, ready: 0 }, () => { throw new Error("rustc left no dependency file"); })], "verus", "trust");
+  assert.equal(ran.code, 0);
+  assert.match(ran.err, /^pdd-kit couldn't record this run for the progress record: rustc left no dependency file\nverus trust ran, and its output and exit code stand/);
+  assert.equal(await readReceipt(root, "verus", "trust"), undefined);
+});
+
+test("proved names an unbound file only of a run on this plan's files, never of an unrelated crate's", native, async t => {
+  const root = await project(t, true);
+  for (const file of ["k/Cargo.toml", "k/src/lib.rs", "j/Cargo.toml", "j/src/lib.rs", "j/src/made.rs"]) {
+    await mkdir(dirname(join(root, file)), { recursive: true });
+    await writeFile(join(root, file), "");
+  }
+  await writeFile(join(root, ".gitignore"), "made.rs\n");
+  await planLinking(root, "k", ["k/src/lib.rs"]);
+  await seed(root, atAttack("k"));
+  const passing = [withFakeGates("verus", { trust: 0, ready: 0 })];
+  assert.equal((await tool(root, passing, "verus", "trust", "--crate", "k")).err, "");
+  assert.match((await tool(root, passing, "verus", "trust", "--crate", "j")).err, /j\/src\/made\.rs/);
+  await writeFile(join(root, "k", "src", "lib.rs"), "fn changed() {}\n");
+  await expectRefusal(root, "k", "proved", /the project's files changed since pdd-kit tool verus trust last passed/);
+  await writeFile(join(root, "k", "src", "made.rs"), "");
+  assert.match((await tool(root, passing, "verus", "trust", "--crate", "k")).err, /k\/src\/made\.rs/);
+  await expectRefusal(root, "k", "proved", /git doesn't read k\/src\/made\.rs, a file of the unit/);
+  await rm(join(root, "k", "src", "made.rs"));
+  assert.equal((await tool(root, passing, "verus", "trust", "--crate", "k")).err, "");
+  await recordStep(root, "k", "proved");
+});
+
+test("a passing run on a configuration outside the project, or on a crate named through a link or elsewhere, says why it isn't recorded", { skip: noLinks }, async t => {
+  const root = await project(t, true);
+  const outside = await project(t);
+  await seed(root, atAttack("fees", ["verus", "tla"]));
+  for (const file of ["k/Cargo.toml", "k/src/lib.rs", "m/Main.tla", "m/Main.cfg"]) {
+    await mkdir(dirname(join(root, file)), { recursive: true });
+    await writeFile(join(root, file), "");
+  }
+  await writeFile(join(outside, "Main.cfg"), "");
+  await symlink(join(root, "k"), join(root, "linked"), "junction");
+  const tla = registry.find(entry => entry.id === "tla")!;
+  const tlc: BackendGate = { describe: "Checks nothing.", help: helpOf("tla", "tlc"), run: async () => ({ text: "PASS", exitCode: 0, read: async () => ({ read: [], sought: [] }) }) };
+  const gates = [withFakeGates("verus", { trust: 0, ready: 0 }), { ...tla, tools: { ...tla.tools, tlc } }];
+  const said = async (...words: string[]) => (await tool(root, gates, ...words)).err;
+  assert.match(await said("tla", "tlc", "--config", join(outside, "Main.cfg"), "m/Main.tla"), /^pdd-kit didn't record this run for the progress record: git doesn't read \S*Main\.cfg, a file of the unit, .* outside the project/);
+  assert.equal(await said("tla", "tlc", "--config", "m/Main.cfg", "m/Main.tla"), "");
+  assert.match(await said("verus", "trust", "--crate", "linked"), /^pdd-kit didn't record this run for the progress record: the crate linked is reached through a link, .*\n.* Name the crate by its own folder, k from the project's top\.\n$/);
+  assert.match(await said("verus", "trust", "--crate", outside), /the crate \S+ is outside the project/);
+  assert.match(await said("verus", "trust", "--crate", "k", "--files", "src/lib.md"), /--files names something other than a Rust file or a folder of the crate k/);
+  assert.equal(await readReceipt(root, "verus", "trust"), undefined);
+  assert.equal(await said("verus", "trust", "--crate", "k"), "");
+  assert.equal((await readReceipt(root, "verus", "trust"))?.runs.length, 1);
+});
+
+test("a link in a crate to a package outside the project is another crate's, as a package inside the crate is", { skip: noLinks }, async t => {
+  const root = await project(t, true);
+  const outside = await project(t);
+  for (const file of [join(root, "k", "Cargo.toml"), join(root, "k", "src", "lib.rs"), join(outside, "dep", "Cargo.toml"), join(outside, "dep", "src", "lib.rs"), join(outside, "code", "made.rs"), join(outside, "code", "dep", "Cargo.toml")]) {
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, "");
+  }
+  const unbound = async () => await unboundFilesIn(root)("verus", [{ path: "k", folder: true }]);
+  await symlink(join(outside, "dep"), join(root, "k", "dep"), "junction");
+  assert.deepEqual(await unbound(), []);
+  await symlink(join(outside, "code"), join(root, "k", "code"), "junction");
+  assert.deepEqual(await unbound(), ["k/code"], "a folder that only holds a package has files of its own");
+});
+
 test("proved refuses a receipt that doesn't bind a file of its unit, and takes it once git reads the file", native, async t => {
   const root = await project(t, true);
   await writeFile(join(root, ".gitignore"), "*.proof.lean\n");
@@ -1047,6 +1237,71 @@ test("the files' fingerprint follows their content: a touched file keeps it; an 
   assert.equal(await worktreeState(await project(t)), undefined, "a folder outside git has none");
 });
 
+test("an edit to a file git marks assume-unchanged changes the fingerprint", native, async t => {
+  const root = await project(t, true);
+  execFileSync("git", ["-C", root, "add", "."]);
+  execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]);
+  const base = await worktreeState(root);
+  execFileSync("git", ["-C", root, "update-index", "--assume-unchanged", "lib.rs"]);
+  assert.equal(await worktreeState(root), base, "marking it changes nothing by itself");
+  await writeFile(join(root, "lib.rs"), "fn f() { 1 }\n");
+  assert.notEqual(await worktreeState(root), base, "an edit git doesn't list");
+  await writeFile(join(root, "lib.rs"), "fn f() {}\n");
+  assert.equal(await worktreeState(root), base, "the same content again");
+});
+
+test("a link to a folder that git doesn't track, a Windows junction too, keeps the fingerprint readable, leading it elsewhere changes it, and no file is shown read through it", { skip: noLinks }, async t => {
+  const root = await project(t, true);
+  for (const folder of ["one", "two"]) {
+    await mkdir(join(root, folder));
+    await writeFile(join(root, folder, "lib.rs"), "");
+  }
+  const base = await worktreeState(root);
+  await symlink(join(root, "one"), join(root, "k"), "junction");
+  const linked = await worktreeState(root);
+  assert.ok(linked, "git lists what is in a junction as if it were a folder");
+  assert.notEqual(linked, base);
+  assert.deepEqual(await unboundFilesIn(root)("pulse-c", [{ path: "k/lib.rs", folder: false }]), ["k/lib.rs"]);
+  assert.deepEqual(await unboundFilesIn(root)("pulse-c", [{ path: "one/lib.rs", folder: false }]), []);
+  await rm(join(root, "k"));
+  await symlink(join(root, "two"), join(root, "k"), "junction");
+  assert.notEqual(await worktreeState(root), linked);
+});
+
+test("an edit to a file git was told to skip changes the fingerprint, and one a sparse checkout leaves out keeps it readable", native, async t => {
+  const root = await project(t, true);
+  await mkdir(join(root, "docs"));
+  await writeFile(join(root, "docs", "a.md"), "a\n");
+  execFileSync("git", ["-C", root, "add", "."]);
+  const base = await worktreeState(root);
+  execFileSync("git", ["-C", root, "update-index", "--skip-worktree", "lib.rs"]);
+  assert.equal(await worktreeState(root), base);
+  await writeFile(join(root, "lib.rs"), "fn f() { 1 }\n");
+  assert.notEqual(await worktreeState(root), base);
+  await writeFile(join(root, "lib.rs"), "fn f() {}\n");
+  execFileSync("git", ["-C", root, "update-index", "--assume-unchanged", "lib.rs"]);
+  assert.equal(await worktreeState(root), base, "both marks at once");
+  await rm(join(root, "docs"), { recursive: true });
+  execFileSync("git", ["-C", root, "update-index", "--skip-worktree", "docs/a.md"]);
+  const sparse = await worktreeState(root);
+  assert.ok(sparse, "a file left out is no file that can't be read");
+  await writeFile(join(root, "lib.rs"), "fn f() { 2 }\n");
+  assert.notEqual(await worktreeState(root), sparse, "and the others are still read");
+});
+
+test("proved holds on a file git was told to assume unchanged until it changes", native, async t => {
+  const root = await project(t, true);
+  await planLinking(root, "fees", ["lib.rs"]);
+  await seed(root, atAttack("fees"));
+  execFileSync("git", ["-C", root, "add", "."]);
+  execFileSync("git", ["-C", root, "update-index", "--assume-unchanged", "lib.rs"]);
+  assert.ok(await issueReceipt(root, "verus", "trust", 0, [{ path: "", folder: true }], undefined, undefined, ["lib.rs"]));
+  await writeFile(join(root, "lib.rs"), "fn changed() {}\n");
+  await expectRefusal(root, "fees", "proved", /the project's files changed/);
+  await writeFile(join(root, "lib.rs"), "fn f() {}\n");
+  await recordStep(root, "fees", "proved");
+});
+
 test("a link is fingerprinted as git stores it, by its target's text, and a link put where a file was changes the fingerprint", { skip: needsNativeAddon || process.platform === "win32" }, async t => {
   const root = await project(t, true);
   await symlink("lib.rs", join(root, "link"));
@@ -1235,11 +1490,12 @@ type Exits = { trust: number; ready: number };
 
 /**
  * The registered backend `id`, with a trust account that exits as `exits.trust` says when it runs and a ready check that
- * exits as `exits.ready` said when it was made. Its trust gate is the real one.
+ * exits as `exits.ready` said when it was made. Its trust gate is the real one. The trust account says it read the files
+ * `read` gives and looked at the places `sought`, by their full paths.
  */
-function withFakeGates(id: string, exits: Exits): ProofBackend {
+function withFakeGates(id: string, exits: Exits, read: () => readonly string[] = () => [], sought: readonly string[] = []): ProofBackend {
   const real = registry.find(entry => entry.id === id)!;
-  const trust: BackendGate = { describe: "Checks the files it is given.", help: helpOf(id, "trust"), run: async args => ({ text: `checked ${args.join(" ")}`, exitCode: exits.trust }) };
+  const trust: BackendGate = { describe: "Checks the files it is given.", help: helpOf(id, "trust"), run: async args => ({ text: `checked ${args.join(" ")}`, exitCode: exits.trust, read: async () => ({ read: read(), sought }) }) };
   return { ...real, setup: { ...real.setup, ready: { argv: [process.execPath, "-e", `process.exit(${exits.ready})`] } }, tools: { ...real.tools, trust } };
 }
 
@@ -1561,7 +1817,7 @@ test("a passing TLC verdict supplies evidence without ending review, and a repea
   await seed(root, atAttack("refunds", ["tla"]));
   const tla = registry.find(entry => entry.id === "tla")!;
   let exitCode = 1;
-  const tlc: BackendGate = { describe: "Checks the model.", run: async () => ({ text: exitCode === 0 ? "PASS" : "FAIL", exitCode }) };
+  const tlc: BackendGate = { describe: "Checks the model.", run: async () => ({ text: exitCode === 0 ? "PASS" : "FAIL", exitCode, read: async () => ({ read: [], sought: [] }) }) };
   const check = () => tool(root, [{ ...tla, tools: { ...tla.tools, tlc } }], "tla", "tlc", "model/Safety.tla");
   assert.equal((await check()).code, 1);
   await expectRefusal(root, "refunds", "proved", /the last run of pdd-kit tool tla tlc failed \(exit 1\)/);
@@ -1588,7 +1844,7 @@ test("TLC needs every configuration beside a linked model to pass with its own m
   await seed(root, atAttack("refunds", ["tla"]));
   const tla = registry.find(entry => entry.id === "tla")!;
   let exitCode = 0;
-  const tlc: BackendGate = { describe: "Checks the model.", help: helpOf("tla", "tlc"), run: async () => ({ text: exitCode === 0 ? "PASS" : "FAIL", exitCode }) };
+  const tlc: BackendGate = { describe: "Checks the model.", help: helpOf("tla", "tlc"), run: async () => ({ text: exitCode === 0 ? "PASS" : "FAIL", exitCode, read: async () => ({ read: [], sought: [] }) }) };
   const check = async (spec: string, config?: string) => {
     const options = config === undefined ? [] : ["--config", `${dir}/${config}.cfg`];
     const result = await tool(root, [{ ...tla, tools: { ...tla.tools, tlc } }], "tla", "tlc", `${dir}/${spec}.tla`, ...options);
@@ -1652,7 +1908,7 @@ test("a proof that finishes after its input changed cannot record proved or leav
     describe: "Checks lib.rs while it is edited.",
     run: async () => {
       await writeFile(join(root, "lib.rs"), "fn changed() {}\n");
-      return { text: "checked", exitCode: 0 };
+      return { text: "checked", exitCode: 0, read: async () => ({ read: [], sought: [] }) };
     },
   };
   assert.deepEqual(await tool(root, [{ ...backend, tools: { ...backend.tools, trust } }], "verus", "trust"), { code: 0, out: "checked\n", err: "" });

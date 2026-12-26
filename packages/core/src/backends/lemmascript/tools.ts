@@ -13,7 +13,7 @@ import { programOnPath } from "../path-program.ts";
 import { UsageError, type ToolHelp } from "../tool-help.ts";
 import type { BackendGate, BackendTool, GateResult } from "../types.ts";
 import { justifiedLine } from "../../trust/ledger.ts";
-import { trustGateTool, trustTool } from "../trust-kit/tools.ts";
+import { fileWords, trustGateTool, trustTool } from "../trust-kit/tools.ts";
 import { accessorProblemsIn, plainDataAssumption } from "./accessors.ts";
 import { closureProblems } from "./closures.ts";
 import { defaultProblems } from "./defaults.ts";
@@ -281,7 +281,7 @@ const trustHelp: ToolHelp = {
 };
 
 /** The trust gate as `pdd-kit tool lemmascript trust` runs it, without `--report`. */
-const trustAlone = trustTool("lemmascript", trustHelp);
+const trustAlone = trustTool("lemmascript", trustHelp, async (args, root) => (await import("./read-files.ts")).lemmascriptReads(trustFiles(args).map(file => resolve(file)), root));
 
 /**
  * `pdd-kit tool lemmascript trust`: the trust gate. With `--report`, the gate runs on the other words exactly as without
@@ -293,7 +293,7 @@ const trust: BackendGate = {
   run: async (args, signal, context) => {
     if (!args.includes("--report")) return trustAlone.run(args, signal, context);
     const words = args.filter(word => word !== "--report");
-    const names = fileWords(words);
+    const names = trustFiles(words);
     // The project as it is before the gate reads any of it, which the report must find it still to be.
     const cwd = process.cwd();
     const root = await projectRoot(cwd, signal);
@@ -301,14 +301,13 @@ const trust: BackendGate = {
     const before = await snapshot(root, files, signal);
     const result = await trustAlone.run(words, signal, context) as GateResult & { audits?: Map<string, GateAudit> };
     const audits = result.audits ?? new Map<string, GateAudit>();
-    return { text: result.text, exitCode: result.exitCode, after: async signal => gateReport(names, files, root, before, audits, signal) };
+    return { text: result.text, exitCode: result.exitCode, ...result.read === undefined ? {} : { read: result.read }, after: async signal => gateReport(names, files, root, before, audits, signal) };
   },
 };
 
 /** The files a call of the trust gate names: its words but its options and their values. */
-function fileWords(words: readonly string[]): string[] {
-  const valued = new Set(["--audit", "--root"]);
-  return words.filter((word, at) => !word.startsWith("--") && !valued.has(words[at - 1] ?? ""));
+function trustFiles(words: readonly string[]): string[] {
+  return fileWords(words, ["--audit", "--root"]);
 }
 
 /**

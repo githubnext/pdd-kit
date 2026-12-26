@@ -3,7 +3,7 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -526,6 +526,17 @@ test("real TLC: pdd-kit tool tla tlc exits 0 only on a pass, and 1 on a violated
     const pass = await tlc("pass.cfg");
     assert.equal(pass.code, 0, pass.text);
     assert.match(pass.text, /^PASS: /);
+    // For its receipt, the run's files are those TLC parsed, none of its jar's, whatever the caller's locale.
+    await mkdir(join(dir, "\u00e9"));
+    await writeFile(join(dir, "\u00e9", "Base.tla"), "---- MODULE Base ----\nEXTENDS Naturals\nLimit == 1\n====\n");
+    await writeFile(join(dir, "\u00e9", "Main.tla"), "---- MODULE Main ----\nEXTENDS Base\nVARIABLE x\nInit == x = 0\nNext == x < Limit /\\ x' = x + 1\nSmall == x <= Limit\n====\n");
+    await writeFile(join(dir, "\u00e9", "Main.cfg"), "INIT Init\nNEXT Next\nINVARIANT Small\nCHECK_DEADLOCK FALSE\n");
+    const main = join(await realpath(dir), "\u00e9", "Main.tla");
+    const run = await tlaTools.tlc.run([main], signal());
+    assert.equal(run.exitCode, 0, run.text);
+    const { read, sought } = await run.read!(dir, signal());
+    assert.deepEqual([...new Set(read)].sort(), ["Base.tla", "Main.cfg", "Main.tla"].map(name => join(dirname(main), name)));
+    assert.ok(sought.includes(join(dirname(main), "Naturals.tla")), "TLC reads a standard module from beside the spec when one is there");
     const violated = await tlc("violated.cfg");
     assert.equal(violated.code, 1, violated.text);
     assert.match(violated.text, /^COUNTEREXAMPLE: invariant Small is violated/);
@@ -538,6 +549,36 @@ test("real TLC: pdd-kit tool tla tlc exits 0 only on a pass, and 1 on a violated
     const out: string[] = [];
     const broken = await runTool("tla", "tlc", [join(dir, "Broken.tla")], { out: text => void out.push(text), err: text => void out.push(text) }, signal(), registry);
     assert.equal(broken, 125, out.join(""));
+});
+
+test("real TLC: --config takes a configuration in any folder, names with spaces included, and TLC reads that one, not the one beside the spec", { timeout: 900_000 }, async t => {
+    const tools = await realTlaTools(t);
+    if (tools === undefined) return;
+    const dir = await realpath(temporary("pdd-kit-tlc-config-"));
+    const saved = process.env.PDD_KIT_TOOLS_HOME;
+    process.env.PDD_KIT_TOOLS_HOME = tools;
+    t.after(async () => {
+        if (saved === undefined) delete process.env.PDD_KIT_TOOLS_HOME;
+        else process.env.PDD_KIT_TOOLS_HOME = saved;
+        await rm(dir, { recursive: true, force: true });
+    });
+    const config = (invariant: string) => tlcConfig({ specification: "Spec", constants: { Max: "3" }, invariants: [invariant], checkDeadlock: false, fairness: "none" });
+    const spec = join(dir, "my model", "Counter.tla");
+    // The one beside the spec fails on Small, so only a run that read the named one passes, and the reverse.
+    for (const [file, invariant] of [["my model/Counter.cfg", "Small"], ["my model/In side.cfg", "Bounded"], ["my model/below/Below.cfg", "Bounded"], ["other place/My Pass.cfg", "Bounded"], ["other place/Fails.cfg", "Small"]] as const) {
+        await mkdir(dirname(join(dir, file)), { recursive: true });
+        await writeFile(join(dir, file), config(invariant));
+    }
+    await writeFile(spec, counter);
+    const exits = async (...file: string[]) => (await tlaTools.tlc.run([spec, ...file.length ? ["--config", join(dir, ...file)] : []], signal()));
+    assert.match((await exits()).text, /^COUNTEREXAMPLE: invariant Small is violated/);
+    for (const file of [["my model", "In side.cfg"], ["my model", "below", "Below.cfg"], ["other place", "My Pass.cfg"]]) {
+        const run = await exits(...file);
+        assert.match(run.text, /^PASS: /, file.join("/"));
+        assert.equal(run.exitCode, 0);
+        assert.deepEqual([...new Set((await run.read!(dir, signal())).read)].sort(), [join(dir, ...file), spec].sort());
+    }
+    assert.match((await exits("other place", "Fails.cfg")).text, /^COUNTEREXAMPLE: invariant Small is violated/);
 });
 
 test("real TLC: the prove command fails on a run that stopped with states left on its queue, which check and TLC's exit code both pass", { timeout: 900_000 }, async t => {

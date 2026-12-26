@@ -23,6 +23,10 @@ const javaOptions = ["-XX:+UseParallelGC"];
 export interface TlcRun {
   command: string;
   output: string;
+  /** The run's own temporary folder, gone once it ended, where TLC copied each standard module it read from its jar. */
+  scratch: string;
+  /** Set when TLC printed more than is kept, so `output` lacks part of what it said. */
+  cut: boolean;
   exitCode: number | null;
   timedOut: boolean;
 }
@@ -37,11 +41,14 @@ export async function runTlc(spec: string, options: { cwd: string; signal: Abort
   try {
     // Absolute and physical, as TLC runs in `cwd`; the folder mkdtemp made is removed whatever happens after.
     const meta = realPathAsStored(made);
-    const argv = ["java", ...javaOptions, `-Djava.io.tmpdir=${meta}`, "-cp", options.jar ?? tlaJar(), "tlc2.TLC", "-cleanup", "-metadir", join(meta, "states"), ...options.config === undefined ? [] : ["-config", options.config], ...options.args ?? [], spec];
+    // In UTF-8 whatever the caller's locale is, as its output is read, so TLC names a file by the name it has.
+    const argv = ["java", ...javaOptions, "-Dstdout.encoding=UTF-8", `-Djava.io.tmpdir=${meta}`, "-cp", options.jar ?? tlaJar(), "tlc2.TLC", "-cleanup", "-metadir", join(meta, "states"), ...options.config === undefined ? [] : ["-config", options.config], ...options.args ?? [], spec];
     const result = await runProcess(argv, { cwd: options.cwd, signal: options.signal, env: options.env, ...options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs } });
     return {
       command: argv.map(shellQuote).join(" "),
       output: [result.stdout, result.stderr, result.error ?? ""].filter(Boolean).join("\n"),
+      scratch: meta,
+      cut: result.stdout_truncated === true || result.stdout_open === true,
       exitCode: result.exit_code,
       timedOut: result.timed_out,
     };

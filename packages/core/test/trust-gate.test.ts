@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 import { bundleEmitted, emittedTrustGateBody } from "../scripts/trust-gate.ts";
+import { pathFrom } from "../src/workflows/lib/repository-paths.ts";
 import { lscPackage } from "../src/backends/lemmascript/lsc-package.ts";
 import { lscTypeScript, lemmascriptTrust, refuteCopy, refuteSpots, type Run } from "../src/backends/lemmascript/trust.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
@@ -248,6 +249,16 @@ test("pulse-c: PAL's own target facts and globals pass; an outside function's co
   assert.equal(passed.ok, true, passed.text);
   assert.match(passed.text, /^justified {2}the outside function ext_double, whose contract PAL assumes {2}lib\/pal_specs\.h:5 {2}\/\/ TRUSTED: the platform's doubling is audited$/m, "where PAL's run on the spec header places the contract, not the bare redeclaration PAL's main run names");
   assert.equal(lastLine(passed.text), "trust account: justified");
+  // For a receipt, the files the preprocessors opened, and apart from them the database the build generates.
+  const headers = ["lib/pal.h", "lib/quad.c"];
+  const own = (result: { read: string[] }) => result.read.map(file => pathFrom(root, file)).filter(file => !isAbsolute(file)).sort();
+  assert.deepEqual([own(passed), passed.generated], [headers, []]);
+  const quad = join(root, "lib/quad.c");
+  await writeFile(join(root, "compile_commands.json"), JSON.stringify([{ directory: root, file: quad, arguments: ["cc", "-c", quad] }]));
+  const generated = await run();
+  assert.equal(generated.ok, true, generated.text);
+  assert.deepEqual([own(generated), generated.generated], [headers, [join(root, "compile_commands.json")]]);
+  await rm(join(root, "compile_commands.json"));
 
   const alone = await run(false);
   assert.match(alone.text, /^MISSING {4}the outside function ext_double, whose contract PAL assumes {2}lib\/quad\.c:3 {2}\(PAL reads its contract at this declaration, which doesn't state it/m, "without the header's own run, the declaration PAL names must state the contract");
