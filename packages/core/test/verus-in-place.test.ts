@@ -2267,6 +2267,12 @@ test("real Verus: a macro that writes a verified impl where the source writes an
     const picked = (type: string) => `Tag<<${type} as Pick>::X> for T`;
     const lines = await account(lib(`#[place_macros::also(${picked("u8")})]\n${original(picked("u32"))}`));
     assert.equal(lines.filter(line => /^MISSING {4}trait impl Tag</.test(line)).length, 2, lines.join("\n"));
+    // There, two impls the source writes are each other's only when a macro was given one's tokens, however it is reached.
+    const pair = (before: string, after = "") => lib(`macro_rules! through { ($($held:tt)*) => { #[place_macros::shift] $($held)* } }\n${before}pub mod held {\n    use super::*;\n    impl ${picked("u32")} { fn f(&self) -> u64 { 99 } }\n    ::vstd::prelude::verus! { impl ${picked("u8")} { fn f(&self) -> (r: u64) { 1 } } }\n}\n${after}`);
+    for (const [files, count] of [[pair(""), 1], [pair("#[cfg_attr(all(), place_macros::same)]\n"), 2], [pair("through! {\n", "}\n"), 2]] as const) {
+        const said = await account(files);
+        assert.equal(said.filter(line => /^MISSING {4}trait impl Tag</.test(line)).length, count, said.join("\n"));
+    }
     const settled = await account(lib(`${proven(picked("u8"), "#[place_macros::same]\n")}${proven(picked("u32"))}${original("Tag<u8> for U")}`));
     assert.deepEqual(settled.filter(line => /^MISSING {4}trait impl Tag</.test(line)).map(line => /Tag<\S+ for \S+(?=,)/.exec(line)?.[0]), ["Tag<u8> for base_probe::U"], settled.join("\n"));
 });
