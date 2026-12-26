@@ -10,7 +10,7 @@ Status: draft
 
 - **What it does:** Checks a Rust crate's verification results, build differences, proof tests and reasons for trusted assumptions.
 - **Entrypoints:**
-  - `pdd-kit tool verus trust` → `trust`, `linkingOf`, `buildOnlyRefusal`, `takenOnTrust`, `trimmed`, `readVirForm`, `scanVirString`, `readVirEscapes`, `hexDigit`, `readVirSegment`, `readVirPathParts`, `rustSpans`, `closingBracket`, `lineOf`, `wordBefore`, `verusBlocks`, `attributeRanges`, `toStandInPoints`, `deriveListOpen`, `entryAt`, `derivedContext`, `readSpanText`, `localExpansionOf`, `keptToken`, `aroundOf`, `unmarkedAt`, `matchedInOrder`, `compiledOutCounts`, `globsOrRenames`, `useTreePaths`, `itemHeads`, `of`, `functionAudited`, `only`, `datatypeAudited`, `or`, `externalAudited`, `attributeItem`, `lineKey`, `piecesInOrder`: Checks a Rust crate's verification results, build differences, proof tests and reasons for trusted assumptions.
+  - `pdd-kit tool verus trust` → `trust`, `linkingOf`, `buildOnlyRefusal`, `takenOnTrust`, `trimmed`, `readVirForm`, `scanVirString`, `readVirEscapes`, `hexDigit`, `readVirSegment`, `readVirPathParts`, `rustSpans`, `closingBracket`, `lineOf`, `wordBefore`, `verusBlocks`, `attributeRanges`, `toStandInPoints`, `deriveListOpen`, `entryAt`, `derivedContext`, `readSpanText`, `localExpansionOf`, `keptToken`, `aroundOf`, `unmarkedAt`, `matchedInOrder`, `compiledOutCounts`, `globsOrRenames`, `useTreePaths`, `itemHeads`, `of`, `functionAudited`, `only`, `datatypeAudited`, `or`, `externalAudited`, `attributeItem`, `lineKey`, `piecesInOrder`, `implNeedsLine`: Checks a Rust crate's verification results, build differences, proof tests and reasons for trusted assumptions.
 
 [Module](__plan__.md) · [Research](../../../../../../research/packages/core/backends/verus/tools/trust.md) · [Proof strategy](../../../../../../research/packages/core/backends/verus/tools/trust.md#proof-strategy) · [Source](../../../../../../packages/core/src/backends/verus/tools.ts)
 
@@ -30,7 +30,7 @@ This is a proposed acceptance rule, not a reviewed proof claim.
 
 # Entrypoints
 
-## 1. `pdd-kit tool verus trust` → [`trust`](https://github.com/githubnext/pdd-kit/blob/65714b3bb140feac8076adb4d2b22cd8c48404f5/packages/core/src/backends/verus/tools.ts#L166), [`linkingOf`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/verus/attribute-rules.ts#L268-L275), `buildOnlyRefusal`, `takenOnTrust`, `trimmed`, `readVirForm`, `scanVirString`, `readVirEscapes`, `hexDigit`, `readVirSegment`, `readVirPathParts`, `rustSpans`, `closingBracket`, `lineOf`, `wordBefore`, `verusBlocks`, `attributeRanges`, `toStandInPoints`, `deriveListOpen`, `entryAt`, `derivedContext`, `readSpanText`, `localExpansionOf`, `keptToken`, `aroundOf`, `unmarkedAt`, `matchedInOrder`, `compiledOutCounts`, `globsOrRenames`, `useTreePaths`, `itemHeads`, `of`, `functionAudited`, `only`, `datatypeAudited`, `or`, `externalAudited`, `attributeItem`, `lineKey`, `piecesInOrder`
+## 1. `pdd-kit tool verus trust` → [`trust`](https://github.com/githubnext/pdd-kit/blob/65714b3bb140feac8076adb4d2b22cd8c48404f5/packages/core/src/backends/verus/tools.ts#L166), [`linkingOf`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/verus/attribute-rules.ts#L268-L275), `buildOnlyRefusal`, `takenOnTrust`, `trimmed`, `readVirForm`, `scanVirString`, `readVirEscapes`, `hexDigit`, `readVirSegment`, `readVirPathParts`, `rustSpans`, `closingBracket`, `lineOf`, `wordBefore`, `verusBlocks`, `attributeRanges`, `toStandInPoints`, `deriveListOpen`, `entryAt`, `derivedContext`, `readSpanText`, `localExpansionOf`, `keptToken`, `aroundOf`, `unmarkedAt`, `matchedInOrder`, `compiledOutCounts`, `globsOrRenames`, `useTreePaths`, `itemHeads`, `of`, `functionAudited`, `only`, `datatypeAudited`, `or`, `externalAudited`, `attributeItem`, `lineKey`, `piecesInOrder`, `implNeedsLine`
 
 - **Description:** Checks a Rust crate's verification results, build differences, proof tests and reasons for trusted assumptions.
 
@@ -521,6 +521,18 @@ export function piecesInOrder(items: ReportedItem[]): Piece[] {
   // Within the trusted pieces and within the code Verus ignores, each piece is offered in the order the account first reports it, and keyed by that first report
   //@ ensures forall(a: nat, forall(b: nat, a < b && b < \result.length && \result[a].ignored === \result[b].ignored ==> forall(n: nat, n < items.length && !items[n].assumption && items[n].id + " " + items[n].path === \result[b].identity && items[n].ignored === \result[b].ignored ==> exists(m: nat, m < n && !items[m].assumption && items[m].id + " " + items[m].path === \result[a].identity && items[m].ignored === \result[a].ignored))))
   //@ ensures forall(p: nat, p < \result.length ==> exists(m: nat, m < items.length && !items[m].assumption && items[m].id + " " + items[m].path === \result[p].identity && items[m].ignored === \result[p].ignored && \result[p].key === items[m].id + " " + items[m].name && forall(n: nat, n < m ==> !(!items[n].assumption && items[n].id + " " + items[n].path === \result[p].identity && items[n].ignored === \result[p].ignored))))
+```
+
+[`trust-list-rules.ts:284-290`](https://github.com/githubnext/pdd-kit/blob/4b88a15390df54ed0aab2e38e0309baf760659e9/packages/core/src/backends/verus/trust-list-rules.ts#L284-L290)
+
+```typescript
+export function implNeedsLine(isUnsafe: boolean, reported: number, compiled: number): boolean {
+  //@ type reported nat
+  //@ type compiled nat
+  // An impl Verus doesn't verify goes without a trust list line of its own only when it is safe and Verus's log reports at least as many impls like it as the build compiles
+  //@ ensures \result <==> (isUnsafe || reported < compiled)
+  return isUnsafe || reported < compiled;
+}
 ```
 
 </details>
@@ -7404,6 +7416,116 @@ Scenario: refuteFirstReportKeys
   Given the account reports external_body app::f named app::first, then again named app::second
   When  a claim says the piece is keyed "external_body app::second"
   Then  the claim doesn't prove: the first report keys the piece
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>An impl Verus doesn't verify goes without a trust list line of its own only when it is safe and Verus's log reports at least as many impls like it as the build compiles</summary>
+
+```mermaid
+flowchart LR
+  I["impl the build compiles, not verified"] --> U{"unsafe?"}
+  U -- yes --> L["needs a line: unsafe_impl Send for app::Handle"]
+  U -- no --> R{"log reports as many as the build compiles?"}
+  R -- no --> T["needs a line: trait_impl Eq for app::Kept"]
+  R -- yes --> N["no line: its methods or drop are listed"]
+```
+
+**Caption:** Every unsafe impl is named. A safe one is named unless the log's own items already stand for it.
+
+**Formal spec**
+
+[`trust-list-rules.ts:284-290`](https://github.com/githubnext/pdd-kit/blob/4b88a15390df54ed0aab2e38e0309baf760659e9/packages/core/src/backends/verus/trust-list-rules.ts#L284-L290)
+
+```typescript
+export function implNeedsLine(isUnsafe: boolean, reported: number, compiled: number): boolean {
+  //@ type reported nat
+  //@ type compiled nat
+  // An impl Verus doesn't verify goes without a trust list line of its own only when it is safe and Verus's log reports at least as many impls like it as the build compiles
+  //@ ensures \result <==> (isUnsafe || reported < compiled)
+  return isUnsafe || reported < compiled;
+}
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: spotUnsafeImplNeedsLine</summary>
+
+```gherkin
+@test @proved @spotUnsafeImplNeedsLine
+Scenario: spotUnsafeImplNeedsLine
+  Given an unsafe impl whose methods Verus's log reports
+  When  the account is compared with a trust list
+  Then  the impl still needs its own line
+```
+
+</details>
+
+<details>
+<summary>Scenario: spotReportedImplNeedsNoLine</summary>
+
+```gherkin
+@test @proved @spotReportedImplNeedsNoLine
+Scenario: spotReportedImplNeedsNoLine
+  Given a safe impl whose methods Verus's log reports
+  When  the account is compared with a trust list
+  Then  its methods' lines are enough
+```
+
+</details>
+
+<details>
+<summary>Scenario: spotUnreportedImplNeedsLine</summary>
+
+```gherkin
+@test @proved @spotUnreportedImplNeedsLine
+Scenario: spotUnreportedImplNeedsLine
+  Given a safe impl with no method, such as impl Eq for Kept
+  When  the account is compared with a trust list
+  Then  the impl needs a line, since the log reports nothing of it
+```
+
+</details>
+
+<details>
+<summary>Scenario: spotPartlyReportedImplsNeedLines</summary>
+
+```gherkin
+@test @proved @spotPartlyReportedImplsNeedLines
+Scenario: spotPartlyReportedImplsNeedLines
+  Given the build compiles 2 impls alike and the log reports 1
+  When  the account is compared with a trust list
+  Then  each needs a line, since neither can be told to be the one reported
+```
+
+</details>
+
+<details>
+<summary>Scenario: refuteUnsafeImplNeedsLine</summary>
+
+```gherkin
+@test @refuted @refuteUnsafeImplNeedsLine
+Scenario: refuteUnsafeImplNeedsLine
+  Given an unsafe impl whose methods Verus's log reports
+  When  a claim says it needs no line of its own
+  Then  the claim doesn't prove: unsafe is an assumption of its own
+```
+
+</details>
+
+<details>
+<summary>Scenario: refuteUnreportedImplNeedsLine</summary>
+
+```gherkin
+@test @refuted @refuteUnreportedImplNeedsLine
+Scenario: refuteUnreportedImplNeedsLine
+  Given a safe impl the log doesn't report
+  When  a claim says it needs no line
+  Then  the claim doesn't prove: nothing else in the list would name it
 ```
 
 </details>
