@@ -3,12 +3,12 @@ import { test } from "node:test";
 
 import { readTlcConfig, tlcConfigGaps } from "../src/backends/tla/config.ts";
 import { parseTlcOutput, type TlcOutcome, type TlcRunFacts } from "../src/backends/tla/output.ts";
-import { isCompletionLine, isDepthFirstLine, isErrorLine, isSimulationLine, isSymmetryLivenessWarning, isTraceHeader } from "../src/backends/tla/tlc-outcome-rules.ts";
+import { isCompletionLine, isConstraintLivenessWarning, isDepthFirstLine, isErrorLine, isSimulationLine, isSymmetryLivenessWarning, isTraceHeader } from "../src/backends/tla/tlc-outcome-rules.ts";
 import { seeded } from "./support/seeded.ts";
 
 /**
  * parseTlcOutput decided its verdict inline before the TLC rule decided it. These tests run the inline decision as it
- * was beside the rule on generated runs, and expect the same verdict, violation, reasons and counts every time.
+ * was, with each reason added since written the same way, beside the rule on generated runs, and expect the same verdict, violation, reasons and counts every time.
  */
 
 const completed = "Model checking completed. No error has been found.";
@@ -22,7 +22,10 @@ const violations: readonly [RegExp, (match: RegExpExecArray) => string][] = [
   [/^Error: Deadlock reached\.$/, () => "a deadlock is reached"],
 ];
 const traceHeaders = ["Error: The behavior up to this point is:", "Error: The following behavior constitutes a counter-example:"];
+const constraintWarnings = ["Warning: Declaring state or action constraints during liveness checking is dangerous", "Declaring state or action constraints during liveness checking is dangerous"];
 const symmetryLiveness = "the temporal properties were checked under symmetry, where TLC may miss a liveness violation: check them in a configuration without SYMMETRY";
+const constraintLiveness = "the temporal properties were checked under a constraint, where TLC may miss a liveness violation: bound the model in an action's guard instead, and check them in a configuration without CONSTRAINT or ACTION_CONSTRAINT";
+const constraintSilenced = "the configuration has both a constraint and a property, and -nowarning hides whether TLC warned of checking liveness under a constraint: run it again without -nowarning";
 const checksNothing = "the configuration names no invariant and no property and deadlock checking is off, so TLC checked nothing";
 
 function earlierReasons(lines: readonly string[], facts: TlcRunFacts): string[] {
@@ -37,6 +40,8 @@ function earlierReasons(lines: readonly string[], facts: TlcRunFacts): string[] 
   const config = facts.config === undefined ? undefined : readTlcConfig(facts.config);
   const gaps = config === undefined ? [] : tlcConfigGaps({ ...config, checkDeadlock: config.checkDeadlock && !facts.options?.includes("-deadlock") });
   if (gaps.includes("liveness-under-symmetry") || lines.some(line => line.startsWith("Warning: Declaring symmetry during liveness checking is dangerous"))) reasons.push(symmetryLiveness);
+  if (lines.some(line => constraintWarnings.some(warning => line.startsWith(warning)))) reasons.push(constraintLiveness);
+  else if (facts.options?.includes("-nowarning") && config !== undefined && config.constraints.length > 0 && config.properties.length > 0) reasons.push(constraintSilenced);
   if (gaps.includes("checks-nothing")) reasons.push(checksNothing);
   if (facts.exitCode !== undefined && facts.exitCode !== 0 && reasons.length === 0) reasons.push(`TLC exited ${facts.exitCode ?? "by signal"} without naming a violation or an error`);
   return reasons;
@@ -74,12 +79,13 @@ const outputLines = [
   "Running breadth-first search Model-Checking with fp 1 and seed 2 with 1 worker on 8 cores",
   "Running Random Simulation with seed 1 with 1 worker", "Running depth-first search Model-Checking with seed 1", "Running Random", " Running depth-first search",
   "Warning: Declaring symmetry during liveness checking is dangerous. Please check the TLC manual.", "Warning: Declaring symmetry",
+  `${constraintWarnings[0]}: Please read section 14.3.5.`, `${constraintWarnings[1]}: Please read section 14.3.5.`, "Warning: Declaring state or action constraints", " Declaring state or action constraints during liveness checking is dangerous",
   "Error: Invariant Bounded is violated.", "Error: Invariant Bounded is violated by the initial state:", "Error: Action property Step is violated.",
   "Error: Temporal properties were violated.", "Error: Deadlock reached.", "Error: The behavior up to this point is:",
   "Error: The following behavior constitutes a counter-example:", "Error: TLC threw an unexpected exception.", "Error:", "Error:😀", "Error: \uD800",
   "*** Errors: 1", "*** Errors: x", "State 1: <Initial predicate>", "/\\ x = 0", "", "😀", "\uDC00", "Starting...",
 ];
-const configs = [undefined, "SPECIFICATION Spec\nINVARIANT Safe\nCHECK_DEADLOCK FALSE\n", "SPECIFICATION Spec\nPROPERTY Live\nSYMMETRY Perms\n", "INIT Init\nNEXT Next\nCHECK_DEADLOCK FALSE\n", "INIT Init\nNEXT Next\n"];
+const configs = [undefined, "SPECIFICATION Spec\nINVARIANT Safe\nCHECK_DEADLOCK FALSE\n", "SPECIFICATION Spec\nPROPERTY Live\nSYMMETRY Perms\n", "INIT Init\nNEXT Next\nCHECK_DEADLOCK FALSE\n", "INIT Init\nNEXT Next\n", "SPECIFICATION Spec\nPROPERTY Live\nCONSTRAINT Bound\n", "SPECIFICATION Spec\nPROPERTIES Live\nACTION_CONSTRAINTS Step\n", "SPECIFICATION Spec\nINVARIANT Safe\nCONSTRAINT Bound\n"];
 
 /** Runs from a fixed seed, so every run asks the same: lines in any order, and every kind of ending. */
 function* runs(count: number) {
@@ -90,19 +96,24 @@ function* runs(count: number) {
     const lines: string[] = complete ? [outputLines[8]!, completed, outputLines[4]!, outputLines[7]!] : [];
     for (let i = 0; i < length; i++) lines.splice(next(lines.length + 1), 0, outputLines[next(outputLines.length)]!);
     const exitCode = [undefined, 0, 0, 12, null][next(5)];
-    const facts: TlcRunFacts = { ...exitCode === undefined ? {} : { exitCode }, ...next(8) === 0 ? { timedOut: true } : {}, config: configs[next(configs.length)], ...next(4) === 0 ? { options: ["-deadlock"] } : {} };
+    const facts: TlcRunFacts = { ...exitCode === undefined ? {} : { exitCode }, ...next(8) === 0 ? { timedOut: true } : {}, config: configs[next(configs.length)], options: [...next(4) === 0 ? ["-deadlock"] : [], ...next(4) === 0 ? ["-nowarning"] : []] };
     yield { output: lines.join(next(2) === 0 ? "\n" : "\r\n"), facts };
   }
 }
 
 test("the TLC rule gives every run the verdict, violation, reasons and counts the inline decision gave", () => {
   const kinds = new Map<string, number>();
+  let warned = 0, silenced = 0, constrained = 0;
   for (const { output, facts } of runs(30_000)) {
     const outcome = parseTlcOutput(output, facts);
     assert.deepEqual(verdictOf(outcome), earlierVerdict(output, facts), JSON.stringify({ output, facts }));
+    if (outcome.kind === "unchecked" && outcome.reasons.includes(constraintLiveness)) warned++;
+    if (outcome.kind === "unchecked" && outcome.reasons.includes(constraintSilenced)) silenced++;
+    if (outcome.kind === "pass" && /PROPERT/.test(facts.config ?? "") && /CONSTRAINT/.test(facts.config ?? "")) constrained++;
     kinds.set(outcome.kind, (kinds.get(outcome.kind) ?? 0) + 1);
   }
   for (const kind of ["pass", "counterexample", "error", "unchecked"]) assert.ok((kinds.get(kind) ?? 0) > 200, `${kind}: ${kinds.get(kind) ?? 0} runs`);
+  assert.ok(warned > 200 && silenced > 200 && constrained > 200, `${warned} warned, ${silenced} silenced, ${constrained} passed with a constraint and a property`);
 });
 
 test("node agrees with the line tests' contracts on every line, astral characters and lone surrogates among them", () => {
@@ -116,6 +127,7 @@ test("node agrees with the line tests' contracts on every line, astral character
       assert.equal(isSimulationLine(text), starts(text, "Running Random Simulation"), text);
       assert.equal(isDepthFirstLine(text), starts(text, "Running depth-first search"), text);
       assert.equal(isSymmetryLivenessWarning(text), starts(text, "Warning: Declaring symmetry during liveness checking is dangerous"), text);
+      assert.equal(isConstraintLivenessWarning(text), constraintWarnings.some(warning => starts(text, warning)), text);
     }
   }
 });

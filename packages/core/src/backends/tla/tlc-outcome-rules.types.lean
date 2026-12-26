@@ -14,6 +14,7 @@ structure TlcSeen where
   depthFirst : Bool
   timedOut : Bool
   livenessUnderSymmetry : Bool
+  livenessUnderConstraint : Bool
   checksNothing : Bool
   failedExit : Bool
 deriving Repr, Inhabited, DecidableEq
@@ -41,8 +42,14 @@ def isDepthFirstLine (line : String) : Bool :=
 def isSymmetryLivenessWarning (line : String) : Bool :=
   startsWithText line "Warning: Declaring symmetry during liveness checking is dangerous"
 
+def isConstraintLivenessWarning (line : String) : Bool :=
+  startsWithText line "Warning: Declaring state or action constraints during liveness checking is dangerous" ∨ startsWithText line "Declaring state or action constraints during liveness checking is dangerous"
+
+def constrainedLiveness (warned : Bool) (warningsOff : Bool) (hasConstraint : Bool) (hasProperty : Bool) : Bool :=
+  warned ∨ warningsOff ∧ hasConstraint ∧ hasProperty
+
 def completeRun (seen : TlcSeen) : Bool :=
-  seen.completed ∧ seen.counted ∧ seen.leftOnQueue ≤ 0 ∧ ¬(seen.simulation) ∧ ¬(seen.depthFirst) ∧ ¬(seen.timedOut) ∧ ¬(seen.failedExit) ∧ ¬(seen.livenessUnderSymmetry) ∧ ¬(seen.checksNothing)
+  seen.completed ∧ seen.counted ∧ seen.leftOnQueue ≤ 0 ∧ ¬(seen.simulation) ∧ ¬(seen.depthFirst) ∧ ¬(seen.timedOut) ∧ ¬(seen.failedExit) ∧ ¬(seen.livenessUnderSymmetry) ∧ ¬(seen.livenessUnderConstraint) ∧ ¬(seen.checksNothing)
 
 def tlcVerdict (seen : TlcSeen) : String :=
   if seen.violation then
@@ -63,8 +70,9 @@ def uncheckedReasons (seen : TlcSeen) : Array String :=
   let completed := if seen.completed then #[] else #["not-completed"]
   let counted := if ¬(seen.counted) then #["not-counted"] else if seen.leftOnQueue > 0 then #["left-on-queue"] else #[]
   let symmetry := if seen.livenessUnderSymmetry then #["liveness-under-symmetry"] else #[]
+  let constraint := if seen.livenessUnderConstraint then #["liveness-under-constraint"] else #[]
   let nothing := if seen.checksNothing then #["checks-nothing"] else #[]
-  let others := timeout ++ simulation ++ depthFirst ++ completed ++ counted ++ symmetry ++ nothing
+  let others := timeout ++ simulation ++ depthFirst ++ completed ++ counted ++ symmetry ++ constraint ++ nothing
   if seen.failedExit ∧ others.size = 0 then
     #["failed-exit"]
   else

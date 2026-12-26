@@ -42,13 +42,23 @@ method isSymmetryLivenessWarning (line : String) returns (res : Bool)
   do
     return Pure.isSymmetryLivenessWarning line
 
+method isConstraintLivenessWarning (line : String) returns (res : Bool)
+  ensures ensures_1: (res ↔ line.length ≥ 84 ∧ JSString.slice line 0 84 = "Warning: Declaring state or action constraints during liveness checking is dangerous" ∨ line.length ≥ 75 ∧ JSString.slice line 0 75 = "Declaring state or action constraints during liveness checking is dangerous" : Prop)
+  do
+    return Pure.isConstraintLivenessWarning line
+
+method constrainedLiveness (warned : Bool) (warningsOff : Bool) (hasConstraint : Bool) (hasProperty : Bool) returns (res : Bool)
+  ensures ensures_1: (res ↔ warned ∨ warningsOff ∧ hasConstraint ∧ hasProperty : Prop)
+  do
+    return Pure.constrainedLiveness warned warningsOff hasConstraint hasProperty
+
 method completeRun (seen : TlcSeen) returns (res : Bool)
-  ensures ensures_1: (res ↔ seen.completed ∧ seen.counted ∧ seen.leftOnQueue ≤ 0 ∧ ¬(seen.simulation) ∧ ¬(seen.depthFirst) ∧ ¬(seen.timedOut) ∧ ¬(seen.failedExit) ∧ ¬(seen.livenessUnderSymmetry) ∧ ¬(seen.checksNothing) : Prop)
+  ensures ensures_1: (res ↔ seen.completed ∧ seen.counted ∧ seen.leftOnQueue ≤ 0 ∧ ¬(seen.simulation) ∧ ¬(seen.depthFirst) ∧ ¬(seen.timedOut) ∧ ¬(seen.failedExit) ∧ ¬(seen.livenessUnderSymmetry) ∧ ¬(seen.livenessUnderConstraint) ∧ ¬(seen.checksNothing) : Prop)
   do
     return Pure.completeRun seen
 
 method tlcVerdict (seen : TlcSeen) returns (res : String)
-  ensures ensures_1: (res = "pass" ↔ ¬(seen.violation) ∧ ¬(seen.error) ∧ seen.completed ∧ seen.counted ∧ seen.leftOnQueue ≤ 0 ∧ ¬(seen.simulation) ∧ ¬(seen.depthFirst) ∧ ¬(seen.timedOut) ∧ ¬(seen.failedExit) ∧ ¬(seen.livenessUnderSymmetry) ∧ ¬(seen.checksNothing) : Prop)
+  ensures ensures_1: (res = "pass" ↔ ¬(seen.violation) ∧ ¬(seen.error) ∧ seen.completed ∧ seen.counted ∧ seen.leftOnQueue ≤ 0 ∧ ¬(seen.simulation) ∧ ¬(seen.depthFirst) ∧ ¬(seen.timedOut) ∧ ¬(seen.failedExit) ∧ ¬(seen.livenessUnderSymmetry) ∧ ¬(seen.livenessUnderConstraint) ∧ ¬(seen.checksNothing) : Prop)
   ensures ensures_2: (res = "counterexample" ↔ seen.violation : Prop)
   ensures ensures_3: (res = "error" ↔ ¬(seen.violation) ∧ seen.error : Prop)
   ensures ensures_4: (res = "pass" ∨ res = "counterexample" ∨ res = "error" ∨ res = "unchecked" : Prop)
@@ -56,7 +66,7 @@ method tlcVerdict (seen : TlcSeen) returns (res : String)
     return Pure.tlcVerdict seen
 
 method uncheckedReasons (seen : TlcSeen) returns (res : Array String)
-  ensures ensures_1: (res.size = 0 ↔ seen.completed ∧ seen.counted ∧ seen.leftOnQueue ≤ 0 ∧ ¬(seen.simulation) ∧ ¬(seen.depthFirst) ∧ ¬(seen.timedOut) ∧ ¬(seen.failedExit) ∧ ¬(seen.livenessUnderSymmetry) ∧ ¬(seen.checksNothing) : Prop)
+  ensures ensures_1: (res.size = 0 ↔ seen.completed ∧ seen.counted ∧ seen.leftOnQueue ≤ 0 ∧ ¬(seen.simulation) ∧ ¬(seen.depthFirst) ∧ ¬(seen.timedOut) ∧ ¬(seen.failedExit) ∧ ¬(seen.livenessUnderSymmetry) ∧ ¬(seen.livenessUnderConstraint) ∧ ¬(seen.checksNothing) : Prop)
   ensures ensures_2: (res.contains "timeout" ↔ seen.timedOut : Prop)
   ensures ensures_3: (res.contains "simulation" ↔ seen.simulation : Prop)
   ensures ensures_4: (res.contains "depth-first" ↔ seen.depthFirst : Prop)
@@ -64,8 +74,9 @@ method uncheckedReasons (seen : TlcSeen) returns (res : Array String)
   ensures ensures_6: (res.contains "not-counted" ↔ ¬(seen.counted) : Prop)
   ensures ensures_7: (res.contains "left-on-queue" ↔ seen.counted ∧ seen.leftOnQueue > 0 : Prop)
   ensures ensures_8: (res.contains "liveness-under-symmetry" ↔ seen.livenessUnderSymmetry : Prop)
-  ensures ensures_9: (res.contains "checks-nothing" ↔ seen.checksNothing : Prop)
-  ensures ensures_10: (res.contains "failed-exit" ↔ seen.failedExit ∧ seen.completed ∧ seen.counted ∧ seen.leftOnQueue ≤ 0 ∧ ¬(seen.simulation) ∧ ¬(seen.depthFirst) ∧ ¬(seen.timedOut) ∧ ¬(seen.livenessUnderSymmetry) ∧ ¬(seen.checksNothing) : Prop)
-  ensures ensures_11: (∀ k : Nat, k < res.size → res[k]! = "timeout" ∨ res[k]! = "simulation" ∨ res[k]! = "depth-first" ∨ res[k]! = "not-completed" ∨ res[k]! = "not-counted" ∨ res[k]! = "left-on-queue" ∨ res[k]! = "liveness-under-symmetry" ∨ res[k]! = "checks-nothing" ∨ res[k]! = "failed-exit" : Prop)
+  ensures ensures_9: (res.contains "liveness-under-constraint" ↔ seen.livenessUnderConstraint : Prop)
+  ensures ensures_10: (res.contains "checks-nothing" ↔ seen.checksNothing : Prop)
+  ensures ensures_11: (res.contains "failed-exit" ↔ seen.failedExit ∧ seen.completed ∧ seen.counted ∧ seen.leftOnQueue ≤ 0 ∧ ¬(seen.simulation) ∧ ¬(seen.depthFirst) ∧ ¬(seen.timedOut) ∧ ¬(seen.livenessUnderSymmetry) ∧ ¬(seen.livenessUnderConstraint) ∧ ¬(seen.checksNothing) : Prop)
+  ensures ensures_12: (∀ k : Nat, k < res.size → res[k]! = "timeout" ∨ res[k]! = "simulation" ∨ res[k]! = "depth-first" ∨ res[k]! = "not-completed" ∨ res[k]! = "not-counted" ∨ res[k]! = "left-on-queue" ∨ res[k]! = "liveness-under-symmetry" ∨ res[k]! = "liveness-under-constraint" ∨ res[k]! = "checks-nothing" ∨ res[k]! = "failed-exit" : Prop)
   do
     return Pure.uncheckedReasons seen
