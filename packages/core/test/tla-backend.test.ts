@@ -269,7 +269,7 @@ test("the check and prove commands run TLC from the pinned jar on every configur
         assert.ok(script.includes("tlc2.TLC -workers auto -cleanup"));
         assert.ok(script.includes("TLC checked nothing"), "a folder with no configuration fails");
     }
-    for (const refusal of ["UNCHECKED: TLC didn't finish exploring", "states left on its queue", "under SYMMETRY", "names no invariant and no property", "TLC found no state"]) {
+    for (const refusal of ["UNCHECKED: TLC didn't finish exploring", "states left on its queue", "under SYMMETRY", "under a CONSTRAINT or ACTION_CONSTRAINT", "names no invariant and no property", "TLC found no state"]) {
         assert.ok(prove.includes(refusal), refusal);
         assert.ok(!check.includes(refusal), refusal);
     }
@@ -657,6 +657,50 @@ test("real TLC: the tlc tool reads liveness under symmetry and a check of nothin
     assert.match(await tlc("deadlock.cfg", ["-deadlock"]), /^UNCHECKED, never proven:\n {2}- the configuration names no invariant and no property and deadlock checking is off/);
 
     assert.match(await tlc("named.cfg"), /^PASS: TLC explored all \d+ distinct reachable states/, "SYMMETRY naming an operator of the module is a configuration TLC runs");
+});
+
+test("real TLC: a liveness property under a constraint is unchecked in tlc and prove, warned of or silenced, and a safety property under one passes", { timeout: 900_000 }, async t => {
+    const tools = await realTlaTools(t);
+    if (tools === undefined) return;
+    const project = temporary("pdd-kit-tla-project-");
+    setVariables(t, { PDD_KIT_TOOLS_HOME: tools });
+    t.after(() => rm(project, { recursive: true, force: true }));
+    const spec = (module: string) => `---- MODULE ${module} ----\nEXTENDS Naturals\nVARIABLES x, done\nvars == <<x, done>>\nInit == x = 0 /\\ done = FALSE\nNext == x' = (x + 1) % 5 /\\ UNCHANGED done\nSpec == Init /\\ [][Next]_vars /\\ WF_vars(Next)\nFinishes == <>done\nSmall == [][x' < 100]_vars\nBound == x < 3\nStep == x' < 3\n====\n`;
+    const write = async (unitName: string, module: string, lines: string) => {
+        const folder = join(project, "verified", "tla", unitName);
+        await mkdir(folder, { recursive: true });
+        await writeFile(join(folder, `${module}.tla`), spec(module));
+        await writeFile(join(folder, `${module}.cfg`), `SPECIFICATION Spec\nCHECK_DEADLOCK FALSE\n${lines}\n`);
+        return join(folder, `${module}.tla`);
+    };
+    const tlc = async (file: string, options: readonly string[] = []) => (await tlaTools.tlc.run([file, ...options], signal())).text;
+    const warned = /^UNCHECKED, never proven:\n {2}- the temporal properties were checked under a constraint/;
+    const silenced = /^UNCHECKED, never proven:\n {2}- the configuration has both a constraint and a property, and -nowarning hides .*run it again without -nowarning\n\n/;
+
+    const live = {
+        State: await write("BoundedLiveness", "State", "PROPERTY Finishes\nCONSTRAINT Bound"),
+        Action: await write("BoundedLiveness", "Action", "PROPERTIES Finishes\nACTION_CONSTRAINT Step"),
+    };
+    for (const file of Object.values(live)) {
+        assert.match(await tlc(file), warned, file);
+        assert.match(await tlc(file, ["-tool"]), warned, "TLC's -tool prints the warning with no Warning: before it");
+        const quiet = await tlc(file, ["-nowarning"]);
+        assert.match(quiet, silenced, file);
+        assert.ok(!quiet.includes("Declaring state or action constraints"), "-nowarning silenced TLC's own warning");
+        assert.match(quiet, /Model checking completed\. No error has been found\./);
+    }
+    const refused = prove(project, tools, "Bounded liveness");
+    assert.equal(refused.status, 1, refused.stdout + refused.stderr);
+    for (const module of Object.keys(live)) assert.match(refused.stderr, new RegExp(`UNCHECKED: verified/tla/BoundedLiveness/${module}\\.cfg checks temporal properties under a CONSTRAINT or ACTION_CONSTRAINT`));
+
+    const safe = await write("BoundedSafety", "Safe", "PROPERTY Small\nCONSTRAINT Bound");
+    assert.match(await tlc(safe), /^PASS: /, "TLC doesn't warn of a safety property under a constraint");
+    assert.match(await tlc(safe, ["-nowarning"]), silenced, "with its warnings off, nothing shows the property is a safety one");
+    const proved = prove(project, tools, "Bounded safety");
+    assert.equal(proved.status, 0, proved.stdout + proved.stderr);
+
+    const invariant = await write("BoundedInvariant", "Inv", "INVARIANT Bound\nCONSTRAINT Bound");
+    assert.doesNotMatch(await tlc(invariant, ["-nowarning"]), /^UNCHECKED/, "a constraint with no property is no reason to refuse a silenced run");
 });
 
 test("on Windows the pinned Apalache is the release's apalache-mc.bat, which starts through cmd.exe, and a word cmd could read as more than one is refused before it runs", () => {

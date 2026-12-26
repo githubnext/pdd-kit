@@ -35,7 +35,7 @@ message sent but not yet applied), those steps must leave the mapped state uncha
 the spec.
 
 Liveness refines only when the model's fairness implies the spec's: check `Intended!Spec` with the spec's fairness
-conjuncts, without `SYMMETRY`.
+conjuncts, without `SYMMETRY` or a constraint.
 
 ## Trace replay: is the model a model of this code?
 

@@ -6,7 +6,7 @@ import «tlc-outcome-rules.test.types»
 
 set_option velvet.semantics.termination "total"
 
-method runWith (violation : Bool) (error : Bool) (completed : Bool) (counted : Bool) (leftOnQueue : Int) (simulation : Bool) (depthFirst : Bool) (timedOut : Bool) (livenessUnderSymmetry : Bool) (checksNothing : Bool) (failedExit : Bool) returns (res : TlcSeen)
+method runWith (violation : Bool) (error : Bool) (completed : Bool) (counted : Bool) (leftOnQueue : Int) (simulation : Bool) (depthFirst : Bool) (timedOut : Bool) (livenessUnderSymmetry : Bool) (livenessUnderConstraint : Bool) (checksNothing : Bool) (failedExit : Bool) returns (res : TlcSeen)
   ensures ensures_1: (res.violation = violation : Prop)
   ensures ensures_2: (res.error = error : Prop)
   ensures ensures_3: (res.completed = completed : Prop)
@@ -16,10 +16,11 @@ method runWith (violation : Bool) (error : Bool) (completed : Bool) (counted : B
   ensures ensures_7: (res.depthFirst = depthFirst : Prop)
   ensures ensures_8: (res.timedOut = timedOut : Prop)
   ensures ensures_9: (res.livenessUnderSymmetry = livenessUnderSymmetry : Prop)
-  ensures ensures_10: (res.checksNothing = checksNothing : Prop)
-  ensures ensures_11: (res.failedExit = failedExit : Prop)
+  ensures ensures_10: (res.livenessUnderConstraint = livenessUnderConstraint : Prop)
+  ensures ensures_11: (res.checksNothing = checksNothing : Prop)
+  ensures ensures_12: (res.failedExit = failedExit : Prop)
   do
-    return Pure.runWith violation error completed counted leftOnQueue simulation depthFirst timedOut livenessUnderSymmetry checksNothing failedExit
+    return Pure.runWith violation error completed counted leftOnQueue simulation depthFirst timedOut livenessUnderSymmetry livenessUnderConstraint checksNothing failedExit
 
 method spotCompleteRunPasses  returns (res : String)
   ensures ensures_1: (res = "pass" : Prop)
@@ -67,6 +68,31 @@ method spotSymmetryLiveness  returns (res : String)
   do
     return Pure.spotSymmetryLiveness
 
+method spotConstraintLiveness  returns (res : String)
+  ensures ensures_1: (res = "unchecked" : Prop)
+  do
+    return Pure.spotConstraintLiveness
+
+method spotConstraintWarned  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotConstraintWarned
+
+method spotConstraintSilenced  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotConstraintSilenced
+
+method spotSafetyUnderConstraint  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotSafetyUnderConstraint
+
+method spotSilencedWithoutProperty  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotSilencedWithoutProperty
+
 method spotChecksNothing  returns (res : String)
   ensures ensures_1: (res = "unchecked" : Prop)
   do
@@ -90,7 +116,8 @@ method spotCompleteRunHasNoReason  returns (res : Array String)
 method spotMarksGiveReasons  returns (res : Array String)
   ensures ensures_1: (res.contains "depth-first" : Prop)
   ensures ensures_2: (res.contains "liveness-under-symmetry" : Prop)
-  ensures ensures_3: (res.contains "checks-nothing" : Prop)
+  ensures ensures_3: (res.contains "liveness-under-constraint" : Prop)
+  ensures ensures_4: (res.contains "checks-nothing" : Prop)
   do
     return Pure.spotMarksGiveReasons
 

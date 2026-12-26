@@ -1,5 +1,5 @@
 import { readTlcConfig, tlcConfigGaps } from "./config.ts";
-import { isCompletionLine, isDepthFirstLine, isErrorLine, isSimulationLine, isSymmetryLivenessWarning, isTraceHeader, tlcVerdict, uncheckedReasons as uncheckedReasonCodes, type TlcSeen } from "./tlc-outcome-rules.ts";
+import { constrainedLiveness, isCompletionLine, isConstraintLivenessWarning, isDepthFirstLine, isErrorLine, isSimulationLine, isSymmetryLivenessWarning, isTraceHeader, tlcVerdict, uncheckedReasons as uncheckedReasonCodes, type TlcSeen } from "./tlc-outcome-rules.ts";
 import { printedText } from "../../workflows/lib/printed-path.ts";
 
 /** One state of a TLC trace: its number, the action that reached it (`Initial predicate` for the first) with where TLC says that action is, and each variable's value as TLC printed it. */
@@ -122,13 +122,15 @@ export interface TlcRunFacts {
   exitCode?: number | null;
   /** Whether a timeout stopped it. */
   timedOut?: boolean;
-  /** The configuration it checked, so a configuration that checks nothing, or checks liveness under symmetry, is not taken for a pass. */
+  /** The configuration it checked, so a configuration that checks nothing, or checks liveness under symmetry or, with TLC's warnings off, maybe under a constraint, is not taken for a pass. */
   config?: string;
-  /** The options TLC ran with, such as `-deadlock`, which turns deadlock checking off whatever the configuration says. */
+  /** The options TLC ran with, such as `-deadlock`, which turns deadlock checking off whatever the configuration says, or `-nowarning`, which hides TLC's warnings. */
   options?: readonly string[];
 }
 
 const symmetryLiveness = "the temporal properties were checked under symmetry, where TLC may miss a liveness violation: check them in a configuration without SYMMETRY";
+const constraintLiveness = "the temporal properties were checked under a constraint, where TLC may miss a liveness violation: bound the model in an action's guard instead, and check them in a configuration without CONSTRAINT or ACTION_CONSTRAINT";
+const constraintSilenced = "the configuration has both a constraint and a property, and -nowarning hides whether TLC warned of checking liveness under a constraint: run it again without -nowarning";
 const checksNothing = "the configuration names no invariant and no property and deadlock checking is off, so TLC checked nothing";
 
 const noState = "TLC found no state: none satisfies both the initial predicate and the constraints, so it explored nothing";
@@ -156,6 +158,7 @@ function seenOf(lines: readonly string[], facts: TlcRunFacts): TlcSeen {
     depthFirst: lines.some(isDepthFirstLine),
     timedOut: facts.timedOut === true,
     livenessUnderSymmetry: gaps.includes("liveness-under-symmetry") || lines.some(isSymmetryLivenessWarning),
+    livenessUnderConstraint: constrainedLiveness(lines.some(isConstraintLivenessWarning), facts.options?.includes("-nowarning") === true, config !== undefined && config.constraints.length > 0, config !== undefined && config.properties.length > 0),
     checksNothing: gaps.includes("checks-nothing") || foundNoState(lines),
     failedExit: facts.exitCode !== undefined && facts.exitCode !== 0,
   };
@@ -171,6 +174,7 @@ function uncheckedReasons(seen: TlcSeen, facts: TlcRunFacts, lines: readonly str
     "not-counted": "TLC printed no final count of the states it generated, found and left on its queue, so nothing shows it explored every reachable state",
     "left-on-queue": `TLC stopped with ${seen.leftOnQueue} states left on its queue, so those states and every state after them were never explored`,
     "liveness-under-symmetry": symmetryLiveness,
+    "liveness-under-constraint": lines.some(isConstraintLivenessWarning) ? constraintLiveness : constraintSilenced,
     "checks-nothing": foundNoState(lines) ? noState : checksNothing,
     "failed-exit": `TLC exited ${facts.exitCode ?? "by signal"} without naming a violation or an error`,
   };
@@ -181,8 +185,10 @@ function uncheckedReasons(seen: TlcSeen, facts: TlcRunFacts, lines: readonly str
  * What a TLC run found, from what it printed. A violation TLC names is a counterexample with its trace; any other
  * `Error:` is an error; a run that names neither is a pass only when TLC says it completed with no state left on its
  * queue and printed its final count of states, with at least one found, ran neither simulation nor a depth-bounded search, and didn't check
- * liveness under symmetry; when the configuration is given, its own reading (not TLC's warnings, which `-nowarning`
- * silences) decides whether it checks liveness under symmetry or checks nothing at all. Everything else is unchecked, never a pass.
+ * liveness under symmetry or under a constraint; when the configuration is given, its own reading (not TLC's warnings, which `-nowarning`
+ * silences) decides whether it checks liveness under symmetry or checks nothing at all. Only TLC's warning tells a
+ * liveness property under a constraint from a safety one, so a run with `-nowarning` of a configuration with both a
+ * constraint and a property is unchecked too. Everything else is unchecked, never a pass.
  */
 export function parseTlcOutput(output: string, facts: TlcRunFacts = {}): TlcOutcome {
   const lines = output.split(/\r?\n/).map(line => line.trimEnd());
