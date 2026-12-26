@@ -48,7 +48,8 @@ import { chainOf, folderVerdict, isMine } from "./account-folder-rules.ts";
 import { attributes, maskRust, wordEndingAt } from "./rusttext.ts";
 import { readPrinterStops, readVerusDocuments, readVerusRun, type VerusDocument, type VerusRun } from "../../readers/verus-run.ts";
 import { crateOf, isVstdPath } from "./trust-list-rules.ts";
-import { compareTrust, describeTrustItems, trustItems, type TrustItem } from "./trust.ts";
+import { implNeedsLine } from "./trust-list-rules.ts";
+import { compareTrust, describeTrustItems, trustItems, type TrustItem, type UnverifiedImpl } from "./trust.ts";
 import { TrustLedger } from "../../trust/ledger.ts";
 import { insideFolder } from "../../mcp/protocol-rules.ts";
 import { printedPath, printedTail } from "../../workflows/lib/printed-path.ts";
@@ -3227,6 +3228,38 @@ function compilersItemsOf(items: readonly TrustItem[], implNames: ReadonlyMap<Vi
   });
 }
 
+/**
+ * The impls of `unverified`, those one target's build compiles and Verus doesn't verify, that a trust list must name on a
+ * line of their own, each at the place `placeOf` gives: `compiled` holds every impl of that build Verus doesn't verify,
+ * and `items` what the target's log reports. The log reports an impl by its methods, or a type's Drop impl by its drop,
+ * when it places it where the build's is written or names its type.
+ */
+function implsToList(unverified: readonly CompiledImpl[], compiled: readonly CompiledImpl[], items: readonly TrustItem[], crate: string, root: string, target: string, placeOf: (source: Source, line: number) => { file: string; line: number }): UnverifiedImpl[] {
+  const typeOf = (self: string) => withoutGenerics(self).replace(/^&\s*(?:mut\s+)?/, "").replace(/\s+/g, "");
+  const reported = new Map<VirPathText, { trait: RustName; self: string; path?: string; line: number }>();
+  for (const item of items) {
+    if (item.ignored || item.trait === undefined) continue;
+    const trait = lastRustSegment(friendlyName(item.trait));
+    if (item.id === "drop") reported.set(item.path, { trait, self: friendlyName(item.path), line: 0 });
+    else if (item.id === "external") reported.set(parentPath(item.path), { trait, self: typeOf(item.implFor ?? ""), path: resolveFile(item.file, crate, root), line: item.line });
+  }
+  const needsLine = (impl: CompiledImpl) => {
+    const sameTrait = [...reported.values()].filter(entry => impl.traits.includes(entry.trait));
+    const alike = compiled.filter(other => other.traits.some(trait => impl.traits.includes(trait)));
+    const site = impl.site;
+    const forType = implNeedsLine(impl.unsafe, sameTrait.filter(entry => entry.self === impl.self).length, alike.filter(other => other.self === impl.self).length);
+    const atPlace = site === undefined || implNeedsLine(impl.unsafe, sameTrait.filter(entry => entry.path === site.source.path && entry.line === site.line).length, alike.filter(other => other.site?.source === site.source && other.site.line === site.line).length);
+    return forType && atPlace;
+  };
+  return unverified.flatMap((impl, index) => {
+    if (!needsLine(impl)) return [];
+    const at = impl.site ?? impl.region;
+    const type = impl.shown === impl.self ? impl.self : `${impl.shown} (${impl.self})`;
+    const name = `${impl.trait} for ${type}`.replace(/(?<![A-Za-z0-9_])r#/g, "").replace(/\s+/g, " ");
+    return [{ unsafe: impl.unsafe, name, identity: `${target} impl ${index}`, ...at === undefined ? { file: "", line: 1 } : placeOf(at.source, at.line) }];
+  });
+}
+
 /** The crate types Cargo links into a package's other targets (its `is_linkable`), so their runs build the library too. */
 const linkedKinds = ["lib", "rlib", "dylib", "proc-macro"];
 
@@ -3314,6 +3347,8 @@ export async function trustAccount(opened: string, expectFile: string | undefine
   // The items of each target's own log that are methods of an impl that target's build compiles and the account trusts
   // as the compiler's (see compilersImpl): compared with a trust list, they need no line.
   const compilersItems = new Set<TrustItem>();
+  // The impls the builds compile unverified that a trust list must name beside those items (see implsToList).
+  const listedImpls: UnverifiedImpl[] = [];
   const sources: Source[] = [];
   const config = await buildConfigProblems(crate, run, environment);
   lines.push(...environment.lines, ...config.lines);
@@ -3449,6 +3484,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
           if (impl === undefined) resolved.missing.push(`MISSING    drop ${friendlyName(drop.path)}  (rustc finds a Drop impl for it that Verus ignores, and none the build compiles is for it by its full path, so it can't be placed: write it as impl Drop for the type's own name in its own module)`);
         }
         const generated: string[] = [];
+        const unverified: CompiledImpl[] = [];
         const credited: { self: string; trait: string; path: string; line: number }[] = [];
         for (const impl of compiled.impls) {
           const lang = impl.traits.find(trait => rustcUses.has(trait));
@@ -3478,6 +3514,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
             continue;
           }
           if (!impl.unsafe && verified(impl)) continue;
+          unverified.push(impl);
           const what = impl.unsafe ? `unsafe impl ${impl.trait} for ${impl.shown}, an axiom whatever its trait` : `trait impl ${impl.trait} for ${impl.shown}, ${lang !== undefined ? "a trait rustc uses on its own" : "a trait Verus knows"}, which Verus doesn't verify${notBuiltin === undefined ? "" : `, written by a derive that isn't rustc's built-in (${notBuiltin})`}`;
           if (at === undefined) {
             resolved.missing.push(`MISSING    ${what}  (a ${impl.derived ? "derive" : "macro"} wrote it, and nothing places it where a TRUSTED comment can sit: write the impl by hand, with its comment)`);
@@ -3487,6 +3524,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
         }
         if (generated.length) lines.push(`--- ${generated.length} impl(s) rustc's built-in derives write, trusted as part of the compiler, so they need no TRUSTED comment`, ...generated);
         for (const item of compilersItemsOf(account.items ?? [], account.implNames, credited, dir, root)) compilersItems.add(item);
+        listedImpls.push(...implsToList(unverified, compiled.impls.filter(impl => !verified(impl)), account.items ?? [], dir, root, label, (source, line) => ({ file: pathFrom(crate, source.path), line })));
         // Every impl Verus's log lists as one it doesn't check of a trait it knows is among those read here: the build
         // compiles at least as many impls of that trait that Verus doesn't verify.
         const listed = new Map<RustName, Set<VirPathText>>();
@@ -3532,15 +3570,13 @@ export async function trustAccount(opened: string, expectFile: string | undefine
     const show = (path: string) => pathFrom(crate, path);
     const tests = await proofTests(ledger, dir, entry, packageSources, run, verusVersion, found.metadata, show);
     lines.push(...tests.lines);
-    // Without a trust list, each SPOT the package's sources mark is an obligation, and a test target's verified run that
-    // holds it its evidence.
-    if (expectFile === undefined) {
-      const spots = spotObligations(ledger, packageSources, show);
-      lines.push(...spots.lines);
-      for (const fn of tests.verified) {
-        const key = spotKey(show(fn.file), fn.line, fn.column, fn.name);
-        if (spots.keys.has(key)) ledger.evidence("spot", key, `a test target's run of ${entry.name}`);
-      }
+    // Each SPOT the package's sources mark is an obligation, and a test target's verified run that holds it its evidence.
+    // A trust list says what is taken on trust, never which tests may go unverified.
+    const spots = spotObligations(ledger, packageSources, show);
+    lines.push(...spots.lines);
+    for (const fn of tests.verified) {
+      const key = spotKey(show(fn.file), fn.line, fn.column, fn.name);
+      if (spots.keys.has(key)) ledger.evidence("spot", key, `a test target's run of ${entry.name}`);
     }
     problems.push(...tests.problems);
     if (!tests.complete) complete = false;
@@ -3567,7 +3603,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
     else {
       // Each difference from the list is a refusal: the account matches the list only where the ledger holds, every
       // target's run verified whole too.
-      const compared = compareTrust(all.filter(item => !compilersItems.has(item)), expected, expectFile);
+      const compared = compareTrust(all.filter(item => !compilersItems.has(item)), expected, expectFile, listedImpls);
       lines.push(compared.header, ...compared.differences.map(difference => ledger.refusal(difference)));
     }
     const verdict = ledger.verdict(expectFile);

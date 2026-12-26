@@ -4419,6 +4419,17 @@ function piecesInOrder(items) {
     }
     return pieces;
 }
+/**
+ * Whether an impl the build compiles and Verus doesn't verify needs a trust list line of its own: `reported` counts the
+ * impls Verus's log reports, each by its methods or its type's drop, where the build compiles `compiled` like this one.
+ */
+function implNeedsLine(isUnsafe, reported, compiled) {
+    //@ type reported nat
+    //@ type compiled nat
+    // An impl Verus doesn't verify goes without a trust list line of its own only when it is safe and Verus's log reports at least as many impls like it as the build compiles
+    //@ ensures \result <==> (isUnsafe || reported < compiled)
+    return isUnsafe || reported < compiled;
+}
 // The spot functions: exact answers, each proved from the contracts above alone, and each run by trust-list-rules.test.ts.
 // They sit here, beside the reader their contracts name: lsc 0.6.6 writes an imported function's contract into a test
 // module with that reader unqualified and without its module, so a spot in trust-list-rules.test.ts can't build.
@@ -4609,7 +4620,27 @@ function spotFirstReportKeys() {
         { id: "external_body", name: "app::second", path: "app::f", assumption: false, ignored: false },
     ]);
 }
-return { crateOf, isVstdPath, isToolchainCrate, functionAudited, datatypeAudited, externalAudited, trustFlagId, trustFlagAssumes, isBenignAttribute, isStructuralAttribute, isWordChar, bodylessSpec, attributeItem, itemKey, isListSpace, endsComment, keyFrom, lineKey, piecesInOrder, spotLinePlain, spotLineSpacing, spotLineComment, spotLineCarriageReturn, spotLineOnlyComment, spotLineBlank, spotCommentEndsAtCarriageReturn, spotExternalBody, spotAssumeTermination, spotBodylessSpec, spotUnknownFlag, spotUnknownValue, spotStructuralTrue, spotBenignTrue, spotFlagFalse, spotStructuralValue, spotKindWholeWord, spotVstdFunction, spotOtherCrateFunction, spotOwnFunction, spotUnnamedCrate, spotStdType, spotOwnType, spotOtherCrateType, spotUnnamedCrateType, spotDeclaredExternal, spotOwnExternal, spotToolchainExternal, spotOtherCrateExternal, spotUnnamedCrateExternal, spotTrustedFirst, spotAssumptionNoPiece, spotOnePiecePerIdentity, spotAccountOrder, spotFirstReportKeys };
+// pdd_spot: an unsafe impl needs a line of its own even when the log reports its methods.
+//@ ensures \result === true
+function spotUnsafeImplNeedsLine() {
+    return implNeedsLine(true, 1, 1);
+}
+// pdd_spot: a safe impl the log reports by its methods needs no second line.
+//@ ensures \result === false
+function spotReportedImplNeedsNoLine() {
+    return implNeedsLine(false, 1, 1);
+}
+// pdd_spot: a safe impl with no method, which the log doesn't report, needs a line.
+//@ ensures \result === true
+function spotUnreportedImplNeedsLine() {
+    return implNeedsLine(false, 0, 1);
+}
+// pdd_spot: when the log reports fewer impls than the build compiles alike, none can be told to be the one reported.
+//@ ensures \result === true
+function spotPartlyReportedImplsNeedLines() {
+    return implNeedsLine(false, 1, 2);
+}
+return { crateOf, isVstdPath, isToolchainCrate, functionAudited, datatypeAudited, externalAudited, trustFlagId, trustFlagAssumes, isBenignAttribute, isStructuralAttribute, isWordChar, bodylessSpec, attributeItem, itemKey, isListSpace, endsComment, keyFrom, lineKey, piecesInOrder, implNeedsLine, spotLinePlain, spotLineSpacing, spotLineComment, spotLineCarriageReturn, spotLineOnlyComment, spotLineBlank, spotCommentEndsAtCarriageReturn, spotExternalBody, spotAssumeTermination, spotBodylessSpec, spotUnknownFlag, spotUnknownValue, spotStructuralTrue, spotBenignTrue, spotFlagFalse, spotStructuralValue, spotKindWholeWord, spotVstdFunction, spotOtherCrateFunction, spotOwnFunction, spotUnnamedCrate, spotStdType, spotOwnType, spotOtherCrateType, spotUnnamedCrateType, spotDeclaredExternal, spotOwnExternal, spotToolchainExternal, spotOtherCrateExternal, spotUnnamedCrateExternal, spotTrustedFirst, spotAssumptionNoPiece, spotOnePiecePerIdentity, spotAccountOrder, spotFirstReportKeys, spotUnsafeImplNeedsLine, spotReportedImplNeedsNoLine, spotUnreportedImplNeedsLine, spotPartlyReportedImplsNeedLines };
 })();
 
 // trust.ts
@@ -4711,11 +4742,16 @@ const describeTrustItems = (items) => items.map(item => `${item.assumption ? "AS
  * `<id> <path>` per line, such as `external_body app::io::read_input`, blank lines and `#` comments ignored, each path
  * as Rust names it. Each line is one piece: two items Verus keeps apart that Rust names alike (in `mod m` and in `fn m`)
  * need a line each. Every item Verus trusts that the list doesn't name, and every listed piece Verus doesn't trust, is
- * printed; an assumption (`assume`, `admit`, `assume_termination`) is never a trusted piece, so it differs even when
+ * printed, and so is each of `impls` it doesn't name, as `unsafe_impl <trait> for <type>` or, for a safe one,
+ * `trait_impl <trait> for <type>`; an assumption (`assume`, `admit`, `assume_termination`) is never a trusted piece, so it differs even when
  * listed, and code Verus ignores that verified code can't reach needs no line. Gives back the comparison's heading and
  * each difference, none when both agree; the account refuses on each.
  */
-function compareTrust(items, expected, file) {
+function compareTrust(items, expected, file, impls = []) {
+    const reported = [
+        ...items.map(item => ({ id: item.id, name: friendlyName(item.path), path: item.path, file: item.file, line: item.line, assumption: item.assumption, ignored: item.ignored })),
+        ...impls.map(impl => ({ id: impl.unsafe ? "unsafe_impl" : "trait_impl", name: impl.name, path: impl.identity, file: impl.file, line: impl.line, assumption: false, ignored: false })),
+    ];
     const listed = new Map();
     for (const line of expected.split("\n")) {
         const key = lineKey(line);
@@ -4724,23 +4760,23 @@ function compareTrust(items, expected, file) {
     }
     const left = new Map(listed);
     const pieces = new Map();
-    for (const item of items) {
+    for (const item of reported) {
         if (item.assumption || item.ignored)
             continue;
-        const key = itemKey(item.id, friendlyName(item.path));
+        const key = itemKey(item.id, item.name);
         pieces.set(key, (pieces.get(key) ?? new Set()).add(item.path));
     }
     // Each piece takes a line that names it, in the order piecesInOrder gives: the trusted ones, then code Verus ignores.
     const taken = new Map();
-    for (const piece of piecesInOrder(items.map(item => ({ id: item.id, name: friendlyName(item.path), path: item.path, assumption: item.assumption, ignored: item.ignored })))) {
+    for (const piece of piecesInOrder(reported.map(({ id, name, path, assumption, ignored }) => ({ id, name, path, assumption, ignored })))) {
         const count = left.get(piece.key) ?? 0;
         if (count)
             left.set(piece.key, count - 1);
         taken.set(piece.identity, count > 0);
     }
     const lines = [];
-    for (const item of items) {
-        const key = itemKey(item.id, friendlyName(item.path));
+    for (const item of reported) {
+        const key = itemKey(item.id, item.name);
         const where = item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)";
         if (item.assumption)
             lines.push(`NOT LISTED ${key}  ${printedPath(item.file)}:${item.line}  an assumption is never a trusted piece`);
@@ -9601,6 +9637,7 @@ const { chainOf, folderVerdict, isMine } = module_backends_verus_account_folder_
 const { attributes, maskRust, wordEndingAt } = module_backends_verus_rusttext;
 const { readPrinterStops, readVerusDocuments, readVerusRun } = module_readers_verus_run;
 const { crateOf, isVstdPath } = module_backends_verus_trust_list_rules;
+const { implNeedsLine } = module_backends_verus_trust_list_rules;
 const { compareTrust, describeTrustItems, trustItems } = module_backends_verus_trust;
 const { TrustLedger } = module_trust_ledger;
 const { insideFolder } = module_mcp_protocol_rules;
@@ -12886,6 +12923,41 @@ function compilersItemsOf(items, implNames, compilers, crate, root) {
         return implsOf.get(key) === 1 && name.trait === friendlyName(item.trait) && path !== undefined && credited.has(`${key}\0${path}\0${name.line}`);
     });
 }
+/**
+ * The impls of `unverified`, those one target's build compiles and Verus doesn't verify, that a trust list must name on a
+ * line of their own, each at the place `placeOf` gives: `compiled` holds every impl of that build Verus doesn't verify,
+ * and `items` what the target's log reports. The log reports an impl by its methods, or a type's Drop impl by its drop,
+ * when it places it where the build's is written or names its type.
+ */
+function implsToList(unverified, compiled, items, crate, root, target, placeOf) {
+    const typeOf = (self) => withoutGenerics(self).replace(/^&\s*(?:mut\s+)?/, "").replace(/\s+/g, "");
+    const reported = new Map();
+    for (const item of items) {
+        if (item.ignored || item.trait === undefined)
+            continue;
+        const trait = lastRustSegment(friendlyName(item.trait));
+        if (item.id === "drop")
+            reported.set(item.path, { trait, self: friendlyName(item.path), line: 0 });
+        else if (item.id === "external")
+            reported.set(parentPath(item.path), { trait, self: typeOf(item.implFor ?? ""), path: resolveFile(item.file, crate, root), line: item.line });
+    }
+    const needsLine = (impl) => {
+        const sameTrait = [...reported.values()].filter(entry => impl.traits.includes(entry.trait));
+        const alike = compiled.filter(other => other.traits.some(trait => impl.traits.includes(trait)));
+        const site = impl.site;
+        const forType = implNeedsLine(impl.unsafe, sameTrait.filter(entry => entry.self === impl.self).length, alike.filter(other => other.self === impl.self).length);
+        const atPlace = site === undefined || implNeedsLine(impl.unsafe, sameTrait.filter(entry => entry.path === site.source.path && entry.line === site.line).length, alike.filter(other => other.site?.source === site.source && other.site.line === site.line).length);
+        return forType && atPlace;
+    };
+    return unverified.flatMap((impl, index) => {
+        if (!needsLine(impl))
+            return [];
+        const at = impl.site ?? impl.region;
+        const type = impl.shown === impl.self ? impl.self : `${impl.shown} (${impl.self})`;
+        const name = `${impl.trait} for ${type}`.replace(/(?<![A-Za-z0-9_])r#/g, "").replace(/\s+/g, " ");
+        return [{ unsafe: impl.unsafe, name, identity: `${target} impl ${index}`, ...at === undefined ? { file: "", line: 1 } : placeOf(at.source, at.line) }];
+    });
+}
 /** The crate types Cargo links into a package's other targets (its `is_linkable`), so their runs build the library too. */
 const linkedKinds = ["lib", "rlib", "dylib", "proc-macro"];
 /**
@@ -12969,6 +13041,8 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     // The items of each target's own log that are methods of an impl that target's build compiles and the account trusts
     // as the compiler's (see compilersImpl): compared with a trust list, they need no line.
     const compilersItems = new Set();
+    // The impls the builds compile unverified that a trust list must name beside those items (see implsToList).
+    const listedImpls = [];
     const sources = [];
     const config = await buildConfigProblems(crate, run, environment);
     lines.push(...environment.lines, ...config.lines);
@@ -13136,6 +13210,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                         resolved.missing.push(`MISSING    drop ${friendlyName(drop.path)}  (rustc finds a Drop impl for it that Verus ignores, and none the build compiles is for it by its full path, so it can't be placed: write it as impl Drop for the type's own name in its own module)`);
                 }
                 const generated = [];
+                const unverified = [];
                 const credited = [];
                 for (const impl of compiled.impls) {
                     const lang = impl.traits.find(trait => rustcUses.has(trait));
@@ -13167,6 +13242,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                     }
                     if (!impl.unsafe && verified(impl))
                         continue;
+                    unverified.push(impl);
                     const what = impl.unsafe ? `unsafe impl ${impl.trait} for ${impl.shown}, an axiom whatever its trait` : `trait impl ${impl.trait} for ${impl.shown}, ${lang !== undefined ? "a trait rustc uses on its own" : "a trait Verus knows"}, which Verus doesn't verify${notBuiltin === undefined ? "" : `, written by a derive that isn't rustc's built-in (${notBuiltin})`}`;
                     if (at === undefined) {
                         resolved.missing.push(`MISSING    ${what}  (a ${impl.derived ? "derive" : "macro"} wrote it, and nothing places it where a TRUSTED comment can sit: write the impl by hand, with its comment)`);
@@ -13178,6 +13254,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                     lines.push(`--- ${generated.length} impl(s) rustc's built-in derives write, trusted as part of the compiler, so they need no TRUSTED comment`, ...generated);
                 for (const item of compilersItemsOf(account.items ?? [], account.implNames, credited, dir, root))
                     compilersItems.add(item);
+                listedImpls.push(...implsToList(unverified, compiled.impls.filter(impl => !verified(impl)), account.items ?? [], dir, root, label, (source, line) => ({ file: pathFrom(crate, source.path), line })));
                 // Every impl Verus's log lists as one it doesn't check of a trait it knows is among those read here: the build
                 // compiles at least as many impls of that trait that Verus doesn't verify.
                 const listed = new Map();
@@ -13231,16 +13308,14 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
         const show = (path) => pathFrom(crate, path);
         const tests = await proofTests(ledger, dir, entry, packageSources, run, verusVersion, found.metadata, show);
         lines.push(...tests.lines);
-        // Without a trust list, each SPOT the package's sources mark is an obligation, and a test target's verified run that
-        // holds it its evidence.
-        if (expectFile === undefined) {
-            const spots = spotObligations(ledger, packageSources, show);
-            lines.push(...spots.lines);
-            for (const fn of tests.verified) {
-                const key = spotKey(show(fn.file), fn.line, fn.column, fn.name);
-                if (spots.keys.has(key))
-                    ledger.evidence("spot", key, `a test target's run of ${entry.name}`);
-            }
+        // Each SPOT the package's sources mark is an obligation, and a test target's verified run that holds it its evidence.
+        // A trust list says what is taken on trust, never which tests may go unverified.
+        const spots = spotObligations(ledger, packageSources, show);
+        lines.push(...spots.lines);
+        for (const fn of tests.verified) {
+            const key = spotKey(show(fn.file), fn.line, fn.column, fn.name);
+            if (spots.keys.has(key))
+                ledger.evidence("spot", key, `a test target's run of ${entry.name}`);
         }
         problems.push(...tests.problems);
         if (!tests.complete)
@@ -13280,7 +13355,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
         else {
             // Each difference from the list is a refusal: the account matches the list only where the ledger holds, every
             // target's run verified whole too.
-            const compared = compareTrust(all.filter(item => !compilersItems.has(item)), expected, expectFile);
+            const compared = compareTrust(all.filter(item => !compilersItems.has(item)), expected, expectFile, listedImpls);
             lines.push(compared.header, ...compared.differences.map(difference => ledger.refusal(difference)));
         }
         const verdict = ledger.verdict(expectFile);

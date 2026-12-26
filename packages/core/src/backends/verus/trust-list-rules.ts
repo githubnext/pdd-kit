@@ -277,6 +277,18 @@ export function piecesInOrder(items: ReportedItem[]): Piece[] {
   return pieces;
 }
 
+/**
+ * Whether an impl the build compiles and Verus doesn't verify needs a trust list line of its own: `reported` counts the
+ * impls Verus's log reports, each by its methods or its type's drop, where the build compiles `compiled` like this one.
+ */
+export function implNeedsLine(isUnsafe: boolean, reported: number, compiled: number): boolean {
+  //@ type reported nat
+  //@ type compiled nat
+  // An impl Verus doesn't verify goes without a trust list line of its own only when it is safe and Verus's log reports at least as many impls like it as the build compiles
+  //@ ensures \result <==> (isUnsafe || reported < compiled)
+  return isUnsafe || reported < compiled;
+}
+
 // The spot functions: exact answers, each proved from the contracts above alone, and each run by trust-list-rules.test.ts.
 // They sit here, beside the reader their contracts name: lsc 0.6.6 writes an imported function's contract into a test
 // module with that reader unqualified and without its module, so a spot in trust-list-rules.test.ts can't build.
@@ -501,4 +513,28 @@ export function spotFirstReportKeys(): Piece[] {
     { id: "external_body", name: "app::first", path: "app::f", assumption: false, ignored: false },
     { id: "external_body", name: "app::second", path: "app::f", assumption: false, ignored: false },
   ]);
+}
+
+// pdd_spot: an unsafe impl needs a line of its own even when the log reports its methods.
+//@ ensures \result === true
+export function spotUnsafeImplNeedsLine(): boolean {
+  return implNeedsLine(true, 1, 1);
+}
+
+// pdd_spot: a safe impl the log reports by its methods needs no second line.
+//@ ensures \result === false
+export function spotReportedImplNeedsNoLine(): boolean {
+  return implNeedsLine(false, 1, 1);
+}
+
+// pdd_spot: a safe impl with no method, which the log doesn't report, needs a line.
+//@ ensures \result === true
+export function spotUnreportedImplNeedsLine(): boolean {
+  return implNeedsLine(false, 0, 1);
+}
+
+// pdd_spot: when the log reports fewer impls than the build compiles alike, none can be told to be the one reported.
+//@ ensures \result === true
+export function spotPartlyReportedImplsNeedLines(): boolean {
+  return implNeedsLine(false, 1, 2);
 }

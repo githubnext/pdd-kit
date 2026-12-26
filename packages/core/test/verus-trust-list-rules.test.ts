@@ -121,3 +121,18 @@ test("the trust list comparison prints what it printed before, line for line, on
     assert.deepEqual(compareTrust(items, expected, "trusted.txt"), compareTrustBefore(items, expected, "trusted.txt"), JSON.stringify({ items, expected }));
   }
 });
+
+test("a trust list names each impl the build compiles unverified on a line of its own, and matches with all of them named", () => {
+  const impls = [
+    { unsafe: true, name: "Send for app::Handle", identity: "app --lib impl 0", file: "src/lib.rs", line: 7 },
+    { unsafe: true, name: "Send for app::Handle", identity: "app --bin tool impl 0", file: "src/main.rs", line: 3 },
+    { unsafe: false, name: "Tag<u32> for Vec<app::Kept> (app::Vec)", identity: "app --lib impl 1", file: "", line: 1 },
+  ];
+  const lines = ["unsafe_impl Send for app::Handle", "unsafe_impl Send for app::Handle", "trait_impl  Tag<u32> for Vec<app::Kept> (app::Vec)  # stated in the plan"];
+  assert.deepEqual(compareTrust([], lines.join("\n"), "trusted.txt", impls).differences, []);
+  assert.deepEqual(compareTrust([], "", "trusted.txt", impls).differences, [
+    "NOT LISTED unsafe_impl Send for app::Handle  src/lib.rs:7", "NOT LISTED unsafe_impl Send for app::Handle  src/main.rs:3", "NOT LISTED trait_impl Tag<u32> for Vec<app::Kept> (app::Vec)  (no source location)",
+  ]);
+  assert.match(compareTrust([], lines.slice(1).join("\n"), "trusted.txt", impls).differences.join("\n"), /^NOT LISTED unsafe_impl Send for app::Handle {2}src\/main\.rs:3 {2}\(the list names it 1 time\(s\), and Verus keeps 2 item\(s\) of this name apart/);
+  assert.match(compareTrust([], lines.join("\n"), "trusted.txt", impls.slice(1)).differences.join("\n"), /^LISTED BUT NOT FOUND unsafe_impl Send for app::Handle /);
+});

@@ -1,5 +1,5 @@
-import { temporary, withVariables } from "./support/hermetic.ts";
-import "./support/setup.ts";
+import { setVariables, temporary, withVariables } from "./support/hermetic.ts";
+import { personalHomes } from "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { chmod, cp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
@@ -1763,6 +1763,46 @@ test("real Verus: everyday verus! code passes the account with nothing to justif
     ].join("\n"));
     const imported = await trustAccount(dir, undefined, spawnCommand, verusRelease);
     assert.equal(imported.lines.at(-1), justifiedLine, imported.lines.join("\n"));
+});
+
+test("real Verus: compared with a trust list, the account still holds each SPOT to a verified run and each impl the build compiles unverified to a line, and matches once the list names them all", { skip: realVerus, timeout: 1_800_000 }, async t => {
+    await ownTargetDir(t, "verus-list-obligations");
+    setVariables(t, { PDD_KIT_TOOLS_HOME: personalHomes.tools });
+    const saved = process.env.PATH;
+    process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
+    t.after(() => { process.env.PATH = saved; });
+    const dir = await realProbe(t, "base_probe");
+    const list = join(dir, "trusted.txt");
+    const spot = (attributes = "") => `\n#[cfg(test)]\nmod spots {\n    use super::*;\n    use vstd::pervasive::runtime_assert;\n    verus! {\n    /// pdd_spot: three goes to four.\n    ${attributes}#[test]\n    fn spot_inc_three() {\n        let r = inc(3);\n        runtime_assert(r == 4);\n    }\n    } // verus!\n}\n`;
+    const proven = "use vstd::prelude::*;\nverus! {\npub struct Kept { pub x: u64 }\npub fn inc(x: u64) -> (r: u64) requires x < 1000, ensures r == x + 1, { x + 1 }\n} // verus!\n";
+    const account = async (source: string, listed: string) => {
+        await writeFile(join(dir, "src", "lib.rs"), source);
+        await writeFile(list, `# the plan's trusted pieces\n${listed}`);
+        return (await trustAccount(dir, list, spawnCommand, verusRelease)).lines;
+    };
+    const matches = (lines: string[]) => assert.equal(lines.at(-1), `trust account: matches ${list}`, lines.join("\n"));
+    const differs = (lines: string[]) => assert.equal(lines.at(-1), `trust account: DIFFERS from ${list}`, lines.join("\n"));
+
+    matches(await account(`${proven}${spot()}`, ""));
+    const uncompiled = await account(`${proven}${spot("#[cfg(any())]\n    ")}`, "");
+    assert.match(uncompiled.join("\n"), /^UNPROVEN {3}src\/lib\.rs:\d+ {2}spot src\/lib\.rs:\d+:\d+::spot_inc_three: /m);
+    differs(uncompiled);
+
+    const sent = `${proven}pub struct Handle(*const u8);\nunsafe impl Send for Handle {}\n`;
+    const unlisted = await account(sent, "");
+    assert.match(unlisted.join("\n"), /^NOT LISTED unsafe_impl Send for base_probe::Handle {2}src\/lib\.rs:7$/m, unlisted.join("\n"));
+    differs(unlisted);
+    matches(await account(sent, "unsafe_impl Send for base_probe::Handle\n"));
+    const gone = await account(proven, "unsafe_impl Send for base_probe::Handle\n");
+    assert.match(gone.join("\n"), /^LISTED BUT NOT FOUND unsafe_impl Send for base_probe::Handle /m);
+    differs(gone);
+
+    const written = `${proven}impl PartialEq for Kept { fn eq(&self, other: &Self) -> bool { self.x == other.x } }\nimpl Eq for Kept {}\nimpl Drop for Kept { fn drop(&mut self) {} }\n`;
+    const methods = await account(written, "");
+    const named = methods.flatMap(line => /^NOT LISTED (\S+ .*?) {2}/.exec(line)?.[1] ?? []);
+    assert.deepEqual(named.map(name => name.replace(/%\d+/, "%N")).sort(), ["drop base_probe::Kept", "external base_probe::impl&%N::eq", "trait_impl Eq for base_probe::Kept"], methods.join("\n"));
+    differs(methods);
+    matches(await account(written, `${named.join("\n")}\n`));
 });
 
 test("real Verus: a crate whose files open with doc comments for themselves (`//!`, `/*!`), in its root, a module file and an inline module, passes the account, since the copy the account builds still compiles", { skip: realVerus, timeout: 1_800_000 }, async t => {
