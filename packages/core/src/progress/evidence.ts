@@ -12,7 +12,7 @@ import { linkedFiles } from "../plans/plan-tests.ts";
 import { planVerdict } from "../plans/plan-verdict-rules.ts";
 import { planFile, readProjectFile, type PlanProgress, type ProgressRecord, type StepClaim } from "./progress-record.ts";
 import { crateBoundary, gobraInFingerprint, inFingerprint, readReceipt, stemOf, worktreeState } from "./receipts.ts";
-import { allCovered, checkedConfig, currentProof, evidenceNeeded, proofToolOf, receiptProblem, sourceCovers } from "./step-rules.ts";
+import { allCovered, checkedConfig, currentProof, evidenceNeeded, proofToolOf, receiptCause, receiptProblem, sourceCovers } from "./step-rules.ts";
 
 /** The text of the project's file `path`, read never through a link (see readProjectFile); undefined when it can't be. */
 const readText = (root: string, path: string) => readProjectFile(root, path).catch(() => undefined);
@@ -64,11 +64,14 @@ async function proofInputs(root: string, linked: string[], signal?: AbortSignal)
   }
 }
 
+/** Why the project can't keep a receipt, and the fix, loaded only here, so no status line or hook reads the mounts. */
+const receiptsRefused = async (root: string) => (await import("../windows-drive.ts")).receiptsRefusedBecause(root);
+
 /**
  * Why the plan's proof isn't shown to hold now: a backend's last proof run failed, or ran on other files, or the passing
  * runs together weren't given every file the plan proves to check.
  */
-async function provedRefusal(root: string, plan: PlanProgress | undefined, signal?: AbortSignal): Promise<string | undefined> {
+async function provedRefusal(root: string, plan: PlanProgress | undefined, signal: AbortSignal | undefined, refusedReceipts: typeof receiptsRefused): Promise<string | undefined> {
   const backends = plan?.backends ?? [];
   if (plan === undefined || backends.length === 0) return `pdd-kit doesn't know which backend proves this plan: record plan.backend --backend BACKEND first`;
   // The files as they are now, recomputed for this claim: a run shows them proved only when it ran on these.
@@ -129,12 +132,15 @@ async function provedRefusal(root: string, plan: PlanProgress | undefined, signa
     const passed = recorded.some(run => run.exitCode === 0);
     const exitCode = passed ? 0 : recorded[0]?.exitCode ?? 0;
     if (!Number.isSafeInteger(exitCode)) return `the recorded exit code for ${command} isn't a safe integer`;
-    const problem = receiptProblem(recorded.length > 0, exitCode, current.length > 0, complete);
+    const found = receiptProblem(recorded.length > 0, exitCode, current.length > 0, complete);
+    if (found === "uncovered" && "refused" in inputs) return inputs.refused;
+    const unkept = found === "" ? undefined : await refusedReceipts(root);
+    const problem = receiptCause(found, unkept === undefined);
+    if (problem === "unwritable") return `there is no receipt of a passing run of ${command} on the files as they are now, and none can be written here. ${unkept!.trimEnd().replace(/\.$/, "")}. Then run it again there, and finish independent review before recording proved`;
     if (problem === "none") return `no run of ${command} is recorded for this project: run it and finish independent review before recording proved`;
     if (problem === "failed") return `the last run of ${command} failed (exit ${recorded[0]!.exitCode}): fix what it named and run it again`;
     if (problem === "stale") return `the project's files changed since ${command} last passed: run it again and finish independent review before recording proved`;
     if (problem === "uncovered") {
-      if ("refused" in inputs) return inputs.refused;
       const uncovered = files.filter(file => !checked.includes(file));
       if (uncovered.length > 0) return `proved needs a passing run of ${runs.map(run => run.command).join(" or ")} covering: ${uncovered.map(printedPath).join(", ")}`;
       const missing = runs.filter(run => !contributing.includes(run.backend));
@@ -168,16 +174,16 @@ async function setUpRefusal(root: string, backend: string): Promise<string | und
 
 /**
  * Why the project's own files contradict `claim`, or undefined when they back it (or it needs no evidence): which
- * evidence a step needs is step-rules.ts's evidenceNeeded.
+ * evidence a step needs is step-rules.ts's evidenceNeeded. `refusedReceipts` says why the project can't keep a receipt.
  */
-export async function evidenceRefusal(root: string, record: ProgressRecord, claim: StepClaim, signal?: AbortSignal): Promise<string | undefined> {
+export async function evidenceRefusal(root: string, record: ProgressRecord, claim: StepClaim, signal?: AbortSignal, refusedReceipts = receiptsRefused): Promise<string | undefined> {
   const { target, step } = claim;
   const needed = evidenceNeeded(target.kind, step);
   if (needed === "setup-ready" && target.kind === "setup") return await setUpRefusal(root, target.backend);
   if (target.kind !== "plan") return undefined;
   const plan = record.plans.find(entry => entry.slug === target.slug);
   if (needed === "plan-ready") return await readyRefusal(root, target.slug, signal);
-  if (needed === "proved") return await provedRefusal(root, plan, signal);
+  if (needed === "proved") return await provedRefusal(root, plan, signal, refusedReceipts);
   if (needed === "shipped") return await shippedRefusal(root, plan);
   return undefined;
 }
