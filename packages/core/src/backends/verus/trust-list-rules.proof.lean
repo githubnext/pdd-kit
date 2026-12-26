@@ -858,9 +858,9 @@ prove_correct spotUnreportedImplNeedsLine by
   simp only [Named.mk_eq] at *
   simp_all
 
-prove_correct spotPartlyReportedImplsNeedLines by
-  velvet_vcgen [spotPartlyReportedImplsNeedLines] with expose_names
-  simp only [Pure.spotPartlyReportedImplsNeedLines]
+prove_correct spotSharedLineImplsNeedLines by
+  velvet_vcgen [spotSharedLineImplsNeedLines] with expose_names
+  simp only [Pure.spotSharedLineImplsNeedLines]
   have c0 := post_of_triple (implNeedsLine.spec false 1 2)
   generalize Pure.implNeedsLine false 1 2 = v0 at *
   simp only [Named.mk_eq] at *

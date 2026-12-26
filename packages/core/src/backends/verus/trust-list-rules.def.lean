@@ -175,10 +175,10 @@ method piecesInOrder (items : Array ReportedItem) returns (res : Array Piece)
       j := j + 1
     return pieces
 
-method implNeedsLine (isUnsafe : Bool) (reported : Nat) (compiled : Nat) returns (res : Bool)
-  ensures ensures_1: (res ↔ isUnsafe ∨ reported < compiled : Prop)
+method implNeedsLine (isUnsafe : Bool) (reported : Nat) (written : Nat) returns (res : Bool)
+  ensures ensures_1: (res ↔ isUnsafe ∨ reported = 0 ∨ written ≠ 1 : Prop)
   do
-    return Pure.implNeedsLine isUnsafe reported compiled
+    return Pure.implNeedsLine isUnsafe reported written
 
 method spotLinePlain  returns (res : String)
   ensures ensures_1: (res = "external_body app::io::read_input" : Prop)
@@ -388,7 +388,7 @@ method spotUnreportedImplNeedsLine  returns (res : Bool)
   do
     return Pure.spotUnreportedImplNeedsLine
 
-method spotPartlyReportedImplsNeedLines  returns (res : Bool)
+method spotSharedLineImplsNeedLines  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotPartlyReportedImplsNeedLines
+    return Pure.spotSharedLineImplsNeedLines

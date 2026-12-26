@@ -125,8 +125,8 @@ def keyFrom (line : String) (i : Nat) (inComment : Bool) (commentDone : Bool) (g
             keyFrom line (i + 1) false commentDone false (key ++ c)
 termination_by line.length - i
 
-def implNeedsLine (isUnsafe : Bool) (reported : Nat) (compiled : Nat) : Bool :=
-  isUnsafe ∨ reported < compiled
+def implNeedsLine (isUnsafe : Bool) (reported : Nat) (written : Nat) : Bool :=
+  isUnsafe ∨ reported = 0 ∨ written ≠ 1
 
 def spotExternalBody  : String :=
   attributeItem "is_external_body" "true" false
@@ -206,7 +206,7 @@ def spotReportedImplNeedsNoLine  : Bool :=
 def spotUnreportedImplNeedsLine  : Bool :=
   implNeedsLine false 0 1
 
-def spotPartlyReportedImplsNeedLines  : Bool :=
+def spotSharedLineImplsNeedLines  : Bool :=
   implNeedsLine false 1 2
 
 end Pure

@@ -214,7 +214,10 @@ export function firstPass(output: string): string | undefined {
   return starts.length > 1 ? output.slice(starts.at(-2)!, starts.at(-1)!) : undefined;
 }
 
-/** `text` with every `<…>` it holds left out, nested ones included, read bracket by bracket (`->` and `=>` are no brackets). */
+/**
+ * `text` with every `<…>` it holds left out, nested ones included, read bracket by bracket (`->` and `=>` are no brackets).
+ * What a `<…>` holds in brackets of another kind, such as the `{ 2 > 1 }` of a const argument, is passed over whole.
+ */
 export function withoutGenerics(text: string): string {
   let out = "";
   let depth = 0;
@@ -223,8 +226,26 @@ export function withoutGenerics(text: string): string {
     if (char === "<") depth++;
     else if (char === ">" && text[at - 1] !== "-" && text[at - 1] !== "=") depth = Math.max(0, depth - 1);
     else if (depth === 0) out += char;
+    else if ("{[(".includes(char)) at = closingBracket(text, at) - 1;
   }
   return out;
+}
+
+/** Where the impl head read from offset `at` of masked Rust `code` ends: at its body's `{` or its `;`, never at a brace a const argument or an array length holds. */
+function headEnd(code: string, at: number): number {
+  let depth = 0;
+  while (at < code.length) {
+    const char = code[at]!;
+    if (depth === 0 && (char === "{" || char === ";")) return at;
+    if ("{[(".includes(char)) {
+      at = closingBracket(code, at);
+      continue;
+    }
+    if (char === "<") depth++;
+    else if (char === ">" && code[at - 1] !== "-" && code[at - 1] !== "=") depth = Math.max(0, depth - 1);
+    at++;
+  }
+  return at;
 }
 
 /** Verus prints the crate once for each pass; the last is the one with the ghost code erased, the code the build compiles. */
@@ -582,17 +603,7 @@ export function implsIn(text: string, mask = maskRust(text)): ImplHead[] {
   }
   const places = placesOf(code, candidates.map(found => found.start));
   return candidates.map(({ start, keyword }) => {
-    let at = keyword + 4;
-    while (/\s/.test(code[at] ?? "")) at++;
-    if (code[at] === "<") {
-      let depth = 0;
-      for (; at < code.length; at++) {
-        if (code[at] === "<") depth++;
-        else if (code[at] === ">" && code[at - 1] !== "-" && code[at - 1] !== "=" && --depth === 0) { at++; break; }
-      }
-    }
-    let open = at;
-    while (open < code.length && code[open] !== "{" && code[open] !== ";") open++;
+    const open = headEnd(code, keyword + 4);
     const place = places.get(start)!;
     let boundary = start;
     while (boundary > 0 && !";{}".includes(code[boundary - 1]!)) boundary--;
@@ -616,44 +627,51 @@ export function implsIn(text: string, mask = maskRust(text)): ImplHead[] {
  * left out (`core::clone::Clone`, `From<sqlx::Error>`), or none for an inherent impl.
  */
 export function implTraitWritten(head: string): string | undefined {
-  return implParts(head)?.trait;
+  return implParts(head)?.trait.replace(/\s+/g, "").replace(/^!/, "").replace(/^::/, "");
 }
 
 /** The type an impl's head names it for as written, its `where` clause and spaces left out (`Box<P>`, `crate::P`). */
 export function implSelfWritten(head: string): string | undefined {
-  return implParts(head)?.self;
+  return implParts(head)?.self.replace(/\s+/g, "");
 }
 
+/** The trait and the type an impl's head names, each as written, its `where` clause left out, or none for an inherent impl. */
 function implParts(head: string): { trait: string; self: string } | undefined {
-  let at = /^(?:(?:default|unsafe)\s+)*impl\s*/.exec(head)?.[0].length;
-  if (at === undefined) return undefined;
-  if (head[at] === "<") {
-    let depth = 0;
-    for (; at < head.length; at++) {
-      if (head[at] === "<") depth++;
-      else if (head[at] === ">" && head[at - 1] !== "-" && head[at - 1] !== "=" && --depth === 0) { at++; break; }
-    }
-  }
-  const rest = head.slice(at);
+  const start = /^(?:(?:default|unsafe)\s+)*impl\s*/.exec(head)?.[0].length;
+  if (start === undefined) return undefined;
+  // The impl's own parameters, then the trait up to the first ` for ` in no bracket, then the type up to its ` where `.
+  const generic = head[start] === "<";
+  let trait = generic ? -1 : start;
+  let self = -1;
   let depth = 0;
-  for (let index = 0; index < rest.length; index++) {
-    if ("<([".includes(rest[index]!)) depth++;
-    else if (">)]".includes(rest[index]!) && rest[index - 1] !== "-" && rest[index - 1] !== "=") depth--;
-    else if (depth === 0 && rest.startsWith(" for ", index)) {
-      const self = rest.slice(index + 5);
-      const where = self.indexOf(" where ");
-      return { trait: rest.slice(0, index).replace(/\s+/g, "").replace(/^!/, "").replace(/^::/, ""), self: (where < 0 ? self : self.slice(0, where)).replace(/\s+/g, "") };
+  for (let at = start; at < head.length; at++) {
+    const char = head[at]!;
+    if ("{[(".includes(char)) at = closingBracket(head, at) - 1;
+    else if (char === "<") depth++;
+    else if (char === ">" && head[at - 1] !== "-" && head[at - 1] !== "=") {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0 && trait < 0) trait = at + 1;
+    } else if (depth === 0 && trait >= 0) {
+      if (self < 0 && head.startsWith(" for ", at)) {
+        self = at + 5;
+        at += 4;
+      } else if (self >= 0 && head.startsWith(" where ", at)) return { trait: head.slice(trait, self - 5), self: head.slice(self, at) };
     }
   }
-  return undefined;
+  return self < 0 ? undefined : { trait: head.slice(trait, self - 5), self: head.slice(self) };
 }
+
+/**
+ * Whether an impl's head can be read: it names a trait and a type (implParts), or it is an inherent impl's, which holds
+ * no ` for `. One that can't must stop its reader, since it may be a trait's impl.
+ */
+export const headReads = (head: string): boolean => implParts(head) !== undefined || !head.includes(" for ");
 
 /** The trait an impl's head names, as written (its last path segment, a negative impl's `!` left out), and the type it is for, or none for an inherent impl. */
 export function implTrait(head: string): { unsafe: boolean; trait: string; self: string } | undefined {
-  const plain = withoutGenerics(head);
-  const where = plain.indexOf(" where ");
-  const parts = /^((?:default )?unsafe )?(?:default )?impl ?(.*?) for (.*)$/.exec(where < 0 ? plain : plain.slice(0, where));
-  return parts ? { unsafe: parts[1] !== undefined, trait: parts[2]!.replace(/^!/, "").trim().split("::").at(-1)!.trim(), self: parts[3]!.trim() } : undefined;
+  const parts = implParts(head);
+  if (parts === undefined) return undefined;
+  return { unsafe: /^(?:default )?unsafe /.test(head), trait: withoutGenerics(parts.trait).trim().replace(/^!/, "").split("::").at(-1)!.trim(), self: withoutGenerics(parts.self).trim() };
 }
 
 /** The attributes that make an item reachable from outside Rust's names: linked by symbol, or installed by the runtime. */

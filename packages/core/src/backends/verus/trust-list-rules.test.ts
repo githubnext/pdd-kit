@@ -26,7 +26,7 @@ import {
   spotOwnExternal,
   spotOwnFunction,
   spotOwnType,
-  spotPartlyReportedImplsNeedLines,
+  spotSharedLineImplsNeedLines,
   spotReportedImplNeedsNoLine,
   spotStdType,
   spotStructuralTrue,
@@ -181,4 +181,4 @@ export function refuteUnreportedImplNeedsLine(): boolean {
 test("spotUnsafeImplNeedsLine", () => assert.equal(spotUnsafeImplNeedsLine(), true));
 test("spotReportedImplNeedsNoLine", () => assert.equal(spotReportedImplNeedsNoLine(), false));
 test("spotUnreportedImplNeedsLine", () => assert.equal(spotUnreportedImplNeedsLine(), true));
-test("spotPartlyReportedImplsNeedLines", () => assert.equal(spotPartlyReportedImplsNeedLines(), true));
+test("spotSharedLineImplsNeedLines", () => assert.equal(spotSharedLineImplsNeedLines(), true));

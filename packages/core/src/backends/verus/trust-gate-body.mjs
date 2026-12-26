@@ -4420,15 +4420,15 @@ function piecesInOrder(items) {
     return pieces;
 }
 /**
- * Whether an impl the build compiles and Verus doesn't verify needs a trust list line of its own: `reported` counts the
- * impls Verus's log reports, each by its methods or its type's drop, where the build compiles `compiled` like this one.
+ * Whether an impl the build compiles and Verus doesn't verify needs a trust list line of its own: `written` counts the
+ * impls written on its source line, itself among them, and `reported` those Verus's log reports there by their methods.
  */
-function implNeedsLine(isUnsafe, reported, compiled) {
+function implNeedsLine(isUnsafe, reported, written) {
     //@ type reported nat
-    //@ type compiled nat
-    // An impl Verus doesn't verify goes without a trust list line of its own only when it is safe and Verus's log reports at least as many impls like it as the build compiles
-    //@ ensures \result <==> (isUnsafe || reported < compiled)
-    return isUnsafe || reported < compiled;
+    //@ type written nat
+    // An impl Verus doesn't verify goes without a trust list line of its own only when it is safe, Verus's log reports an impl written on its line, and no other impl is written there
+    //@ ensures \result <==> (isUnsafe || reported === 0 || written !== 1)
+    return isUnsafe || reported === 0 || written !== 1;
 }
 // The spot functions: exact answers, each proved from the contracts above alone, and each run by trust-list-rules.test.ts.
 // They sit here, beside the reader their contracts name: lsc 0.6.6 writes an imported function's contract into a test
@@ -4635,12 +4635,12 @@ function spotReportedImplNeedsNoLine() {
 function spotUnreportedImplNeedsLine() {
     return implNeedsLine(false, 0, 1);
 }
-// pdd_spot: when the log reports fewer impls than the build compiles alike, none can be told to be the one reported.
+// pdd_spot: when two impls are written on one line, neither can be told to be the one the log reports.
 //@ ensures \result === true
-function spotPartlyReportedImplsNeedLines() {
+function spotSharedLineImplsNeedLines() {
     return implNeedsLine(false, 1, 2);
 }
-return { crateOf, isVstdPath, isToolchainCrate, functionAudited, datatypeAudited, externalAudited, trustFlagId, trustFlagAssumes, isBenignAttribute, isStructuralAttribute, isWordChar, bodylessSpec, attributeItem, itemKey, isListSpace, endsComment, keyFrom, lineKey, piecesInOrder, implNeedsLine, spotLinePlain, spotLineSpacing, spotLineComment, spotLineCarriageReturn, spotLineOnlyComment, spotLineBlank, spotCommentEndsAtCarriageReturn, spotExternalBody, spotAssumeTermination, spotBodylessSpec, spotUnknownFlag, spotUnknownValue, spotStructuralTrue, spotBenignTrue, spotFlagFalse, spotStructuralValue, spotKindWholeWord, spotVstdFunction, spotOtherCrateFunction, spotOwnFunction, spotUnnamedCrate, spotStdType, spotOwnType, spotOtherCrateType, spotUnnamedCrateType, spotDeclaredExternal, spotOwnExternal, spotToolchainExternal, spotOtherCrateExternal, spotUnnamedCrateExternal, spotTrustedFirst, spotAssumptionNoPiece, spotOnePiecePerIdentity, spotAccountOrder, spotFirstReportKeys, spotUnsafeImplNeedsLine, spotReportedImplNeedsNoLine, spotUnreportedImplNeedsLine, spotPartlyReportedImplsNeedLines };
+return { crateOf, isVstdPath, isToolchainCrate, functionAudited, datatypeAudited, externalAudited, trustFlagId, trustFlagAssumes, isBenignAttribute, isStructuralAttribute, isWordChar, bodylessSpec, attributeItem, itemKey, isListSpace, endsComment, keyFrom, lineKey, piecesInOrder, implNeedsLine, spotLinePlain, spotLineSpacing, spotLineComment, spotLineCarriageReturn, spotLineOnlyComment, spotLineBlank, spotCommentEndsAtCarriageReturn, spotExternalBody, spotAssumeTermination, spotBodylessSpec, spotUnknownFlag, spotUnknownValue, spotStructuralTrue, spotBenignTrue, spotFlagFalse, spotStructuralValue, spotKindWholeWord, spotVstdFunction, spotOtherCrateFunction, spotOwnFunction, spotUnnamedCrate, spotStdType, spotOwnType, spotOtherCrateType, spotUnnamedCrateType, spotDeclaredExternal, spotOwnExternal, spotToolchainExternal, spotOtherCrateExternal, spotUnnamedCrateExternal, spotTrustedFirst, spotAssumptionNoPiece, spotOnePiecePerIdentity, spotAccountOrder, spotFirstReportKeys, spotUnsafeImplNeedsLine, spotReportedImplNeedsNoLine, spotUnreportedImplNeedsLine, spotSharedLineImplsNeedLines };
 })();
 
 // trust.ts
@@ -7615,7 +7615,10 @@ function firstPass(output) {
     const starts = [...output.matchAll(/^#!\[feature\(prelude_import\)\]/gm)].map(match => match.index);
     return starts.length > 1 ? output.slice(starts.at(-2), starts.at(-1)) : undefined;
 }
-/** `text` with every `<…>` it holds left out, nested ones included, read bracket by bracket (`->` and `=>` are no brackets). */
+/**
+ * `text` with every `<…>` it holds left out, nested ones included, read bracket by bracket (`->` and `=>` are no brackets).
+ * What a `<…>` holds in brackets of another kind, such as the `{ 2 > 1 }` of a const argument, is passed over whole.
+ */
 function withoutGenerics(text) {
     let out = "";
     let depth = 0;
@@ -7627,8 +7630,29 @@ function withoutGenerics(text) {
             depth = Math.max(0, depth - 1);
         else if (depth === 0)
             out += char;
+        else if ("{[(".includes(char))
+            at = closingBracket(text, at) - 1;
     }
     return out;
+}
+/** Where the impl head read from offset `at` of masked Rust `code` ends: at its body's `{` or its `;`, never at a brace a const argument or an array length holds. */
+function headEnd(code, at) {
+    let depth = 0;
+    while (at < code.length) {
+        const char = code[at];
+        if (depth === 0 && (char === "{" || char === ";"))
+            return at;
+        if ("{[(".includes(char)) {
+            at = closingBracket(code, at);
+            continue;
+        }
+        if (char === "<")
+            depth++;
+        else if (char === ">" && code[at - 1] !== "-" && code[at - 1] !== "=")
+            depth = Math.max(0, depth - 1);
+        at++;
+    }
+    return at;
 }
 /** Verus prints the crate once for each pass; the last is the one with the ghost code erased, the code the build compiles. */
 function erasedPass(output) {
@@ -7997,23 +8021,7 @@ function implsIn(text, mask = maskRust(text)) {
     }
     const places = placesOf(code, candidates.map(found => found.start));
     return candidates.map(({ start, keyword }) => {
-        let at = keyword + 4;
-        while (/\s/.test(code[at] ?? ""))
-            at++;
-        if (code[at] === "<") {
-            let depth = 0;
-            for (; at < code.length; at++) {
-                if (code[at] === "<")
-                    depth++;
-                else if (code[at] === ">" && code[at - 1] !== "-" && code[at - 1] !== "=" && --depth === 0) {
-                    at++;
-                    break;
-                }
-            }
-        }
-        let open = at;
-        while (open < code.length && code[open] !== "{" && code[open] !== ";")
-            open++;
+        const open = headEnd(code, keyword + 4);
         const place = places.get(start);
         let boundary = start;
         while (boundary > 0 && !";{}".includes(code[boundary - 1]))
@@ -8037,48 +8045,55 @@ function implsIn(text, mask = maskRust(text)) {
  * left out (`core::clone::Clone`, `From<sqlx::Error>`), or none for an inherent impl.
  */
 function implTraitWritten(head) {
-    return implParts(head)?.trait;
+    return implParts(head)?.trait.replace(/\s+/g, "").replace(/^!/, "").replace(/^::/, "");
 }
 /** The type an impl's head names it for as written, its `where` clause and spaces left out (`Box<P>`, `crate::P`). */
 function implSelfWritten(head) {
-    return implParts(head)?.self;
+    return implParts(head)?.self.replace(/\s+/g, "");
 }
+/** The trait and the type an impl's head names, each as written, its `where` clause left out, or none for an inherent impl. */
 function implParts(head) {
-    let at = /^(?:(?:default|unsafe)\s+)*impl\s*/.exec(head)?.[0].length;
-    if (at === undefined)
+    const start = /^(?:(?:default|unsafe)\s+)*impl\s*/.exec(head)?.[0].length;
+    if (start === undefined)
         return undefined;
-    if (head[at] === "<") {
-        let depth = 0;
-        for (; at < head.length; at++) {
-            if (head[at] === "<")
-                depth++;
-            else if (head[at] === ">" && head[at - 1] !== "-" && head[at - 1] !== "=" && --depth === 0) {
-                at++;
-                break;
-            }
-        }
-    }
-    const rest = head.slice(at);
+    // The impl's own parameters, then the trait up to the first ` for ` in no bracket, then the type up to its ` where `.
+    const generic = head[start] === "<";
+    let trait = generic ? -1 : start;
+    let self = -1;
     let depth = 0;
-    for (let index = 0; index < rest.length; index++) {
-        if ("<([".includes(rest[index]))
+    for (let at = start; at < head.length; at++) {
+        const char = head[at];
+        if ("{[(".includes(char))
+            at = closingBracket(head, at) - 1;
+        else if (char === "<")
             depth++;
-        else if (">)]".includes(rest[index]) && rest[index - 1] !== "-" && rest[index - 1] !== "=")
-            depth--;
-        else if (depth === 0 && rest.startsWith(" for ", index)) {
-            const self = rest.slice(index + 5);
-            const where = self.indexOf(" where ");
-            return { trait: rest.slice(0, index).replace(/\s+/g, "").replace(/^!/, "").replace(/^::/, ""), self: (where < 0 ? self : self.slice(0, where)).replace(/\s+/g, "") };
+        else if (char === ">" && head[at - 1] !== "-" && head[at - 1] !== "=") {
+            depth = Math.max(0, depth - 1);
+            if (depth === 0 && trait < 0)
+                trait = at + 1;
+        }
+        else if (depth === 0 && trait >= 0) {
+            if (self < 0 && head.startsWith(" for ", at)) {
+                self = at + 5;
+                at += 4;
+            }
+            else if (self >= 0 && head.startsWith(" where ", at))
+                return { trait: head.slice(trait, self - 5), self: head.slice(self, at) };
         }
     }
-    return undefined;
+    return self < 0 ? undefined : { trait: head.slice(trait, self - 5), self: head.slice(self) };
 }
+/**
+ * Whether an impl's head can be read: it names a trait and a type (implParts), or it is an inherent impl's, which holds
+ * no ` for `. One that can't must stop its reader, since it may be a trait's impl.
+ */
+const headReads = (head) => implParts(head) !== undefined || !head.includes(" for ");
 /** The trait an impl's head names, as written (its last path segment, a negative impl's `!` left out), and the type it is for, or none for an inherent impl. */
 function implTrait(head) {
-    const plain = withoutGenerics(head);
-    const where = plain.indexOf(" where ");
-    const parts = /^((?:default )?unsafe )?(?:default )?impl ?(.*?) for (.*)$/.exec(where < 0 ? plain : plain.slice(0, where));
-    return parts ? { unsafe: parts[1] !== undefined, trait: parts[2].replace(/^!/, "").trim().split("::").at(-1).trim(), self: parts[3].trim() } : undefined;
+    const parts = implParts(head);
+    if (parts === undefined)
+        return undefined;
+    return { unsafe: /^(?:default )?unsafe /.test(head), trait: withoutGenerics(parts.trait).trim().replace(/^!/, "").split("::").at(-1).trim(), self: withoutGenerics(parts.self).trim() };
 }
 /** The attributes that make an item reachable from outside Rust's names: linked by symbol, or installed by the runtime. */
 const linkingAttribute = /#\[(?:unsafe\()?(?:no_mangle|export_name|link_section|global_allocator|panic_handler|used)\b/;
@@ -8144,7 +8159,7 @@ async function buildScriptProblem(path) {
     const match = lookingForVerus.exec(maskRust(text).code.replace(/\s+/g, " ") + text.replace(/\s+/g, " "));
     return match ? `BUILD SCRIPT ${printedPath(path)} mentions \`${match[0]}\`: a build script that can tell a verifier run from a build can hand the verifier other cfgs or code than what ships` : undefined;
 }
-return { expandedItems, ghostNames, firstPass, withoutGenerics, erasedPass, expansionDifferences, macroDefinitions, functionCount, placesOf, implsIn, implTraitWritten, implSelfWritten, implTrait, buildScriptProblem };
+return { expandedItems, ghostNames, firstPass, withoutGenerics, erasedPass, expansionDifferences, macroDefinitions, functionCount, placesOf, implsIn, implTraitWritten, implSelfWritten, headReads, implTrait, buildScriptProblem };
 })();
 
 // verus-run.ts
@@ -9628,7 +9643,7 @@ const { pathFrom } = module_workflows_lib_repository_paths;
 const { hostPlatform, patternsOf, platformsText, systemLine, systemProgramLine } = module_backends_verus_system;
 const { findUnzipLines, unzipLine } = module_backends_unzip_rules;
 const { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset } = module_backends_verus_derives;
-const { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, implSelfWritten, implsIn, implTrait, implTraitWritten, macroDefinitions, placesOf, withoutGenerics } = module_backends_verus_expand;
+const { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, headReads, implSelfWritten, implsIn, implTrait, implTraitWritten, macroDefinitions, placesOf, withoutGenerics } = module_backends_verus_expand;
 const { itemHeads } = module_backends_verus_expand_rules;
 const { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, unmatchedLinking } = module_backends_verus_justify;
 const { closingBracket, lineOf } = module_backends_verus_rust_text_rules;
@@ -11179,7 +11194,7 @@ function typePath(written, module, crateName) {
 function traitRenames(code) {
     const given = new Map();
     for (const use of code.matchAll(/\buse\b([^;]*);/g)) {
-        for (const rename of use[1].matchAll(/([A-Za-z_][A-Za-z0-9_]*)\s+as\s+([A-Za-z_][A-Za-z0-9_]*)/g)) {
+        for (const rename of use[1].matchAll(/([\p{XID_Start}_]\p{XID_Continue}*)\s+as\s+(?:r#)?([\p{XID_Start}_]\p{XID_Continue}*)/gu)) {
             if (!given.has(rename[2]))
                 given.set(rename[2], new Set());
             given.get(rename[2]).add(rename[1]);
@@ -11355,6 +11370,8 @@ async function compiledImpls(crate, packageName, crateName, flags, edition, run,
         }
         const definitionPlaces = placesOf(mask.code, [...definitionsOf.values()].flat());
         for (const impl of implsIn(text, mask)) {
+            if (!headReads(impl.head))
+                return { error: `the build compiles an impl whose head can't be read, ${printedPath(impl.head)}, so whether it is a trait's can't be told` };
             const parts = implTrait(impl.head);
             const written = implTraitWritten(impl.head);
             if (parts === undefined || written === undefined)
@@ -11362,10 +11379,13 @@ async function compiledImpls(crate, packageName, crateName, flags, edition, run,
             const mark = new RegExp(`#\\[doc = "pdd-kit-site-${nonce}-(\\d+)"\\]`).exec(impl.attributes)?.[1];
             const derived = /#\[automatically_derived\]/.test(impl.attributes);
             const site = mark === undefined ? undefined : sites[Number(mark)];
+            const self = typePath(parts.self, [crateName, ...impl.modules].join("::"), crateName);
+            const path = /^[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*$/.test(implSelfWritten(impl.head) ?? "");
             const compiled = {
-                traits: [...given.get(parts.trait) ?? [parts.trait]].map(rustName), trait: written, self: typePath(parts.self, [crateName, ...impl.modules].join("::"), crateName), unsafe: parts.unsafe, derived,
+                traits: [...given.get(unraw(parts.trait)) ?? [parts.trait]].map(rustName), trait: written, self, unsafe: parts.unsafe, derived,
                 // The type as a reader names it: its full path, or as written when it is more than a path (`Box<P>`, `&T`).
-                shown: /^[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*$/.test(implSelfWritten(impl.head) ?? "") ? typePath(parts.self, [crateName, ...impl.modules].join("::"), crateName) : implSelfWritten(impl.head),
+                shown: path ? self : implSelfWritten(impl.head),
+                listed: listedName(text.slice(impl.at, impl.bodyAt < 0 ? impl.end : impl.bodyAt), written, self, path && !/[<]| where /.test(impl.head)),
                 methods: impl.bodyAt < 0 ? 0 : functionCount(mask.code, impl.bodyAt, impl.end - 1),
                 ...site === undefined ? {} : { site: { index: Number(mark), source: site.source, at: site.at, stop: site.stop, line: site.line, end: site.end, inMacro: site.inMacro } },
             };
@@ -12925,38 +12945,53 @@ function compilersItemsOf(items, implNames, compilers, crate, root) {
 }
 /**
  * The impls of `unverified`, those one target's build compiles and Verus doesn't verify, that a trust list must name on a
- * line of their own, each at the place `placeOf` gives: `compiled` holds every impl of that build Verus doesn't verify,
- * and `items` what the target's log reports. The log reports an impl by its methods, or a type's Drop impl by its drop,
- * when it places it where the build's is written or names its type.
+ * line of their own, each at the place `placeOf` gives. `compiled` holds every impl of that build and `items` what the
+ * target's log reports. An impl goes without its line only when the log's own item can be no other's: it is the one impl
+ * written on its source line, and rustc places an impl the log reports there, written by hand rather than by a macro.
+ * A type has one Drop impl at most and the log reports each such type's drop, so when it reports as many as the build
+ * compiles unverified, it reports them all.
  */
 function implsToList(unverified, compiled, items, crate, root, target, placeOf) {
-    const typeOf = (self) => withoutGenerics(self).replace(/^&\s*(?:mut\s+)?/, "").replace(/\s+/g, "");
+    const placeKey = (path, line) => `${path}\0${line}`;
     const reported = new Map();
     for (const item of items) {
-        if (item.ignored || item.trait === undefined)
+        if (item.ignored || item.trait === undefined || item.id !== "external" || item.macro === true)
             continue;
-        const trait = lastRustSegment(friendlyName(item.trait));
-        if (item.id === "drop")
-            reported.set(item.path, { trait, self: friendlyName(item.path), line: 0 });
-        else if (item.id === "external")
-            reported.set(parentPath(item.path), { trait, self: typeOf(item.implFor ?? ""), path: resolveFile(item.file, crate, root), line: item.line });
+        const path = resolveFile(item.file, crate, root);
+        if (path === undefined)
+            continue;
+        const key = placeKey(path, item.line);
+        reported.set(key, (reported.get(key) ?? new Set()).add(parentPath(item.path)));
     }
-    const needsLine = (impl) => {
-        const sameTrait = [...reported.values()].filter(entry => impl.traits.includes(entry.trait));
-        const alike = compiled.filter(other => other.traits.some(trait => impl.traits.includes(trait)));
-        const site = impl.site;
-        const forType = implNeedsLine(impl.unsafe, sameTrait.filter(entry => entry.self === impl.self).length, alike.filter(other => other.self === impl.self).length);
-        const atPlace = site === undefined || implNeedsLine(impl.unsafe, sameTrait.filter(entry => entry.path === site.source.path && entry.line === site.line).length, alike.filter(other => other.site?.source === site.source && other.site.line === site.line).length);
-        return forType && atPlace;
-    };
+    const written = new Map();
+    for (const { site } of compiled)
+        if (site !== undefined)
+            written.set(placeKey(site.source.path, site.line), (written.get(placeKey(site.source.path, site.line)) ?? 0) + 1);
+    const isDrop = (impl) => impl.traits.includes(rustName("Drop"));
+    const dropsReported = new Set(items.filter(item => item.id === "drop" && !item.ignored).map(item => item.path)).size === unverified.filter(isDrop).length;
     return unverified.flatMap((impl, index) => {
-        if (!needsLine(impl))
+        if (dropsReported && isDrop(impl))
+            return [];
+        const key = impl.site === undefined || impl.site.inMacro ? undefined : placeKey(impl.site.source.path, impl.site.line);
+        if (!implNeedsLine(impl.unsafe, key === undefined ? 0 : reported.get(key)?.size ?? 0, key === undefined ? 0 : written.get(key) ?? 0))
             return [];
         const at = impl.site ?? impl.region;
-        const type = impl.shown === impl.self ? impl.self : `${impl.shown} (${impl.self})`;
-        const name = `${impl.trait} for ${type}`.replace(/(?<![A-Za-z0-9_])r#/g, "").replace(/\s+/g, " ");
-        return [{ unsafe: impl.unsafe, name, identity: `${target} impl ${index}`, ...at === undefined ? { file: "", line: 1 } : placeOf(at.source, at.line) }];
+        return [{ unsafe: impl.unsafe, name: impl.listed, identity: `${target} impl ${index}`, ...at === undefined ? { file: "", line: 1 } : placeOf(at.source, at.line) }];
     });
+}
+/**
+ * How a trust list names the impl whose head `text` writes, comments aside: `Send for app::Handle`, or, for one with
+ * parameters, arguments or bounds, all of them as written and the type's path, `<T: Send> Send for Handle<T>
+ * (app::Handle)`, so a list line approves no other. A `#` would open a comment in the list, so it is written `\u{23}`.
+ */
+function listedName(text, trait, self, plain) {
+    if (plain)
+        return `${trait} for ${self}`.replace(/(?<![A-Za-z0-9_])r#/g, "");
+    let head = text;
+    for (const comment of maskRust(text).comments.reverse())
+        head = `${head.slice(0, comment.start)} ${head.slice(comment.end)}`;
+    const words = head.replace(/^\s*(?:(?:default|unsafe)\s+)*impl(?![\p{XID_Continue}])/u, "").replace(/(?<![A-Za-z0-9_])r#(?=[\p{XID_Start}_])/gu, "").replaceAll("#", "\\u{23}");
+    return `${words.trim().replace(/\s+/g, " ")} (${self})`;
 }
 /** The crate types Cargo links into a package's other targets (its `is_linkable`), so their runs build the library too. */
 const linkedKinds = ["lib", "rlib", "dylib", "proc-macro"];
@@ -13254,7 +13289,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                     lines.push(`--- ${generated.length} impl(s) rustc's built-in derives write, trusted as part of the compiler, so they need no TRUSTED comment`, ...generated);
                 for (const item of compilersItemsOf(account.items ?? [], account.implNames, credited, dir, root))
                     compilersItems.add(item);
-                listedImpls.push(...implsToList(unverified, compiled.impls.filter(impl => !verified(impl)), account.items ?? [], dir, root, label, (source, line) => ({ file: pathFrom(crate, source.path), line })));
+                listedImpls.push(...implsToList(unverified, compiled.impls, account.items ?? [], dir, root, label, (source, line) => ({ file: pathFrom(crate, source.path), line })));
                 // Every impl Verus's log lists as one it doesn't check of a trait it knows is among those read here: the build
                 // compiles at least as many impls of that trait that Verus doesn't verify.
                 const listed = new Map();
