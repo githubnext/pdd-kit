@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [0.0.19] - 2026-12-26
+
+The Verus trust check and the progress record now catch cases where a proof could count for more than it showed.
+
+- **Stricter Verus trust check.** With `--expect trusted.txt`, `pdd-kit tool verus trust` now needs every `pdd_spot` test verified, and a line for each trait impl that your build compiles and Verus doesn't verify. With or without a list, it no longer misses an impl such as `unsafe impl Fits<{ N }> for Buf<N>`. ([#785](https://github.com/githubnext/pdd-kit/issues/785), [#797](https://github.com/githubnext/pdd-kit/pull/797))
+- **Breaking change:** a crate that passed before can now fail. Run `pdd-kit tool verus trust` on it. For each `NOT LISTED` line, copy the name into your list. For each `MISSING` line, add a `// TRUSTED:` comment that says why it's safe. Then run `pdd-kit tool verus trust-gate` to update the gate your CI runs.
+- **Proofs tied to the unit's files.** `proved` no longer counts a check when git ignores a file of the unit, such as a `.proof.lean` or a generated `.rs` file, because that file could change unseen. PDD Kit names the file and what to do. ([#769](https://github.com/githubnext/pdd-kit/issues/769), [#796](https://github.com/githubnext/pdd-kit/pull/796))
+- **Clearer reason on Windows drives.** Under WSL, when your project is on a drive that can't keep PDD Kit's receipts, `proved` says so and tells you how to move the project. Before, it blamed changed files. ([#760](https://github.com/githubnext/pdd-kit/issues/760), [#798](https://github.com/githubnext/pdd-kit/pull/798))
+- **Paths with spaces.** The `ready` checks for LemmaScript and Verus, and the C# step in CI, find files whose path has a space or a character outside ASCII. Run `pdd-ship` again to update the C# step. ([#776](https://github.com/githubnext/pdd-kit/pull/776), [#784](https://github.com/githubnext/pdd-kit/pull/784))
+- **TLA+ fixes.** `tlc` reports a property that the initial state violates as a counterexample, and `cfg` handles a `fairness` of several lines. ([#787](https://github.com/githubnext/pdd-kit/pull/787), [#789](https://github.com/githubnext/pdd-kit/pull/789))
+- **Steadier installs.** Tool installs try again after a short network failure. ([#790](https://github.com/githubnext/pdd-kit/pull/790))
+
+Thanks to [@kanaiyathacker1980](https://github.com/kanaiyathacker1980) for the path and TLA+ fixes, to [@brixtonpham](https://github.com/brixtonpham) for keeping `ast_grep` out of PDD Kit's state folder in [#775](https://github.com/githubnext/pdd-kit/pull/775), and to [@jellydn](https://github.com/jellydn) for reporting [#785](https://github.com/githubnext/pdd-kit/issues/785).
+
 ## [0.0.18] - 2026-12-22
 
 LemmaScript's trust gate now refuses a proof that can hold while your code behaves differently in Node.js, and proof checks take less time.

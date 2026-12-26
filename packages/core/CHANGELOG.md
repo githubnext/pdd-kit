@@ -2,6 +2,31 @@
 
 ## [Unreleased]
 
+## [0.0.19] - 2026-12-26
+
+### Fixed
+
+- `ast_grep` refuses PDD Kit's `.pdd-kit` state folder when a path reaches it through a link, from a linked working folder, or in another case on a file system that ignores case. Before, it searched the files there.
+  ([#775](https://github.com/githubnext/pdd-kit/pull/775) by [@brixtonpham](https://github.com/brixtonpham))
+- The `pulse-csharp` CI step checks C# files whose path has a space or a character outside ASCII. Before, it could pass without checking an annotated file that no project compiles. To update the step in your CI, run `pdd-ship` again.
+  ([#776](https://github.com/githubnext/pdd-kit/pull/776) by [@kanaiyathacker1980](https://github.com/kanaiyathacker1980))
+- Installing elan, Lean, Verus or rustup, and checking out LemmaScript, tries again after a short network failure. Before, one refused or stalled connection stopped the install, and a stalled one took five minutes to fail. To update these steps in your CI, run `pdd-ship` again.
+  ([#790](https://github.com/githubnext/pdd-kit/pull/790))
+- `pdd-kit tool lemmascript ready` and `pdd-kit tool verus ready` find a package whose path has a space or a character outside ASCII. Before, LemmaScript's check could pass without building such a package.
+  ([#784](https://github.com/githubnext/pdd-kit/pull/784) by [@kanaiyathacker1980](https://github.com/kanaiyathacker1980))
+- `proved` no longer rests on a file that can change unseen. When a trust check passes but git ignores a file of the unit, such as a `.proof.lean` or a generated `.rs` file, PDD Kit no longer counts the run, and names the file. Let git track the file, or take it out of the unit, then run the check again. The check's own result and exit code don't change.
+  ([#769](https://github.com/githubnext/pdd-kit/issues/769))
+- `pdd-kit tool tla cfg` comments out every line of a `fairness` that spans several. Before, TLC read the lines after the first as configuration and refused the file.
+  ([#789](https://github.com/githubnext/pdd-kit/pull/789) by [@kanaiyathacker1980](https://github.com/kanaiyathacker1980))
+- `pdd-kit tool tla tlc` reports a property that the initial state violates, such as the `Init` of a specification it should refine, as a `COUNTEREXAMPLE` with that state. Before, it said that TLC couldn't check the spec.
+  ([#787](https://github.com/githubnext/pdd-kit/pull/787) by [@kanaiyathacker1980](https://github.com/kanaiyathacker1980))
+- `pdd-kit tool verus trust --expect trusted.txt` no longer passes when a `pdd_spot` test isn't verified, such as one that no test target compiles. It also fails on each trait impl that your build compiles, Verus doesn't verify and the list doesn't name, such as `unsafe impl Send for Handle`. Copy the name from each `NOT LISTED` line into the list, for example `unsafe_impl Send for app::Handle`. Then run `pdd-kit tool verus trust-gate` to update the gate your CI runs.
+  ([#785](https://github.com/githubnext/pdd-kit/issues/785))
+- `pdd-kit tool verus trust` no longer passes over an impl whose header holds a const argument in braces, such as `unsafe impl Fits<{ N }> for Buf<N>`, or whose trait is renamed to a raw or non-ASCII name. It asks for a `// TRUSTED:` comment on each, so a crate that passed before can now fail.
+  ([#797](https://github.com/githubnext/pdd-kit/pull/797))
+- Under WSL, when your project is on a Windows drive that can't keep PDD Kit's receipts, `proved` and `pdd-kit tool progress open` now name that as the cause and tell you how to move the project. Before, they said that your files had changed or that no run was recorded, even right after a passing check.
+  ([#760](https://github.com/githubnext/pdd-kit/issues/760))
+
 ## [0.0.18] - 2026-12-22
 
 ### Added
