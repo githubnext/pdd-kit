@@ -1060,6 +1060,27 @@ test("an edit to a file git marks assume-unchanged changes the fingerprint", nat
   assert.equal(await worktreeState(root), base, "the same content again");
 });
 
+test("an edit to a file git was told to skip changes the fingerprint, and one a sparse checkout leaves out keeps it readable", native, async t => {
+  const root = await project(t, true);
+  await mkdir(join(root, "docs"));
+  await writeFile(join(root, "docs", "a.md"), "a\n");
+  execFileSync("git", ["-C", root, "add", "."]);
+  const base = await worktreeState(root);
+  execFileSync("git", ["-C", root, "update-index", "--skip-worktree", "lib.rs"]);
+  assert.equal(await worktreeState(root), base);
+  await writeFile(join(root, "lib.rs"), "fn f() { 1 }\n");
+  assert.notEqual(await worktreeState(root), base);
+  await writeFile(join(root, "lib.rs"), "fn f() {}\n");
+  execFileSync("git", ["-C", root, "update-index", "--assume-unchanged", "lib.rs"]);
+  assert.equal(await worktreeState(root), base, "both marks at once");
+  await rm(join(root, "docs"), { recursive: true });
+  execFileSync("git", ["-C", root, "update-index", "--skip-worktree", "docs/a.md"]);
+  const sparse = await worktreeState(root);
+  assert.ok(sparse, "a file left out is no file that can't be read");
+  await writeFile(join(root, "lib.rs"), "fn f() { 2 }\n");
+  assert.notEqual(await worktreeState(root), sparse, "and the others are still read");
+});
+
 test("a link is fingerprinted as git stores it, by its target's text, and a link put where a file was changes the fingerprint", { skip: needsNativeAddon || process.platform === "win32" }, async t => {
   const root = await project(t, true);
   await symlink("lib.rs", join(root, "link"));
