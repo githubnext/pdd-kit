@@ -170,7 +170,7 @@ The `NOT LISTED` line prints each name, ready to copy into the list:
 
 An impl is named by what `rustc` resolves its head to, not by how the code writes it. [`verus/impl-heads.ts`](../../packages/core/src/backends/verus/impl-heads.ts) reads that from the build's HIR (`-Zunpretty=hir-tree`). An import, an alias of one type's name, and a trait that a dependency re-exports under another name each become the full path of the item they mean. When a binary has the same crate name as an earlier target, the line for its impl ends with the target, such as `in app --bin app`.
 
-`rustc` can take long to print the HIR of a large crate, so the account asks for it only when an answer depends on it: when a list must name an impl, or when Verus doesn't verify an impl whose trait a dependency could re-export under another name (`traitNames`). It stops `rustc` after 5 minutes, and fails the account. The copy that it builds breaks long lines first, because `rustc` reads a line again for each token that it prints from it.
+In both modes, the account asks `rustc` for these names whenever the build holds an impl other than the two kinds that are settled without them: one that `rustc`'s built-in derive wrote, by `rustc`'s record, and a safe one that Verus verified, by its exact place in Verus's log. It also asks when it finds the word `impl` anywhere that it can't account for. No reading of the code's own `use` items decides it, since a macro can hide one from any reader but `rustc`. Printing the HIR takes about a second for each half megabyte of source. After 5 minutes of processor time the system stops `rustc`, and the account fails. The copy that it builds breaks long lines first, because `rustc` reads a line again for each token that it prints from it.
 
 No line approves an item whose name can't say what it is. The account then says why:
 
@@ -180,7 +180,7 @@ No line approves an item whose name can't say what it is. The account then says 
 
 **Limits.** A line names an item, not its content, so some lines still match after what they stand for changes. `external_body app::impl&%0::f` only numbers its impl. A name says nothing of the value of a constant in it, of the body of a function, of the code that a macro or a build script holds, or of the version of a crate. Moving the project in place avoids these limits: it has no `trusted.txt`, and each reason sits on the code that it is about. See [Move an existing project in place](../../packages/core/docs/proof-backends.md#move-an-existing-project-in-place).
 
-A `macro_rules!` matcher is a pattern, so an attribute in it needs no reason, but only in a definition that `rustc` reads as written. `macroMatchers` in `justify.ts` still counts the attribute when a macro could write the definition out as other code: when an attribute that isn't one of Rust's own plain ones is on the definition or on anything around it, or when a macro call holds it. A `verus!` call is the exception, when `rustc`'s record of the build says that it ran Verus's own macro.
+A `macro_rules!` matcher is a pattern, so an attribute in it needs no reason, but only in a definition that `rustc` reads as written. `macroMatchers` in `justify.ts` still counts the attribute when a macro could write the definition out as other code: when an attribute that isn't one of Rust's own plain ones is on the definition or on anything around it, when a macro call holds it, or when another macro's rule writes it. A `verus!` call is the exception, when `rustc`'s record of the build says that it ran Verus's own macro.
 
 </details>
 

@@ -28,7 +28,7 @@ import { programFile, shArgv } from "./support/stand-in.ts";
 import { describeResults, jsonObjects } from "../src/backends/verus/tools.ts";
 import { accountTarget, accountTargetProblem, boundedRun, buildConfigProblems, buildEnvironment, configEntries, cutShort, forgetBinary, judgeRefute, logDrift, missingVerus, refuteRuns, refuteTargets, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
 import { readPrinterStops, readVerusDocuments, readVerusRun } from "../src/readers/verus-run.ts";
-import { listedName, readImplHeads, traitNames } from "../src/backends/verus/impl-heads.ts";
+import { listedName, readImplHeads } from "../src/backends/verus/impl-heads.ts";
 import { implsIn } from "../src/backends/verus/expand.ts";
 import { compareTrust, describeTrustItems, trustItems, type TrustItem } from "../src/backends/verus/trust.ts";
 import { TrustLedger } from "../src/trust/ledger.ts";
@@ -1081,19 +1081,6 @@ test("each trait impl's head is read by what rustc resolved it to, in the order 
     const pieces = Array.from({ length: Math.ceil(tree.length / 997) }, (_, index) => tree.slice(index * 997, (index + 1) * 997));
     assert.deepEqual(await readImplHeads(pieces), heads);
     for (const cut of [tree.slice(0, -2), tree.slice(tree.indexOf("\n}\n") + 3), tree.replace("            Item {", "            Item {\n}\n"), ""]) assert.equal(await readImplHeads([cut]), undefined, "a tree cut short is no tree");
-});
-
-test("a trait's name may be another crate's when a path, an import, a rename or a glob leads there, and never when it is the standard library's or the crate's own", () => {
-    const code = "extern crate dep as linked; use dep::Same; use inner::{Kept, Moved as Shown}; mod inner { pub use dep::Kept; pub trait Moved {} pub trait Own {} } use core::cmp::Eq as Alike;";
-    const { names, leavesCrate } = traitNames(code, new Set(["dep"]));
-    assert.deepEqual([...names("Shown")], ["Shown", "Moved"]);
-    assert.deepEqual([...names("Alike")], ["Alike", "Eq"]);
-    for (const [path, leaves] of Object.entries({ "dep::Same": true, "::dep::m::Any": true, "linked::Any": true, "$crate::Any": true, Same: true, Kept: true, "inner::Kept": true, Clone: false, "::core::cmp::Eq": false, "std::fmt::Debug": false, Alike: false, Shown: false, "crate::inner::Own": false })) assert.equal(leavesCrate(path), leaves, path);
-    const glob = traitNames("use dep::prelude::*; trait Own {}", new Set(["dep"]));
-    assert.equal(glob.leavesCrate("Clone"), true, "a glob import comes before the prelude");
-    assert.equal(glob.leavesCrate("core::clone::Clone"), false);
-    assert.equal(traitNames("use std::fmt::*;", new Set(["dep"])).leavesCrate("Debug"), false);
-    assert.equal(traitNames("mod core { pub use dep::Same; }", new Set(["dep"])).leavesCrate("core::Same"), true, "a module takes the standard library's name");
 });
 
 test("a list names an impl with each path in full and its raw names, comments and `#` plainly, and a path its text doesn't hold whole beside it", () => {

@@ -41,14 +41,14 @@ import { findUnzipLines, unzipLine } from "../unzip-rules.ts";
 import { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset, type DeriveEntry, type Expansion, type HygieneRecord } from "./derives.ts";
 import { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, headReads, implSelfWritten, implsIn, implTrait, implTraitWritten, macroDefinitions, placesOf, withoutGenerics, type ExpandedItem, type GhostScope, type ImplHead } from "./expand.ts";
 import { itemHeads } from "./expand-rules.ts";
-import { listedName, readImplHeads, traitNames, type ResolvedHead } from "./impl-heads.ts";
+import { listedName, readImplHeads, type ResolvedHead } from "./impl-heads.ts";
 import { justify, linkingAttributes, listWord, linkingPlaces, buildOnlyAttributes, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, sourceTrust, traitImpls, unmatchedLinking, type ResolvedPlaces, type Source, type Told } from "./justify.ts";
 import { closingBracket, lineOf } from "./rust-text-rules.ts";
 import { closingCount, driftOf, isErrorLine, runCut } from "./account-run-rules.ts";
 import { chainOf, folderVerdict, isMine } from "./account-folder-rules.ts";
 import { attributes, headEnd, maskRust, wordEndingAt } from "./rusttext.ts";
 import { readPrinterStops, readVerusDocuments, readVerusRun, type VerusDocument, type VerusRun } from "../../readers/verus-run.ts";
-import { crateOf, isToolchainCrate, isVstdPath } from "./trust-list-rules.ts";
+import { crateOf, isVstdPath } from "./trust-list-rules.ts";
 import { compareTrust, describeTrustItems, droppedChecked, trustItems, type NamedTrust, type TrustItem } from "./trust.ts";
 import { TrustLedger } from "../../trust/ledger.ts";
 import { insideFolder } from "../../mcp/protocol-rules.ts";
@@ -64,9 +64,9 @@ import { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, lastR
 export type CommandResult = { exit_code: number | null; stdout: string; stderr: string; timed_out: boolean; error?: string; stdout_truncated?: true; stderr_truncated?: true };
 /**
  * Runs one command in `cwd`, with no shell, with `env` added to this process's environment (or, with `clean`, as its whole
- * environment), and waits for it. Past `timeoutMs` the command is stopped, with `tree` along with every program it started.
+ * environment), and waits for it.
  */
-export type RunCommand = (argv: readonly string[], options: { cwd: string; timeoutMs?: number; tree?: boolean; env?: Readonly<Record<string, string>>; clean?: boolean }) => Promise<CommandResult>;
+export type RunCommand = (argv: readonly string[], options: { cwd: string; timeoutMs?: number; env?: Readonly<Record<string, string>>; clean?: boolean }) => Promise<CommandResult>;
 
 const quickTimeoutMs = 120_000;
 /** How long a command's output is read once it has exited, for a process it started that may still hold its output open. */
@@ -1184,18 +1184,29 @@ const expansionPrinted = (output: string) => /^#!\[feature\(prelude_import\)\]/m
 const expansionRecord = ["-Zunpretty=expanded,hygiene", "-Zverbose-internals"] as const;
 
 /**
+ * `argv`, a POSIX command, run so that the system stops each process of it, whatever started it, once that process has
+ * used `seconds` of processor time: one that waits, as cargo does for its lock, isn't stopped, and none outlives its limit.
+ */
+export const cpuLimited = (argv: readonly string[], seconds: number) => ["sh", "-c", 'ulimit -S -t "$1" && shift && exec "$@"', "sh", `${seconds}`, ...argv];
+
+/**
  * The expansion of one target of the crate at `where` as a plain build compiles it, after `cargo clean -p`, in a target
  * directory of its own beside the account's (named for `crate`, the crate `where` is a copy of, if it is one), with the
  * Rust Verus runs on, whatever the crate's own build uses (see toolchainNote). `print` are the flags that say what
  * rustc prints: the expansion, or with {@link expansionRecord} the expansion and rustc's record of it. With
- * `timeoutMs`, cargo and the rustc it runs are stopped after so long.
+ * `cpuSeconds`, the rustc it runs is stopped after so long.
  */
-async function plainExpansion(where: string, packageName: string, flags: readonly string[], run: RunCommand, metadata: CargoMetadata, crate = where, print: readonly string[] = ["-Zunpretty=expanded"], timeoutMs?: number): Promise<CommandResult> {
+async function plainExpansion(where: string, packageName: string, flags: readonly string[], run: RunCommand, metadata: CargoMetadata, crate = where, print: readonly string[] = ["-Zunpretty=expanded"], cpuSeconds?: number): Promise<CommandResult> {
   const target = `${accountTarget(crate, metadata)}-plain`;
   const verus = await verusToolchain(run, where);
   const env = { RUSTC_BOOTSTRAP: "1", ..."toolchain" in verus ? { RUSTUP_TOOLCHAIN: verus.toolchain } : {} };
   await run(["cargo", "clean", "-p", packageName, "--target-dir", checkedAgain(target)], { cwd: where, env });
-  return run(["cargo", "rustc", "-q", "-p", packageName, ...flags, "--target-dir", target, "--", ...print], { cwd: where, env, ...timeoutMs === undefined ? {} : { timeoutMs, tree: true } });
+  const command = ["cargo", "rustc", "-q", "-p", packageName, ...flags, "--target-dir", target, "--", ...print];
+  if (cpuSeconds === undefined) return run(command, { cwd: where, env });
+  // On Windows cargo ends the rustc it runs when it is stopped itself.
+  if (process.platform === "win32") return run(command, { cwd: where, env, timeoutMs: cpuSeconds * 1_000 });
+  const result = await run(cpuLimited(command, cpuSeconds), { cwd: where, env });
+  return /\(signal: \d+, SIGXCPU\b/.test(result.stderr) ? { ...result, timed_out: true } : result;
 }
 
 /** The Rust toolchain the Verus on PATH runs on, as `verus --version` names it (`1.100.0-x86_64-unknown-linux-gnu`), or why it names none. */
@@ -1521,21 +1532,20 @@ export async function forgetBinary(target: string, packageName: string, binary: 
 
 
 /**
- * A trait impl the build compiles: the last segments its trait may have (the one written, and each name a `use … as`
- * anywhere in the expansion renamed to it), whether that trait may be another crate's under a name only rustc knows
- * (`leavesCrate`, see traitNames), the trait as written with its type arguments, the full path of the type it is for,
- * and whether it is `unsafe`, whether it is marked `#[automatically_derived]`, and how many functions the build
+ * A trait impl the build compiles: the last segment of its trait's path, the trait as written with its type arguments,
+ * the full path of the type it is for, and whether it is `unsafe`, whether it is marked `#[automatically_derived]`, and how many functions the build
  * compiles in it. `site` is the place it is written by hand, when it has one (its mark came back): the source, the
  * lines from the impl's first to its last, the mark's number and whether it is in a `macro_rules!` body. `type` is the
  * place of the type a derive's impl follows in the expansion, where the derive is written. `reference` says whether
  * rustc's own derive writes it token for token for that type definition, when rustc's derive writes its trait at all.
  * `builtin` says, for an impl of a trait rustc's derive writes, whether rustc's record of the build's expansions shows
  * that the derive written on the type that writes it is rustc's built-in one: the derive's place and the built-in's
- * path, or why it isn't, or can't be told. Once rustc has said what the impl's head names (see nameImpls), `traits` holds
- * the one trait it is of, `leavesCrate` is false, `listed` is how a trust list names it, and `unpinned` why no line can.
+ * path, or why it isn't, or can't be told. `traitName` and `self` are read from how the code writes them until rustc has
+ * said what the impl's head names (see nameImpls), which also gives how a trust list names it (`listed`) or why no line
+ * can (`unpinned`).
  */
 type CompiledImpl = {
-  traits: RustName[]; leavesCrate: boolean; trait: string; self: RustName; shown: string; listed?: string; unpinned?: string; unsafe: boolean; derived: boolean; methods: number;
+  traitName: RustName; trait: string; self: RustName; shown: string; listed?: string; unpinned?: string; unsafe: boolean; derived: boolean; methods: number;
   site?: { index: number; source: Source; at: number; stop: number; line: number; end: number; inMacro: boolean };
   region?: { source: Source; line: number };
   reference?: boolean;
@@ -1685,15 +1695,16 @@ export function itemMarkPlaces(source: Source): { at: number; insert: number }[]
  * outside a `macro_rules!` body that the expansion holds more than once, fails; a mark the expansion doesn't hold is an
  * impl the build leaves out (a test module's), or one a macro wrote again without its attributes, which then has no
  * mark and can't be placed. The trait each impl is of and the type it is for are the ones rustc resolves its head to
- * (nameImpls) when `wanted.names` says an answer depends on them, since rustc can take far longer to print those than to
- * build the crate; without them, they are what the code itself says. Each `#[automatically_derived]` impl is compared
+ * (nameImpls), unless `accounted` says of every impl that it is the compiler's or one Verus verifies, and the build holds
+ * no other `impl` at all, not even in a macro's definition: nothing read from the code's own text decides more. Each `#[automatically_derived]` impl is compared
  * with what rustc's own derive writes for the same type definition, as the build expands it, in a file of its own with
  * nothing imported (referenceDerives); one it equals is the compiler's only when rustc's record of the build's
  * expansions shows the derive that writes it is rustc's built-in one (writtenByBuiltin). `problems` say why, when that
- * record can't be read, no impl is the compiler's. `macros` holds, when that record was read or `wanted.macros` asks for
- * it, each macro rustc ran from a place in the sources, and `linking` each linking attribute the build holds.
+ * record can't be read, no impl is the compiler's. `macros` holds, when that record was read or `wantsMacros` asks for
+ * it, each macro rustc ran from a place in the sources, and `linking` each linking attribute the build holds, with the
+ * item of the sources whose expansion holds it: from where to where that is written.
  */
-async function compiledImpls(crate: string, packageName: string, crateName: string, flags: readonly string[], edition: string, run: RunCommand, metadata: CargoMetadata, sources: readonly Source[], packageDir: string, wanted: { macros: boolean; names: (impls: readonly CompiledImpl[]) => boolean }): Promise<{ impls: CompiledImpl[]; problems: string[]; macros: RanMacro[]; linking: ReturnType<typeof linkingPlaces> } | { error: string }> {
+async function compiledImpls(crate: string, packageName: string, crateName: string, flags: readonly string[], edition: string, run: RunCommand, metadata: CargoMetadata, sources: readonly Source[], packageDir: string, wantsMacros: boolean, accounted: (impls: readonly CompiledImpl[]) => boolean): Promise<{ impls: CompiledImpl[]; problems: string[]; macros: RanMacro[]; linking: BuiltLinking[] } | { error: string }> {
   const project = projectRootOf(crate);
   const nonce = randomBytes(8).toString("hex");
   // Each trait impl written in the sources carries a mark as an attribute; each item written directly in a module
@@ -1761,7 +1772,6 @@ async function compiledImpls(crate: string, packageName: string, crateName: stri
     const text = expanded.stdout;
     const mask = maskRust(text);
     const region = regions(sites, marks, mask.code);
-    const { names, leavesCrate } = traitNames(mask.code, dependencyNames(packageName, flags, metadata));
     const heads: { impl: CompiledImpl; head: ImplHead; text: string }[] = [];
     const impls: CompiledImpl[] = [];
     const derivedOf = new Map<number, { definition: string; derives: string[]; name: string; site: Site; impls: { impl: CompiledImpl; text: string; at: number }[] }>();
@@ -1772,11 +1782,12 @@ async function compiledImpls(crate: string, packageName: string, crateName: stri
       definitionsOf.get(name)!.push(match.index!);
     }
     const definitionPlaces = placesOf(mask.code, [...definitionsOf.values()].flat());
-    for (const impl of implsIn(text, mask)) {
+    const written = implsIn(text, mask);
+    for (const impl of written) {
       if (!headReads(impl.head)) return { error: `the build compiles an impl whose head can't be read, ${printedPath(impl.head)}, so whether it is a trait's can't be told` };
       const parts = implTrait(impl.head);
-      const written = implTraitWritten(impl.head);
-      if (parts === undefined || written === undefined) continue;
+      const trait = implTraitWritten(impl.head);
+      if (parts === undefined || trait === undefined) continue;
       const mark = new RegExp(`#\\[doc = "pdd-kit-site-${nonce}-(\\d+)"\\]`).exec(impl.attributes)?.[1];
       const derived = /#\[automatically_derived\]/.test(impl.attributes);
       const site = mark === undefined ? undefined : sites[Number(mark)]!;
@@ -1784,7 +1795,7 @@ async function compiledImpls(crate: string, packageName: string, crateName: stri
       const self = typePath(parts.self, [crateName, ...impl.modules].join("::"), crateName);
       const path = /^[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*$/.test(implSelfWritten(impl.head) ?? "");
       const compiled: CompiledImpl = {
-        traits: [...names(unraw(parts.trait))].map(rustName), leavesCrate: leavesCrate(withoutGenerics(written)), trait: written, self, unsafe: parts.unsafe, derived,
+        traitName: rustName(unraw(parts.trait)), trait, self, unsafe: parts.unsafe, derived,
         // The type as a reader names it: its full path, or as written when it is more than a path (`Box<P>`, `&T`).
         shown: path ? self : implSelfWritten(impl.head)!,
         methods: impl.bodyAt < 0 ? 0 : functionCount(mask.code, impl.bodyAt, impl.end - 1),
@@ -1832,7 +1843,7 @@ async function compiledImpls(crate: string, packageName: string, crateName: stri
     // one, none is credited and the account fails.
     const candidates = types.flatMap((type, index) => type.impls.filter(({ impl }) => impl.reference !== undefined).map(entry => ({ type, index, ...entry })));
     let macros: RanMacro[] = [];
-    if (candidates.length || wanted.macros) {
+    if (candidates.length || wantsMacros) {
       const recorded = await plainExpansion(copy.at(crate), packageName, flags, run, metadata, crate, expansionRecord);
       const record = recorded.exit_code === 0 ? readHygiene(recorded.stdout) : undefined;
       const derivedHeads = (output: string, mask?: ReturnType<typeof maskRust>) => implsIn(output, mask).filter(head => /#\[automatically_derived\b/.test(head.attributes));
@@ -1866,34 +1877,32 @@ async function compiledImpls(crate: string, packageName: string, crateName: stri
           : proven(type.site, type.name, writer, derivingExpansion(own.attributes, record!));
       }
     }
-    if (wanted.names(impls)) {
+    // An `impl` no reading here accounts for, in a type (`impl Trait`) or a macro's definition, is counted, never read.
+    if (!accounted(impls) || [...mask.code.matchAll(/(?<![\p{XID_Continue}])impl(?![\p{XID_Continue}])/gu)].length !== written.length) {
       const why = await nameImpls(heads, copy.at(crate), packageName, flags, run, metadata, crate);
       if (why !== undefined) return { error: why };
     }
-    return { impls, problems, macros, linking: linkingPlaces(text) };
+    // The items written directly in a module, each to the next in its file, in the order they are written.
+    const items = [...sites.entries()].filter(([, site]) => site.kind === "item").sort(([, a], [, b]) => a.insert - b.insert);
+    const linking = linkingPlaces(text).map(place => {
+      const holder = region(place.at, place.modules);
+      const item = holder === undefined ? undefined : sites[holder.index]!;
+      return { place, ...item === undefined ? {} : { item: { source: item.source, start: item.insert, end: items.find(([, next]) => next.source === item.source && next.insert > item.insert)?.[1].insert ?? item.source.code.length } } };
+    });
+    return { impls, problems, macros, linking };
   } finally {
     await copy.remove();
   }
 }
 
+/** A linking attribute a build holds, and the item of the sources whose expansion it is in, from where to where that is written, when that can be told. */
+type BuiltLinking = { place: ReturnType<typeof linkingPlaces>[number]; item?: { source: Source; start: number; end: number } };
+
 /** A macro rustc ran from a place in the sources, by its record: its kind (`Bang`, `Attr`, `Derive`), its full path, and from where to where its call is written. */
 type RanMacro = { kind: string; path: string; source: Source; start: number; end: number };
 
-/**
- * The names the package's dependencies have in the target `flags`, from cargo's resolve graph, renames included, but
- * for Verus's own crates from crates.io; and for a binary, its package's library. Without that graph, every library's name.
- */
-function dependencyNames(packageName: string, flags: readonly string[], metadata: CargoMetadata): Set<string> {
-  const own = metadata.packages.find(entry => entry.name === packageName && (metadata.workspace_members ?? [entry.id]).includes(entry.id));
-  const node = metadata.resolve?.nodes.find(candidate => candidate.id === own?.id);
-  const ofVerus = (entry?: CargoPackage) => entry?.source === cratesIo && isToolchainCrate(entry.name) && libraryName(entry) === entry.name;
-  const names = node === undefined ? metadata.packages.filter(entry => entry !== own && !ofVerus(entry)).map(libraryName)
-    : (node.deps ?? []).filter(dep => !ofVerus(metadata.packages.find(entry => entry.id === dep.pkg))).map(dep => dep.name);
-  return new Set([...names, ...flags[0] === "--bin" ? [own === undefined ? undefined : libraryName(own)] : []].filter(name => name !== undefined));
-}
-
-/** How long rustc may take to print the names of one crate, of any size it builds in a fraction of that. */
-const namesTimeoutMs = 300_000;
+/** How many seconds of processor time rustc may take to print the names of one crate, of any size it builds in a fraction of that. */
+const namesSeconds = 300;
 
 /**
  * Has rustc say what the head of each impl of `heads` names, and writes that in the impl, or says why it can't be told:
@@ -1906,8 +1915,8 @@ async function nameImpls(heads: readonly { impl: CompiledImpl; head: ImplHead; t
   let resolved: ResolvedHead[] | undefined;
   try {
     const tree = join(scratch, "crate.hir");
-    const printed = await plainExpansion(where, packageName, flags, run, metadata, crate, ["--cap-lints=allow", "-Zunpretty=hir-tree", "-o", tree], namesTimeoutMs);
-    if (printed.timed_out) return `rustc took more than ${namesTimeoutMs / 60_000} minutes to say which trait and type each impl names, and was stopped: move a large table or generated code out of this crate, or break its long lines`;
+    const printed = await plainExpansion(where, packageName, flags, run, metadata, crate, ["--cap-lints=allow", "-Zunpretty=hir-tree", "-o", tree], namesSeconds);
+    if (printed.timed_out) return `rustc took more than ${namesSeconds / 60} minutes to say which trait and type each impl names, and was stopped: move a large table or generated code out of this crate, or break its long lines`;
     if (printed.exit_code !== 0) return `rustc doesn't resolve its names: ${printedTail(lastChars(printed.stderr.trim(), 600))}`;
     resolved = existsSync(tree) ? await readImplHeads(createReadStream(tree, { encoding: "utf8", highWaterMark: 1024 * 1024 })) : undefined;
   } finally {
@@ -1930,8 +1939,7 @@ async function nameImpls(heads: readonly { impl: CompiledImpl; head: ImplHead; t
     const alike = waiting.get(said(parts.unsafe, unraw(parts.trait))) ?? [];
     const [names] = alike.splice(Math.max(0, alike.findIndex(other => other.writtenSelf === self)), 1);
     if (names === undefined) return `rustc's record of its names has no impl like ${printedPath(head.head)}, so which trait and type it names can't be told`;
-    impl.traits = [lastRustSegment(names.trait)];
-    impl.leavesCrate = false;
+    impl.traitName = lastRustSegment(names.trait);
     if (names.self !== undefined) impl.self = names.self;
     impl.listed = listedName(text, names.paths);
     const shared = names.paths.map(({ means }) => means.split("::")[0]!).find(name => sharedCrateName(name, metadata));
@@ -3389,7 +3397,7 @@ function verifiedAmong(impls: readonly CompiledImpl[], vir: VirFacts, sources: r
     const taken = new Set<typeof owned[number]>();
     const matched = copies.filter(copy => {
       const fit = owned.find(entry => !taken.has(entry)
-        && copy.traits.includes(lastRustSegment(friendlyName(entry.methods[0]!.trait)))
+        && copy.traitName === lastRustSegment(friendlyName(entry.methods[0]!.trait))
         && (entry.methods[0]!.self === undefined || !/^[A-Za-z_][A-Za-z0-9_:]*$/.test(copy.shown) || friendlyName(entry.methods[0]!.self) === copy.self)
         && entry.methods.filter(method => method.exec).length === copy.methods);
       if (fit !== undefined) taken.add(fit);
@@ -3583,21 +3591,21 @@ export async function trustAccount(opened: string, expectFile: string | undefine
       // derive doesn't write is forged.
       const rustcUses = await langTraits(run, crate);
       const { vir } = account;
-      const trusts = (impl: CompiledImpl) => impl.unsafe || impl.traits.some(trait => ("error" in rustcUses ? undefined : rustcUses.has(trait)) || vir?.traits.has(trait));
+      const trusts = (impl: CompiledImpl) => impl.unsafe || !("error" in rustcUses) && rustcUses.has(impl.traitName) || vir?.traits.has(impl.traitName) === true;
       const byCompiler = (impl: CompiledImpl) => impl.derived && impl.reference === true && impl.builtin !== undefined && "derive" in impl.builtin;
       // The items a binary's log holds of its library, which this build doesn't compile: the library's own run answers for them.
       const itsOwn = (account.items ?? []).filter(item => !item.ignored && (flags[0] === "--lib" || !libraryTrust.has(itemPlace(item))));
       const drops = itsOwn.filter(item => item.id === "drop");
-      const dropOf = (item: TrustItem, impls: readonly CompiledImpl[]) => impls.find(impl => impl.traits.includes(rustName("Drop")) && impl.self === friendlyName(item.path));
-      // Only rustc can say what an impl's head names, so it is asked when that decides something: which impls a trust list
-      // must name, and how; whether one Verus doesn't verify is of a trait another crate re-exports; or whose a Drop is.
-      const names = (impls: readonly CompiledImpl[]) => {
-        if (vir === undefined) return false;
+      const dropOf = (item: TrustItem, impls: readonly CompiledImpl[]) => impls.find(impl => impl.traitName === "Drop" && impl.self === friendlyName(item.path));
+      // Only rustc can say what an impl's head names. The two kinds it isn't asked for are told without it: the compiler's
+      // own derives, by rustc's record of what wrote them, and the impls Verus verifies, by where its log places them and
+      // the trait and type it gives them, which are the ones written. An unsafe impl is an axiom whoever verifies it.
+      const accounted = (impls: readonly CompiledImpl[]) => {
+        if (vir === undefined) return true;
         const verified = verifiedAmong(impls, vir, packageSources, dir, root);
-        const open = impls.filter(impl => !byCompiler(impl) && (impl.unsafe || !verified.has(impl)));
-        return open.some(impl => expectFile !== undefined && trusts(impl) || impl.leavesCrate && (expectFile !== undefined || !trusts(impl))) || drops.some(item => dropOf(item, impls) === undefined);
+        return impls.every(impl => byCompiler(impl) || !impl.unsafe && verified.has(impl));
       };
-      const compiled = await compiledImpls(crate, entry.name, crateNameOf(target.name), flags, target.edition ?? "2021", run, found.metadata, packageSources, dir, { macros: wantsMacros, names });
+      const compiled = await compiledImpls(crate, entry.name, crateNameOf(target.name), flags, target.edition ?? "2021", run, found.metadata, packageSources, dir, wantsMacros, accounted);
       if (!("error" in compiled)) problems.push(...compiled.problems);
       if ("error" in compiled) problems.push(`UNEXPANDED ${entry.name} ${flags.join(" ")}: so which impls the build compiles is unknown: ${compiled.error}`);
       else if ("error" in rustcUses) problems.push(`UNREAD ${entry.name} ${flags.join(" ")}: so which traits rustc uses on its own is unknown: ${rustcUses.error}`);
@@ -3622,7 +3630,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
         const unverified: CompiledImpl[] = [];
         const credited: { self: string; trait: string; path: string; line: number }[] = [];
         for (const impl of compiled.impls) {
-          const lang = impl.traits.some(trait => rustcUses.has(trait));
+          const lang = rustcUses.has(impl.traitName);
           if (!trusts(impl)) continue;
           const at = impl.site ?? impl.region;
           const place = at === undefined ? "" : `  ${where(at.source, at.line)}`;
@@ -3664,15 +3672,15 @@ export async function trustAccount(opened: string, expectFile: string | undefine
           const at = impl.site ?? impl.region;
           listedImpls.push({ id: impl.unsafe ? "unsafe_impl" : "trait_impl", name: `${impl.listed ?? `${impl.trait} for ${impl.shown}`}${inTarget}`, identity: `${label} impl ${index}`, ...at === undefined ? { file: "", line: 1 } : { file: pathFrom(crate, at.source.path), line: at.line }, ...impl.unpinned === undefined ? {} : { unpinned: impl.unpinned } });
         }
-        // A linking attribute no source writes on the item it is on is a macro's, or one a source hands a macro: each such
-        // item the build holds has a line of its own, since a source shows only the macro. One a source writes is the same
-        // attribute, its arguments included, on an item of the same name in the same inline modules.
-        const written = packageSources.flatMap(source => linkingPlaces(source.text).filter(place => !place.inMacro && !place.unread));
-        for (const [index, place] of compiled.linking.filter(place => !place.inMacro).entries()) {
+        // A linking attribute in the build is the one a source writes only when the item it comes from holds that attribute, its
+        // arguments included, on an item of its name. Any other is a macro's, or one a source hands a macro: each such item
+        // has a line of its own, since a source shows only the macro.
+        const taken = new Set<string>();
+        for (const [index, { place, item }] of compiled.linking.filter(({ place }) => !place.inMacro).entries()) {
           const spelled = place.spelled.slice(2, -1);
           const plain = /^unsafe\((.*)\)$/s.exec(spelled)?.[1] ?? spelled;
-          const at = written.findIndex(site => site.own === place.own && site.spelled.includes(plain) && site.modules.every((name, back) => name === place.modules[place.modules.length - site.modules.length + back]));
-          if (at >= 0) written.splice(at, 1);
+          const at = item === undefined ? undefined : linkingPlaces(item.source.text).find(site => item.start <= site.at && site.at < item.end && !site.inMacro && !site.unread && site.own === place.own && site.spelled.includes(plain) && !taken.has(`${item.source.path}\0${site.at}`))?.at;
+          if (at !== undefined) taken.add(`${item!.source.path}\0${at}`);
           else listedImpls.push({ id: "linking_attribute", name: `${listWord(spelled)} on ${[crateNameOf(target.name), ...place.modules, place.own].join("::")}, which a macro writes${inTarget}`, identity: `${label} linking ${index}`, file: "", line: 1 });
         }
         // Every impl Verus's log lists as one it doesn't check of a trait it knows is among those read here: the build
@@ -3685,7 +3693,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
           listed.get(trait)!.add(parentPath(item.path));
         }
         for (const [trait, owners] of listed) {
-          const read = compiled.impls.filter(impl => impl.traits.includes(trait) && !verified(impl)).length;
+          const read = compiled.impls.filter(impl => impl.traitName === trait && !verified(impl)).length;
           if (read < owners.size) unfound.push(`MISSING    ${owners.size} impl(s) of ${trait} that Verus lists and doesn't check, and the build's expansion shows ${read} it doesn't verify, so some can't be placed`);
         }
       }
@@ -3837,26 +3845,7 @@ export const spawnCommand: RunCommand = (argv, options) => new Promise(done => {
     for (const name of Object.keys(env)) if (name.toUpperCase() === "NODEFAULTCURRENTDIRECTORYINEXEPATH") delete env[name];
     env.NoDefaultCurrentDirectoryInExePath = "1";
   }
-  // A command whose whole tree a time limit must stop leads a group of its own, since the programs it starts outlive it.
-  const grouped = options.tree === true && !windows;
-  const child = spawn(program, argv.slice(1), { cwd: options.cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: grouped });
-  const stop = () => {
-    if (options.tree === true && child.pid !== undefined) {
-      try {
-        if (grouped) process.kill(-child.pid, "SIGKILL");
-        else windowsTool("taskkill.exe", ["/PID", `${child.pid}`, "/T", "/F"], [options.cwd]);
-      } catch { /* The group has ended. */ }
-    }
-    child.kill("SIGKILL");
-  };
-  // The terminal's own signals reach only its foreground group, so one that ends this process ends that group first.
-  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
-  const passOn = (signal: NodeJS.Signals) => {
-    stop();
-    for (const name of signals) process.off(name, passOn);
-    process.kill(process.pid, signal);
-  };
-  if (grouped) for (const name of signals) process.on(name, passOn);
+  const child = spawn(program, argv.slice(1), { cwd: options.cwd, env, stdio: ["ignore", "pipe", "pipe"] });
   const stdout: Buffer[] = [];
   const stderr: Buffer[] = [];
   let timedOut = false;
@@ -3867,7 +3856,7 @@ export const spawnCommand: RunCommand = (argv, options) => new Promise(done => {
   const timer = options.timeoutMs === undefined ? undefined : setTimeout(() => {
     timedOut = true;
     // Once the command has exited, what holds its output is a process it started, which killing it wouldn't end.
-    if (exited === undefined) stop();
+    if (exited === undefined) child.kill("SIGKILL");
     else finish(exited.code);
   }, options.timeoutMs);
   child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
@@ -3878,7 +3867,6 @@ export const spawnCommand: RunCommand = (argv, options) => new Promise(done => {
   const finish = (code: number | null, error?: Error) => {
     if (settled) return;
     settled = true;
-    for (const name of signals) process.off(name, passOn);
     clearTimeout(timer);
     clearTimeout(grace);
     child.stdout.destroy();

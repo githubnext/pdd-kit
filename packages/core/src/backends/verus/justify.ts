@@ -383,7 +383,8 @@ export type Told = {
  * pattern the macro's input is read by, so an attribute in it (`$(#[$m:meta])*`) is applied to nothing; what a rule
  * writes stands in its transcriber, after the `=>`. That holds only of a definition rustc itself reads as it is written.
  * One that a macro is handed, by a call around it or by an attribute on it or on what encloses it, may come out as any
- * other code, so its matchers aren't given. `verus!` writes its items as they are, when `verusCall` says it is Verus's.
+ * other code, so its matchers aren't given, and neither are those of one another macro's rule writes, whose input may be
+ * such an attribute or call. `verus!` writes its items as they are, when `verusCall` says it is Verus's.
  */
 function macroMatchers(source: Source, verusCall: VerusCall): { start: number; end: number }[] {
   const { code } = source;
@@ -395,7 +396,7 @@ function macroMatchers(source: Source, verusCall: VerusCall): { start: number; e
     while (at >= 0 && /\s/.test(code[at]!)) at--;
     return at;
   };
-  /** Whether the bracket at `open` holds what a macro other than Verus's own `verus!` is called with: `name!(…)`, or `name! word {…}`. */
+  /** Whether the bracket at `open` holds what a macro other than Verus's own `verus!` is called with, `name!(…)`, or a macro's rules, `macro_rules! word {…}`. */
   const handed = (open: number) => {
     let at = beforeSpace(open - 1);
     if (inWord(at)) {
@@ -403,7 +404,7 @@ function macroMatchers(source: Source, verusCall: VerusCall): { start: number; e
       if (code[at] === "#") at -= 2;
       at = beforeSpace(at);
     }
-    return code[at] === "!" && inWord(beforeSpace(at - 1)) && !bodies.has(open) && !(/(?<![A-Za-z0-9_])verus\s*!$/.test(code.slice(Math.max(0, at - 32), at + 1)) && verusCall(source, open));
+    return code[at] === "!" && inWord(beforeSpace(at - 1)) && !(/(?<![A-Za-z0-9_])verus\s*!$/.test(code.slice(Math.max(0, at - 32), at + 1)) && verusCall(source, open));
   };
   const matchers: { start: number; end: number }[] = [];
   // Whether each open bracket hands what it holds to a macro, and how many do.
