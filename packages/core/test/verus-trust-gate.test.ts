@@ -1,9 +1,11 @@
 import { temporary, withVariables } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
-import { execFile, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { appendFile, cp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { createServer, type AddressInfo, type Socket } from "node:net";
 import { basename, delimiter, dirname, join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -191,6 +193,12 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
         "if (args[0] === 'verus' && args.includes('--target-dir') && require('node:fs').existsSync(require('node:path').join(process.cwd(), 'loosen-target'))) require('node:fs').chmodSync(args[args.indexOf('--target-dir') + 1], 0o777);",
         "if (args[0] === 'metadata') console.log(JSON.stringify({ packages: packages.map(p => ({ id: 'path+file:///x#' + p.name + '@0.1.0', name: p.name, ...'metadata' in p ? { metadata: p.metadata } : {}, targets: p.targets.map(t => ({ kind: t.crateTypes ?? [t.kind], name: t.name, ...t.src ? { src_path: require('node:path').join(process.cwd(), t.src) } : {} })) })) }));",
         "else if (args[0] === 'clean') {}",
+        // A build that never ends, with a program of its own: each says so to the port in `hang`, and ends when that closes.
+        "else if (args[0] === 'verus' && require('node:fs').existsSync(require('node:path').join(process.cwd(), 'hang'))) {",
+        "  const port = Number(readFileSync(require('node:path').join(process.cwd(), 'hang'), 'utf8'));",
+        "  require('node:child_process').spawn(process.execPath, ['-e', `require('node:net').connect(${port}, '127.0.0.1').on('close', () => process.exit()).on('error', () => process.exit()).resume();`], { stdio: 'inherit' });",
+        "  require('node:net').connect(port, '127.0.0.1').on('close', () => process.exit()).on('error', () => process.exit()).resume();",
+        "}",
         "else if (args[0] === 'config') console.log(args.includes('json') ? '{}' : '');",
         `else if (args.includes('-Zunpretty=hir-tree')) require('node:fs').writeFileSync(args[args.indexOf('-o') + 1], require(${JSON.stringify(join(fixtures, "fake-hir.cjs"))}).fakeHir(readFileSync(require('node:path').join(process.cwd(), 'src', 'lib.rs'), 'utf8'), args[args.indexOf('-p') + 1]));`,
         "else if (args.includes('-Zunpretty=expanded')) {",
@@ -632,6 +640,31 @@ test("pdd-kit tool verus trust-gate writes the gate into the project's .github/p
     assert.equal(result.code, 0);
     assert.match(result.out, /^Rewrote .*trust-gate\.mjs for verus/);
     assert.equal(await readFile(written, "utf8"), current);
+});
+
+test("a signal sent to the committed gate alone ends the build it started and every program of that build, and the gate exits as the signal says; the same gate, not stopped, gives its verdict", { skip: process.platform === "win32", timeout: 60_000 }, async t => {
+    const { crate, env } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]);
+    await commitGate(crate);
+    const list = join(crate, "trusted.txt");
+    await writeFile(list, "external_body increment::io::lemmas::read_input\nexternal_body increment::io::read_input\n");
+    for (const [signal, code] of [["SIGTERM", 143], ["SIGHUP", 129]] as const) {
+        // Each program of the build holds a connection for as long as it runs.
+        const held: Socket[] = [];
+        const server = createServer();
+        t.after(() => { for (const socket of held) socket.destroy(); server.close(); });
+        const both = new Promise<void>(started => server.on("connection", socket => { held.push(socket.resume()); if (held.length === 2) started(); }));
+        await new Promise<void>(listening => server.listen(0, "127.0.0.1", listening));
+        await writeFile(join(crate, "hang"), `${(server.address() as AddressInfo).port}`);
+        const gate = spawn(process.execPath, [gatePath(crate), "verus", "--expect", list], { cwd: crate, env: { ...process.env, ...env }, stdio: "ignore" });
+        const exited = once(gate, "exit");
+        await both;
+        const ended = held.map(socket => once(socket, "close"));
+        gate.kill(signal);
+        await Promise.all(ended);
+        assert.deepEqual(await exited, [code, null]);
+    }
+    await rm(join(crate, "hang"));
+    assert.equal(verdict((await scriptAccount(crate, list, env)).out), `trust account: matches ${list}`);
 });
 
 test("in place, with no trust list: the tool and the committed script decide alike that every assumption carries its TRUSTED comment, on the whole crate and on the files one plan owns, and fail alike on one without or on a stray", async t => {

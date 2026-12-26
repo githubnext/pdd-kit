@@ -21,13 +21,14 @@
  * so every `P.<extension>` any of them may add, in the crate's folder or anywhere on PATH, is one such file.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { accessSync, closeSync, constants, createReadStream, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, statSync, writeFileSync, type Stats } from "node:fs";
 import { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { constants as systemConstants, homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 
+import { killProcessTree } from "../../process-group.ts";
 import { shQuote } from "../../shell-words.ts";
 import { linkBelow } from "../link-walk.ts";
 import { ancestorProblem, folderAclScript, inheritanceProblem, ownerOnlyProblem, readFolderAcls, readWhoamiUser } from "../../readers/windows-acl.ts";
@@ -130,9 +131,10 @@ type TargetAccount = { lines: string[]; documents?: VerusDocument[]; items?: Tru
  * line). An impl whose every method is there is one Verus read as verified code; one it ignores (outside `verus!`,
  * `#[verifier::external]`, however that attribute got there) has none there. `allTraits` are those traits' whole paths,
  * and `specs` the external_trait_specifications the crate declares that have a method: the declaring trait's name, its
- * file, and the trait it is of.
+ * file, and the trait it is of. `starts` is where rustc says each of those impls starts, by its path in the log, from
+ * Verus's impl names; it is empty when those can't be read.
  */
-type VirFacts = { traits: Set<RustName>; allTraits: Set<RustName>; types: Set<RustName>; methods: VirMethod[]; specs: { file: string; name: string; trait: RustName }[] };
+type VirFacts = { traits: Set<RustName>; allTraits: Set<RustName>; types: Set<RustName>; methods: VirMethod[]; starts: Map<VirPathText, { file: string; line: number; column: number }>; specs: { file: string; name: string; trait: RustName }[] };
 
 /**
  * A method of a trait impl Verus took into its log as verified code: where its declaration starts (the file as rustc
@@ -145,7 +147,7 @@ type VirMethod = { file: string; line: number; column: number; exec: boolean; im
  * The facts `VirFacts` holds, read from the log of the crate `crate`: trait-impl methods of every mode, spec and proof
  * ones among them, and each `drop` Verus checks, which its log names no trait for but in the impl's own form.
  */
-function virFacts(log: VirLog, crate: string): VirFacts {
+function virFacts(log: VirLog, crate: string, names: ReadonlyMap<VirPathText, ImplName> = new Map()): VirFacts {
   const methods: VirMethod[] = [];
   const specs: VirFacts["specs"] = [];
   for (const fn of log.functions) {
@@ -169,7 +171,7 @@ function virFacts(log: VirLog, crate: string): VirFacts {
     const self = /^\(\(Typ Datatype \(Dt Path ([^\s()]+)\)/.exec(printNode(fields.get("trait_typ_args") ?? { t: "atom", s: "" }))?.[1] as VirPathText | undefined;
     methods.push({ ...at, impl, trait, ...self === undefined ? {} : { self } });
   }
-  return { specs, allTraits: new Set([...log.traits].map(friendlyName)), traits: new Set([...log.traits, ...log.traitImpls.values()].map(trait => lastRustSegment(friendlyName(trait)))), types: new Set(log.datatypes.filter(entry => !entry.proxy).map(entry => friendlyName(entry.path))), methods };
+  return { specs, starts: new Map([...names].map(([path, { file, line, column }]) => [path, { file, line, column }])), allTraits: new Set([...log.traits].map(friendlyName)), traits: new Set([...log.traits, ...log.traitImpls.values()].map(trait => lastRustSegment(friendlyName(trait)))), types: new Set(log.datatypes.filter(entry => !entry.proxy).map(entry => friendlyName(entry.path))), methods };
 }
 
 /**
@@ -691,7 +693,7 @@ async function targetAccount(crate: string, packageName: string, crateName: stri
       // column can't be told from another on its line, so it is none.
       const checked = own.filter(fn => fn.mode !== "Spec" && fn.proxy === undefined && fn.attributes.get("is_external_body") !== "true" && !fn.assumptions.length)
         .flatMap(fn => fn.span.column === undefined ? [] : [{ file: fn.span.file, line: fn.span.line, column: fn.span.column, name: lastRustSegment(friendlyName(fn.path)) }]);
-      return { ...outcome, lines, items, ...names instanceof Map ? { implNames: names } : {}, ghost: ghostPaths(log), ghostTraits: ghostTraitPaths(log), verified, checked, vir: virFacts(log, crateName), checkedDrops: new Set(droppedChecked(log).map(type => itemPlace({ id: "drop", path: type.path, ...type.span }))), problems: resolutions.problems };
+      return { ...outcome, lines, items, ...names instanceof Map ? { implNames: names } : {}, ghost: ghostPaths(log), ghostTraits: ghostTraitPaths(log), verified, checked, vir: virFacts(log, crateName, names instanceof Map ? names : undefined), checkedDrops: new Set(droppedChecked(log).map(type => itemPlace({ id: "drop", path: type.path, ...type.span }))), problems: resolutions.problems };
     } catch (error) {
       const why = error instanceof VirLogError ? error.message : String(error);
       return { ...outcome, lines: [...lines, `The VIR log can't be read: ${why}. Its format is the pinned Verus release's (${verusVersion}); read crate.vir by hand with \`--log vir\`.`, printedTail(lastChars(result.stderr, 600))], unreadable: why };
@@ -1122,6 +1124,15 @@ async function renamedAccount(crate: string, packageName: string, crateName: str
     // One target directory for every renamed copy of this crate, so what the tool prints names no temporary folder.
     const account = await targetAccount(copy.at(crate), packageName, crateName, flags, run, verusVersion, `${accountTarget(crate, metadata)}-ascii`, [], copy.at(projectRootOf(crate)));
     const back = <Text extends string>(text: Text): Text => fromStandIns(copy.original(text), standIns) as Text;
+    // A stand-in is no longer or shorter than its name but by chance, so a place in the copy is read back by what stands
+    // before it on its line.
+    const copied = new Map(sources.map((path, index) => [realPath(path), toStandIns(texts[index]!, standIns).split("\n")]));
+    const placeBack = <Place extends { file: string; line: number; column: number }>(place: Place): Place => {
+      const file = back(place.file);
+      const path = resolveFile(file, crate, projectRootOf(crate));
+      const line = path === undefined ? undefined : copied.get(realPath(path))?.[place.line - 1];
+      return { ...place, file, ...line === undefined ? {} : { column: [...fromStandIns([...line].slice(0, place.column - 1).join(""), standIns)].length + 1 } };
+    };
     return {
       exit: account.exit, output: account.output, stdout: back(account.stdout), truncated: account.truncated, subject: account.subject, printerStops: account.printerStops.map(back),
       lines: [`Verus's VIR log could not be read for ${packageName}, and its sources have ${standIns.size} non-ASCII identifier(s) (${[...standIns.keys()].join(", ")}), which this Verus's --log vir didn't get past. Read instead from a copy in which each has an ASCII stand-in; every name below is mapped back:`, ...account.lines.map(back)],
@@ -1131,7 +1142,7 @@ async function renamedAccount(crate: string, packageName: string, crateName: str
       ...account.verified === undefined ? {} : { verified: new Set([...account.verified].map(back)) },
       ...account.checkedDrops === undefined ? {} : { checkedDrops: new Set([...account.checkedDrops].map(back)) },
       ...account.checked === undefined ? {} : { checked: account.checked.map(fn => ({ ...fn, file: back(fn.file), name: back(fn.name) })) },
-      ...account.vir === undefined ? {} : { vir: { specs: account.vir.specs.map(spec => ({ file: back(spec.file), name: back(spec.name), trait: back(spec.trait) })), allTraits: new Set([...account.vir.allTraits].map(back)), traits: new Set([...account.vir.traits].map(back)), types: new Set([...account.vir.types].map(back)), methods: account.vir.methods.map(method => ({ ...method, file: back(method.file), impl: back(method.impl), trait: back(method.trait), ...method.self === undefined ? {} : { self: back(method.self) } })) } },
+      ...account.vir === undefined ? {} : { vir: { specs: account.vir.specs.map(spec => ({ file: back(spec.file), name: back(spec.name), trait: back(spec.trait) })), allTraits: new Set([...account.vir.allTraits].map(back)), traits: new Set([...account.vir.traits].map(back)), types: new Set([...account.vir.types].map(back)), starts: new Map([...account.vir.starts].map(([path, place]) => [back(path), placeBack(place)])), methods: account.vir.methods.map(method => ({ ...placeBack(method), impl: back(method.impl), trait: back(method.trait), ...method.self === undefined ? {} : { self: back(method.self) } })) } },
       ...account.problems === undefined ? {} : { problems: account.problems.map(back) },
       ...account.unreadable === undefined ? {} : { unreadable: account.unreadable },
     };
@@ -3362,8 +3373,9 @@ function compilersItemsOf(items: readonly TrustItem[], implNames: ReadonlyMap<Vi
 
 /**
  * The impls of `impls`, a build's, that Verus verified: the compiler's own record says it checked each. An impl path in
- * the log (`vir`) whose every method starts inside an impl's exact span, and in no impl written inside it, belongs to it
- * alone; the impl is verified when as many paths belong to it as the expansion has copies of it (one per call of the
+ * the log (`vir`) belongs to the impl that is written where rustc says the path's impl starts, when its every method
+ * starts inside that impl's exact span too, and in no impl written inside it: a macro called in a method's body can write
+ * an impl whose methods stand there as well. The impl is verified when as many paths belong to it as the expansion has copies of it (one per call of the
  * `macro_rules!` it is written in), and each copy takes one of its own: of the copy's trait, for its Self type, with a
  * function of any mode, and with as many that run as the copy has. Where it sits, or a line number, never decides.
  */
@@ -3371,17 +3383,23 @@ function verifiedAmong(impls: readonly CompiledImpl[], vir: VirFacts, sources: r
   const verifiedImpls = new Set<CompiledImpl>();
   const indexes = new Map<Source, ReturnType<typeof lineIndex>>();
   const spans = impls.flatMap(impl => impl.site === undefined ? [] : [impl.site]);
+  const placed = ({ file, line, column }: { file: string; line: number; column: number }) => {
+    const path = resolveFile(file, dir, root);
+    const source = path === undefined ? undefined : sources.find(candidate => candidate.path === path);
+    if (source === undefined) return undefined;
+    if (!indexes.has(source)) indexes.set(source, lineIndex(source.text));
+    return { source, offset: indexes.get(source)!.offsetOf(line, column) };
+  };
   const paths = new Map<string, { methods: VirMethod[]; owner?: number; mixed: boolean }>();
   for (const method of vir.methods) {
-    const path = resolveFile(method.file, dir, root);
-    const source = path === undefined ? undefined : sources.find(candidate => candidate.path === path);
+    const start = placed(method);
     let owner: number | undefined;
-    if (source !== undefined) {
-      if (!indexes.has(source)) indexes.set(source, lineIndex(source.text));
-      const offset = indexes.get(source)!.offsetOf(method.line, method.column);
+    if (start !== undefined) {
+      const { source, offset } = start;
       let innermost: { index: number; at: number } | undefined;
       for (const span of spans) if (span.source === source && span.at <= offset && offset < span.stop && (innermost === undefined || span.at > innermost.at)) innermost = { index: span.index, at: span.at };
-      owner = innermost?.index;
+      const written = innermost === undefined || !vir.starts.has(method.impl) ? undefined : placed(vir.starts.get(method.impl)!);
+      if (written?.source === source && written.offset === innermost!.at) owner = innermost!.index;
     }
     const entry = paths.get(method.impl) ?? { methods: [], owner, mixed: false };
     if (entry.methods.length && entry.owner !== owner) entry.mixed = true;
@@ -3823,6 +3841,10 @@ export async function trustAccount(opened: string, expectFile: string | undefine
   return { lines, matches: verdict.justified, ...verdict.justified ? {} : refusal };
 }
 
+/** The commands that run now, and the signal that stopped the committed gate, after which it starts no other. */
+const running = new Set<ChildProcess>();
+let gateStopped: NodeJS.Signals | undefined;
+
 /** Runs a command the way the committed script does, with Node's own `spawn`. */
 export const spawnCommand: RunCommand = (argv, options) => new Promise(done => {
   const env: Record<string, string | undefined> = options.clean ? { ...options.env } : { ...process.env, ...options.env };
@@ -3844,7 +3866,12 @@ export const spawnCommand: RunCommand = (argv, options) => new Promise(done => {
     for (const name of Object.keys(env)) if (name.toUpperCase() === "NODEFAULTCURRENTDIRECTORYINEXEPATH") delete env[name];
     env.NoDefaultCurrentDirectoryInExePath = "1";
   }
+  if (gateStopped !== undefined) {
+    const stopped = `${argv[0]} wasn't started, since ${gateStopped} stopped the check`;
+    return done({ exit_code: null, stdout: "", stderr: stopped, timed_out: false, error: stopped });
+  }
   const child = spawn(program, argv.slice(1), { cwd: options.cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+  running.add(child);
   const stdout: Buffer[] = [];
   const stderr: Buffer[] = [];
   let timedOut = false;
@@ -3866,6 +3893,7 @@ export const spawnCommand: RunCommand = (argv, options) => new Promise(done => {
   const finish = (code: number | null, error?: Error) => {
     if (settled) return;
     settled = true;
+    running.delete(child);
     clearTimeout(timer);
     clearTimeout(grace);
     child.stdout.destroy();
@@ -3949,9 +3977,26 @@ async function installedVerus(cwd: string, run: RunCommand): Promise<{ version: 
  * Verus the account runs is `release`, the one the script was written for, prints the trust account of the crate
  * (`--crate`, else the current folder) and returns 0 only when it is justified, or matches the list `--expect` names. A
  * mistake in its arguments, or a crate folder that isn't there, returns 2 and runs nothing; a Verus of another release,
- * or none, returns 1. `--help` by itself prints the usage and returns 0, running nothing.
+ * or none, returns 1. `--help` by itself prints the usage and returns 0, running nothing. Stopped by a signal, it returns
+ * 128 and the signal's number.
  */
 export async function checkTrust(args: readonly string[], release: VerusRelease): Promise<number> {
+  // A signal may reach this process alone, as when a CI job is cancelled: the first one ends what it runs, with every
+  // program that started, and the check then ends by itself, its temporary folders removed. A second one ends it at once.
+  for (const name of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    process.once(name, () => {
+      gateStopped ??= name;
+      for (const child of running) killProcessTree(child);
+    });
+  }
+  const exitCode = await checkedTrust(args, release);
+  if (gateStopped === undefined) return exitCode;
+  process.stderr.write(`trust-gate.mjs verus was stopped by ${gateStopped}, so what it printed is no verdict.\n`);
+  return 128 + systemConstants.signals[gateStopped];
+}
+
+/** checkTrust's own check, whatever stops it. */
+async function checkedTrust(args: readonly string[], release: VerusRelease): Promise<number> {
   const verusVersion = release.version;
   const options = verusGateOptions(args);
   if ("error" in options) {

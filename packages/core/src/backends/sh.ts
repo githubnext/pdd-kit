@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
 import { win32 } from "node:path";
 
-import { absolutePathFolders, qualified } from "./path-program.ts";
+import { qualified } from "./path-folders.ts";
+import { absolutePathFolders } from "./path-program.ts";
 
 /**
  * The sh every POSIX system has, Git for Windows' shell included, by the path that no PATH lookup can change: a command

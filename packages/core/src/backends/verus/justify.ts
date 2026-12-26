@@ -364,6 +364,21 @@ function rewritten(code: string): { start: number; end: number }[] {
   });
 }
 
+/**
+ * The `macro name(…) { … }` and `macro name { … }` definitions of masked Rust `code`, each to its closing brace, or to the
+ * code's end when it doesn't read as one. What such a macro's rule writes may be handed on as a `macro_rules!` rule's is.
+ */
+function macroItems(code: string): { start: number; end: number }[] {
+  return [...code.matchAll(/(?<![\p{XID_Continue}#$])macro\s+(?:r#)?[\p{XID_Start}_]\p{XID_Continue}*/gu)].map(({ index: start, 0: head }) => {
+    let brackets = 0;
+    for (let at = start + head.length; at < code.length; at++) {
+      if ("([{".includes(code[at]!)) brackets++;
+      else if (")]}".includes(code[at]!) && --brackets <= 0 && code[at] !== ")") return { start, end: at + 1 };
+    }
+    return { start, end: code.length };
+  });
+}
+
 /** Whether the `verus!` call whose braces open at `open` of `source` is known to be of Verus's own macro. */
 export type VerusCall = (source: Source, open: number) => boolean;
 
@@ -384,13 +399,13 @@ export type Told = {
  * writes stands in its transcriber, after the `=>`. That holds only of a definition rustc itself reads as it is written.
  * One that a macro is handed, by a call around it or by an attribute on it or on what encloses it, may come out as any
  * other code, so its matchers aren't given, and neither are those of one another macro's rule writes, whose input may be
- * such an attribute or call. `verus!` writes its items as they are, when `verusCall` says it is Verus's.
+ * such an attribute or call, whether `macro_rules!` or `macro` defines it. `verus!` writes its items as they are, when `verusCall` says it is Verus's.
  */
 function macroMatchers(source: Source, verusCall: VerusCall): { start: number; end: number }[] {
   const { code } = source;
   const bodies = new Map([...code.matchAll(/(?<![A-Za-z0-9_])(?<!::\s*)macro_rules\s*!\s*(?:r#)?[A-Za-z_][A-Za-z0-9_]*\s*[({[]/g)].map(match => [match.index + match[0].length - 1, match.index]));
   if (!bodies.size) return [];
-  const regions = rewritten(code);
+  const regions = [...rewritten(code), ...macroItems(code)];
   const inWord = (at: number) => at >= 0 && /[\p{XID_Continue}\ud800-\udfff]/u.test(code[at]!);
   const beforeSpace = (at: number) => {
     while (at >= 0 && /\s/.test(code[at]!)) at--;

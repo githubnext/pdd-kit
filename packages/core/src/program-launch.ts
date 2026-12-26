@@ -2,9 +2,9 @@ import { execFile, execFileSync, spawn, spawnSync, type ChildProcess, type Child
 import { posix, win32 } from "node:path";
 import type { Readable } from "node:stream";
 
-import { absolutePathText } from "./backends/path-folders.ts";
+import { absolutePathText, qualified } from "./backends/path-folders.ts";
 import { argsAfterScript, scriptViaVariable } from "./launch-args-rules.ts";
-import { pathName, programOnPath, qualified } from "./backends/path-program.ts";
+import { pathName, programOnPath } from "./backends/path-program.ts";
 import { shProgram } from "./backends/sh.ts";
 import { windowsFolder } from "./backends/windows-folder.ts";
 import { childKeeps, programKeeps } from "./program-environment-rules.ts";

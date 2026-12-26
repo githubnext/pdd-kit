@@ -6328,7 +6328,7 @@ return { isLineEnd, noLineEndFrom, startupState, shellState, pathIndex, programK
 
 // backends/path-program.ts
 const module_backends_path_program = (() => {
-const { posixAbsoluteFolders, qualified, windowsAbsoluteFolders, windowsPathFolders } = module_backends_path_folders;
+const { posixAbsoluteFolders, windowsAbsoluteFolders } = module_backends_path_folders;
 const { pathIndex } = module_program_environment_rules;
 /**
  * The one of `env`'s spellings of PATH a program started with it gets, and the one a program is looked up in: on
@@ -6395,12 +6395,13 @@ const absolutePathLines = [
     "export PATH",
     "unset path_left path_kept path_folder",
 ];
-return { qualified, windowsPathFolders, pathName, absolutePathFolders, programOnPath, absolutePathLines };
+return { pathName, absolutePathFolders, programOnPath, absolutePathLines };
 })();
 
 // backends/sh.ts
 const module_backends_sh = (() => {
-const { absolutePathFolders, qualified } = module_backends_path_program;
+const { qualified } = module_backends_path_folders;
+const { absolutePathFolders } = module_backends_path_program;
 /**
  * The sh every POSIX system has, Git for Windows' shell included, by the path that no PATH lookup can change: a command
  * names it so, never `sh` alone, which a relative or empty PATH entry could find in the folder the command runs in.
@@ -6476,9 +6477,9 @@ return { windowsFolder };
 
 // program-launch.ts
 const module_program_launch = (() => {
-const { absolutePathText } = module_backends_path_folders;
+const { absolutePathText, qualified } = module_backends_path_folders;
 const { argsAfterScript, scriptViaVariable } = module_launch_args_rules;
-const { pathName, programOnPath, qualified } = module_backends_path_program;
+const { pathName, programOnPath } = module_backends_path_program;
 const { shProgram } = module_backends_sh;
 const { windowsFolder } = module_backends_windows_folder;
 const { childKeeps, programKeeps } = module_program_environment_rules;
@@ -33465,7 +33466,7 @@ function readImplNames(text, log) {
             }
         }
         const where = parseSpan(span.trim());
-        impls.set(path, { trait: rustName(trait.trim()), self: rustName(types.slice(0, end).trim()), file: where.file, line: where.line, macro: where.macro });
+        impls.set(path, { trait: rustName(trait.trim()), self: rustName(types.slice(0, end).trim()), file: where.file, line: where.line, column: where.column, macro: where.macro });
     }
     return impls;
 }
@@ -36627,19 +36628,35 @@ function rewritten(code) {
     });
 }
 /**
+ * The `macro name(…) { … }` and `macro name { … }` definitions of masked Rust `code`, each to its closing brace, or to the
+ * code's end when it doesn't read as one. What such a macro's rule writes may be handed on as a `macro_rules!` rule's is.
+ */
+function macroItems(code) {
+    return [...code.matchAll(/(?<![\p{XID_Continue}#$])macro\s+(?:r#)?[\p{XID_Start}_]\p{XID_Continue}*/gu)].map(({ index: start, 0: head }) => {
+        let brackets = 0;
+        for (let at = start + head.length; at < code.length; at++) {
+            if ("([{".includes(code[at]))
+                brackets++;
+            else if (")]}".includes(code[at]) && --brackets <= 0 && code[at] !== ")")
+                return { start, end: at + 1 };
+        }
+        return { start, end: code.length };
+    });
+}
+/**
  * The matchers of the `macro_rules!` definitions of `source`: for each rule, what stands before its `=>`. A matcher is a
  * pattern the macro's input is read by, so an attribute in it (`$(#[$m:meta])*`) is applied to nothing; what a rule
  * writes stands in its transcriber, after the `=>`. That holds only of a definition rustc itself reads as it is written.
  * One that a macro is handed, by a call around it or by an attribute on it or on what encloses it, may come out as any
  * other code, so its matchers aren't given, and neither are those of one another macro's rule writes, whose input may be
- * such an attribute or call. `verus!` writes its items as they are, when `verusCall` says it is Verus's.
+ * such an attribute or call, whether `macro_rules!` or `macro` defines it. `verus!` writes its items as they are, when `verusCall` says it is Verus's.
  */
 function macroMatchers(source, verusCall) {
     const { code } = source;
     const bodies = new Map([...code.matchAll(/(?<![A-Za-z0-9_])(?<!::\s*)macro_rules\s*!\s*(?:r#)?[A-Za-z_][A-Za-z0-9_]*\s*[({[]/g)].map(match => [match.index + match[0].length - 1, match.index]));
     if (!bodies.size)
         return [];
-    const regions = rewritten(code);
+    const regions = [...rewritten(code), ...macroItems(code)];
     const inWord = (at) => at >= 0 && /[\p{XID_Continue}\ud800-\udfff]/u.test(code[at]);
     const beforeSpace = (at) => {
         while (at >= 0 && /\s/.test(code[at]))
@@ -38588,6 +38605,1592 @@ function windowsFolder(env) {
 return { windowsFolder };
 })();
 
+// program-environment-rules.ts
+const module_program_environment_rules = (() => {
+/**
+ * The decisions program-launch.ts makes about the environment every program pdd-kit starts gets, kept apart from the
+ * environment object and the spawn calls so that they are proved: which variable is a shell's startup state, which of
+ * PATH's spellings a program gets, and which variables a started program keeps as they are.
+ * program-launch.ts and path-program.ts read the environment's names, spell each as the platform compares it (upper
+ * case on Windows, as JavaScript's toUpperCase writes it, and as it is elsewhere), and build the child's environment
+ * from these answers, each variable they keep with its value untouched. What a started program's PATH becomes is
+ * path-folders.ts's proved absolutePathText.
+ *
+ * Value domain: any strings. The rules compare strings whole, test single characters against fixed text, and order
+ * only names spelled PATH, which are ASCII, so Lean's characters and Node's UTF-16 code units give the same answers;
+ * test/program-environment-rules-domain.test.ts holds them to the code they replace.
+ */
+/** Whether `c` ends a line where a regular expression's `.` stops: a line feed, a carriage return, U+2028 or U+2029. */
+function isLineEnd(c) {
+    // Note: a call is the rule itself, this one expression, which a test compares with what a regular expression's . stops at on every code unit.
+    //@ ensures \result === isLineEnd(c)
+    return c === "\n" || c === "\r" || c === "\u2028" || c === "\u2029";
+}
+/** Whether no character of `name` from `i` up to `end` ends a line: what `.+` matches there. */
+//@ pure
+function noLineEndFrom(name, i, end) {
+    //@ type i nat
+    //@ type end nat
+    //@ decreases end - i
+    if (i >= end)
+        return true;
+    if (isLineEnd(name.slice(i, i + 1)))
+        return false;
+    return noLineEndFrom(name, i + 1, end);
+}
+/** A shell's startup state as `/^BASH_FUNC_.+(%%|\(\))$/` and the three names read it: the rule shellState is held to. */
+//@ pure
+function startupState(name) {
+    return name === "BASH_ENV" || name === "SHELLOPTS" || name === "BASHOPTS" || (name.length >= 13 && name.slice(0, 10) === "BASH_FUNC_" && (name.slice(name.length - 2, name.length) === "%%" || name.slice(name.length - 2, name.length) === "()") && noLineEndFrom(name, 10, name.length - 2));
+}
+/**
+ * Whether the variable `name` is state bash reads when it starts, whatever it was started to run: BASH_ENV, a file it
+ * runs first; SHELLOPTS and BASHOPTS, options it turns on; and an exported function (`BASH_FUNC_git%%`, or
+ * `BASH_FUNC_git()` from older bash), which runs in place of the program of that name. bash started as sh reads the
+ * functions too. It reads `name` a character at a time where program-launch.ts matched `/^BASH_FUNC_.+(%%|\(\))$/`.
+ */
+function shellState(name) {
+    //@ type i nat
+    // A shell's startup state is exactly BASH_ENV, SHELLOPTS, BASHOPTS and each exported function: BASH_FUNC_, then a name with no line end, then %% or ()
+    //@ ensures \result === startupState(name)
+    if (name === "BASH_ENV" || name === "SHELLOPTS" || name === "BASHOPTS")
+        return true;
+    if (name.length < 13 || name.slice(0, 10) !== "BASH_FUNC_")
+        return false;
+    const last = name.length - 2;
+    const end = name.slice(last, name.length);
+    if (end !== "%%" && end !== "()")
+        return false;
+    let i = 10;
+    while (i < last) {
+        //@ invariant i <= last
+        //@ invariant noLineEndFrom(name, i, last) === noLineEndFrom(name, 10, last)
+        //@ done_with i === last || isLineEnd(name.slice(i, i + 1))
+        //@ decreases last - i
+        if (isLineEnd(name.slice(i, i + 1)))
+            break;
+        i = i + 1;
+    }
+    return i === last;
+}
+/**
+ * Which of an environment's variables is PATH, from `names` and `spelled`, each name as the platform compares it: of
+ * those spelled PATH, the first in sort order of their names, the one Node hands a child and a program is looked up
+ * in; -1 when none is.
+ */
+function pathIndex(names, spelled) {
+    //@ type i nat
+    //@ requires names.length === spelled.length
+    // Of PATH's spellings a program gets exactly one, the first in sort order, and when the environment spells none it gets no PATH from it
+    //@ ensures \result === -1 <==> forall(k: nat, k < spelled.length ==> spelled[k] !== "PATH")
+    //@ ensures \result >= 0 ==> (\result < spelled.length && spelled[\result] === "PATH" && forall(k: nat, k < names.length && spelled[k] === "PATH" ==> names[\result] <= names[k]))
+    // Note: of names spelled PATH that sort alike, the first place; an environment's names never repeat, so this decides nothing there.
+    //@ ensures \result >= 0 && \result < names.length ==> forall(k: nat, k < \result && k < names.length && spelled[k] === "PATH" ==> names[\result] < names[k])
+    //@ ensures \result >= -1
+    let at = -1;
+    let first = "";
+    let i = 0;
+    while (i < names.length) {
+        //@ invariant i <= names.length
+        //@ invariant at >= -1 && at < i
+        //@ invariant at === -1 <==> forall(k: nat, k < i ==> spelled[k] !== "PATH")
+        //@ invariant at >= 0 ==> (spelled[at] === "PATH" && first === names[at] && forall(k: nat, k < i && spelled[k] === "PATH" ==> first <= names[k]))
+        //@ invariant at >= 0 ==> forall(k: nat, k < at && spelled[k] === "PATH" ==> first < names[k])
+        //@ decreases names.length - i
+        const name = names[i];
+        if (spelled[i] === "PATH" && (at === -1 || name < first)) {
+            at = i;
+            first = name;
+        }
+        i = i + 1;
+    }
+    return at;
+}
+/** Whether a program pdd-kit starts keeps the variable spelled `spelled` as it is. */
+function programKeeps(spelled) {
+    // A program pdd-kit starts keeps every variable as it is but PATH, which it gets rewritten, and a shell's startup state, which it never gets
+    //@ ensures \result <==> (spelled !== "PATH" && !startupState(spelled))
+    return spelled !== "PATH" && !shellState(spelled);
+}
+/** Whether a program pdd-kit starts on Windows keeps the variable spelled `spelled`, in upper case, as it is. */
+function childKeeps(spelled) {
+    // On Windows a child keeps every variable as it is but PATH and NoDefaultCurrentDirectoryInExePath, which it gets once each, in any case
+    //@ ensures \result <==> (spelled !== "PATH" && spelled !== "NODEFAULTCURRENTDIRECTORYINEXEPATH")
+    return spelled !== "PATH" && spelled !== "NODEFAULTCURRENTDIRECTORYINEXEPATH";
+}
+// The spot functions of the rules whose contracts name startupState, each proved from the contracts above alone and
+// run by program-environment-rules.test.ts. They sit here: lsc writes an imported function's contract into another
+// module with its helpers unqualified and without their module, so such a spot in program-environment-rules.test.ts
+// can't build. The refuted spots there call these.
+// pdd_spot: an exported function, as bash 4.4 and later write it, is a shell's startup state.
+//@ ensures \result === true
+function spotShellStateFunction() {
+    return shellState("BASH_FUNC_git%%");
+}
+// pdd_spot: an exported function, as older bash writes it, is a shell's startup state too.
+//@ ensures \result === true
+function spotShellStateOlderFunction() {
+    return shellState("BASH_FUNC_git()");
+}
+// pdd_spot: BASH_ENV, a file bash runs first, is a shell's startup state.
+//@ ensures \result === true
+function spotShellStateEnv() {
+    return shellState("BASH_ENV");
+}
+// pdd_spot: SHELLOPTS, options bash turns on, is a shell's startup state.
+//@ ensures \result === true
+function spotShellStateShellOptions() {
+    return shellState("SHELLOPTS");
+}
+// pdd_spot: BASHOPTS, options bash turns on, is a shell's startup state.
+//@ ensures \result === true
+function spotShellStateBashOptions() {
+    return shellState("BASHOPTS");
+}
+// pdd_spot: an exported function needs a name.
+//@ ensures \result === false
+function spotShellStateNoName() {
+    return shellState("BASH_FUNC_%%");
+}
+// pdd_spot: a name with a line feed in it is no exported function.
+//@ ensures \result === false
+function spotShellStateLineFeed() {
+    return shellState("BASH_FUNC_a\nb%%");
+}
+// pdd_spot: a name with a carriage return in it is no exported function either.
+//@ ensures \result === false
+function spotShellStateReturn() {
+    return shellState("BASH_FUNC_a\rb()");
+}
+// pdd_spot: a name without the ending is no exported function.
+//@ ensures \result === false
+function spotShellStateNoEnding() {
+    return shellState("BASH_FUNC_git");
+}
+// pdd_spot: a name that only starts like BASH_ENV is no shell state.
+//@ ensures \result === false
+function spotShellStateLonger() {
+    return shellState("BASH_ENVX");
+}
+// pdd_spot: HOME is no shell state.
+//@ ensures \result === false
+function spotShellStateHome() {
+    return shellState("HOME");
+}
+// pdd_spot: a started program keeps HOME as it is.
+//@ ensures \result === true
+function spotProgramKeepsHome() {
+    return programKeeps("HOME");
+}
+// pdd_spot: a started program never keeps PATH as it is.
+//@ ensures \result === false
+function spotProgramDropsPath() {
+    return programKeeps("PATH");
+}
+// pdd_spot: a started program never gets an exported function.
+//@ ensures \result === false
+function spotProgramDropsFunction() {
+    return programKeeps("BASH_FUNC_ls%%");
+}
+return { isLineEnd, noLineEndFrom, startupState, shellState, pathIndex, programKeeps, childKeeps, spotShellStateFunction, spotShellStateOlderFunction, spotShellStateEnv, spotShellStateShellOptions, spotShellStateBashOptions, spotShellStateNoName, spotShellStateLineFeed, spotShellStateReturn, spotShellStateNoEnding, spotShellStateLonger, spotShellStateHome, spotProgramKeepsHome, spotProgramDropsPath, spotProgramDropsFunction };
+})();
+
+// path-folders.ts
+const module_backends_path_folders = (() => {
+/**
+ * Which of PATH's folders a program may come from, read from PATH's text, kept apart from the environment and the file
+ * system so that it is proved, and how a child's PATH is written back from such folders. The runtime functions scan
+ * with loops; the readers below them are their specification, which runs only in this file's proofs and tests.
+ * JavaScript counts a text in UTF-16 code units and the proof counts it in code points; the folders come out the same
+ * either way, since every character the rules look at (`;`, `"`, `:`, `/`, `\`, a drive letter and JavaScript's trim
+ * spaces) is one code unit.
+ */
+/** Whether `c` is one of the characters JavaScript's trim takes off a text's ends: its white space and line ends. */
+function isTrimSpace(c) {
+    // Note: a call is the rule itself, this one expression, which a test compares with JavaScript's trim on every code unit.
+    //@ ensures \result === isTrimSpace(c)
+    return c === "\t" || c === "\n" || c === "\u000b" || c === "\u000c" || c === "\r" || c === " " || c === "\u00a0" || c === "\u1680" || (c.length === 1 && c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
+}
+/** Where `text`'s first character from `start` on that isn't a trim space is, or `text`'s length when there is none. */
+//@ pure
+function firstKept(text, start) {
+    //@ type start nat
+    //@ decreases text.length - start
+    if (start < text.length && isTrimSpace(text.slice(start, start + 1)))
+        return firstKept(text, start + 1);
+    return start;
+}
+/** Where `text`'s last character before `end` that isn't a trim space ends, going no lower than `start`. */
+//@ pure
+function lastKept(text, start, end) {
+    //@ type end nat
+    //@ decreases end
+    if (end > 0 && end > start && isTrimSpace(text.slice(end - 1, end)))
+        return lastKept(text, start, end - 1);
+    return end;
+}
+/** `text` with the trim spaces taken off both ends, one at a time, as JavaScript's trim does: the reader `trimmed` is held to. */
+//@ pure
+function trimSpec(text) {
+    return text.slice(firstKept(text, 0), lastKept(text, firstKept(text, 0), text.length));
+}
+/** `text` with the trim spaces taken off both ends, as JavaScript's trim does. */
+function trimmed(text) {
+    //@ type start nat
+    //@ type end nat
+    //@ ensures \result === trimSpec(text)
+    let start = 0;
+    while (start < text.length) {
+        //@ invariant start <= text.length
+        //@ invariant firstKept(text, start) === firstKept(text, 0)
+        //@ done_with firstKept(text, 0) === start
+        //@ decreases text.length - start
+        if (!isTrimSpace(text.slice(start, start + 1)))
+            break;
+        start = start + 1;
+    }
+    let end = text.length;
+    while (end > start) {
+        //@ invariant start === firstKept(text, 0) && start <= end && end <= text.length
+        //@ invariant lastKept(text, start, end) === lastKept(text, start, text.length)
+        //@ done_with lastKept(text, start, text.length) === end
+        //@ decreases end
+        if (!isTrimSpace(text.slice(end - 1, end)))
+            break;
+        end = end - 1;
+    }
+    return text.slice(start, end);
+}
+/** `folders` with `folder`, trimmed, after them, unless the trimmed folder is empty. */
+//@ pure
+function keptFolder(folders, folder) {
+    if (trimSpec(folder) === "")
+        return folders;
+    return [...folders, trimSpec(folder)];
+}
+/**
+ * How Windows reads `path`, PATH's text, from its character `i` on, when `quoted` says a double quote is open, `folder`
+ * is the folder read so far and `folders` the folders before it: `;` ends a folder except inside double quotes, the
+ * quotes are no part of a folder, and each folder is trimmed and kept only when that leaves something.
+ */
+//@ pure
+function readWindowsFrom(path, i, quoted, folder, folders) {
+    //@ type i nat
+    //@ decreases path.length - i
+    if (i >= path.length)
+        return keptFolder(folders, folder);
+    const c = path.slice(i, i + 1);
+    if (c === "\"")
+        return readWindowsFrom(path, i + 1, !quoted, folder, folders);
+    if (c === ";" && !quoted)
+        return readWindowsFrom(path, i + 1, quoted, "", keptFolder(folders, folder));
+    return readWindowsFrom(path, i + 1, quoted, folder + c, folders);
+}
+/** PATH's folders as Windows reads them: `;` ends one, except inside double quotes, which are no part of a folder. */
+function windowsPathFolders(path) {
+    //@ type i nat
+    //@ ensures \result === readWindowsFrom(path, 0, false, "", [])
+    const folders = [];
+    let folder = "";
+    let quoted = false;
+    let i = 0;
+    while (i < path.length) {
+        //@ invariant i <= path.length
+        //@ invariant readWindowsFrom(path, i, quoted, folder, folders) === readWindowsFrom(path, 0, false, "", [])
+        //@ decreases path.length - i
+        const c = path.slice(i, i + 1);
+        if (c === "\"")
+            quoted = !quoted;
+        else if (c === ";" && !quoted) {
+            const kept = trimmed(folder);
+            if (kept !== "")
+                folders.push(kept);
+            folder = "";
+        }
+        else
+            folder = folder + c;
+        i = i + 1;
+    }
+    const last = trimmed(folder);
+    if (last !== "")
+        folders.push(last);
+    return folders;
+}
+/** How a POSIX shell splits `path`, PATH's text, from its character `i` on, with `folder` read so far and `folders` before it: `:` ends one. */
+//@ pure
+function readPosixFrom(path, i, folder, folders) {
+    //@ type i nat
+    //@ decreases path.length - i
+    if (i >= path.length)
+        return [...folders, folder];
+    const c = path.slice(i, i + 1);
+    if (c === ":")
+        return readPosixFrom(path, i + 1, "", [...folders, folder]);
+    return readPosixFrom(path, i + 1, folder + c, folders);
+}
+/** PATH's folders as a POSIX shell splits them at each `:`, empty ones included. */
+function posixPathFolders(path) {
+    //@ type i nat
+    //@ ensures \result === readPosixFrom(path, 0, "", [])
+    const folders = [];
+    let folder = "";
+    let i = 0;
+    while (i < path.length) {
+        //@ invariant i <= path.length
+        //@ invariant readPosixFrom(path, i, folder, folders) === readPosixFrom(path, 0, "", [])
+        //@ decreases path.length - i
+        const c = path.slice(i, i + 1);
+        if (c === ":") {
+            folders.push(folder);
+            folder = "";
+        }
+        else
+            folder = folder + c;
+        i = i + 1;
+    }
+    folders.push(folder);
+    return folders;
+}
+/** Whether `c` is a separator in a Windows path: `\` or `/`. */
+function isSeparator(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c === "\\" || c === "/")
+    return c === "\\" || c === "/";
+}
+/** Whether `c` is one ASCII letter, a drive's name. */
+function isDriveLetter(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c.length === 1 && ((c >= "A" && c <= "Z") || (c >= "a" && c <= "z")))
+    return c.length === 1 && ((c >= "A" && c <= "Z") || (c >= "a" && c <= "z"));
+}
+/** Whether a Windows path names its drive (`C:\`) or its server and share (`\\server\share`), so no folder resolves it again. */
+function qualified(path) {
+    //@ ensures \result <==> ((isDriveLetter(path.slice(0, 1)) && path.slice(1, 2) === ":" && isSeparator(path.slice(2, 3))) || (isSeparator(path.slice(0, 1)) && isSeparator(path.slice(1, 2)) && exists(j: nat, 3 <= j && isSeparator(path.slice(j, j + 1)) && forall(k: nat, 2 <= k && k < j ==> !isSeparator(path.slice(k, k + 1))) && path.slice(j + 1, j + 2) !== "" && !isSeparator(path.slice(j + 1, j + 2)))))
+    if (isDriveLetter(path.slice(0, 1)) && path.slice(1, 2) === ":" && isSeparator(path.slice(2, 3)))
+        return true;
+    if (!isSeparator(path.slice(0, 1)) || !isSeparator(path.slice(1, 2)))
+        return false;
+    const rest = path.slice(2, path.length);
+    const backslash = rest.indexOf("\\");
+    const slash = rest.indexOf("/");
+    const first = backslash < 0 ? slash : slash < 0 ? backslash : backslash < slash ? backslash : slash;
+    if (first < 1)
+        return false;
+    const share = rest.slice(first + 1, first + 2);
+    return share !== "" && !isSeparator(share);
+}
+/** Whether a POSIX folder is absolute: it starts with `/`. */
+function rooted(folder) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given folder.
+    //@ ensures \result <==> folder.slice(0, 1) === "/"
+    return folder.slice(0, 1) === "/";
+}
+/** The folders of `folders` that name their drive or share, in their order. */
+//@ pure
+function keptQualified(folders) {
+    return folders.filter(qualified);
+}
+/** The folders of `folders` that start with `/`, in their order. */
+//@ pure
+function keptRooted(folders) {
+    return folders.filter(rooted);
+}
+/** The folders of a Windows PATH a program may come from: those that name their drive or share, in PATH's order. */
+function windowsAbsoluteFolders(path) {
+    // The PATH rule takes a folder from PATH only when it is absolute by the platform's rule, keeps PATH's order, and keeps a quoted semicolon inside its folder
+    //@ ensures \result === keptQualified(readWindowsFrom(path, 0, false, "", []))
+    // Note: each folder it gives names its drive or share, the condition the folders have to meet.
+    //@ ensures forall(k: nat, k < \result.length ==> qualified(\result[k]))
+    return windowsPathFolders(path).filter(qualified);
+}
+/** The folders of a POSIX PATH a program may come from: those that start with `/`, in PATH's order. */
+function posixAbsoluteFolders(path) {
+    // Note: the POSIX side of the PATH rule.
+    //@ ensures \result === keptRooted(readPosixFrom(path, 0, "", []))
+    //@ ensures forall(k: nat, k < \result.length ==> rooted(\result[k]))
+    return posixPathFolders(path).filter(rooted);
+}
+/** Whether `folder` reads back as itself from a Windows PATH: it has something, no double quote, and no trim space at either end. */
+function plainFolder(folder) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given folder.
+    //@ ensures \result <==> (folder.length > 0 && folder.indexOf("\"") < 0 && !isTrimSpace(folder.slice(0, 1)) && !isTrimSpace(folder.slice(folder.length - 1, folder.length)))
+    return folder.length > 0 && folder.indexOf("\"") < 0 && !isTrimSpace(folder.slice(0, 1)) && !isTrimSpace(folder.slice(folder.length - 1, folder.length));
+}
+/** `folder` as a Windows PATH writes it: in double quotes when it holds `;`, as it is otherwise. */
+function quotedFolder(folder) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given folder.
+    //@ ensures \result === (folder.indexOf(";") >= 0 ? "\"" + folder + "\"" : folder)
+    return folder.indexOf(";") >= 0 ? "\"" + folder + "\"" : folder;
+}
+/** The text the Windows writer gives for `folders`: each folder as quotedFolder writes it, joined by `;`. */
+//@ pure
+function windowsText(folders) {
+    //@ decreases folders.length
+    if (folders.length === 0)
+        return "";
+    if (folders.length === 1)
+        return quotedFolder(folders[0]);
+    return quotedFolder(folders[0]) + ";" + windowsText(folders.slice(1));
+}
+/**
+ * The text of a Windows PATH that holds exactly `folders`, in their order: each folder that holds `;` in double quotes,
+ * and the folders joined by `;`. childEnv and programEnvironment in program-launch.ts write a child's PATH with it.
+ */
+function windowsPathText(folders) {
+    // The PATH writer encodes folders as a Windows PATH that reads back as exactly those folders, in their order, when each folder is plain
+    //@ ensures forall(k: nat, k < folders.length ==> plainFolder(folders[k])) ==> readWindowsFrom(\result, 0, false, "", []) === folders
+    // Note: the encoding itself, so a caller can tell the text it gets.
+    //@ ensures \result === windowsText(folders)
+    return folders.map(folder => (folder.indexOf(";") >= 0 ? "\"" + folder + "\"" : folder)).join(";");
+}
+/** The text the POSIX writer gives for `folders`: the folders joined by `:`. */
+//@ pure
+function posixText(folders) {
+    //@ decreases folders.length
+    if (folders.length === 0)
+        return "";
+    if (folders.length === 1)
+        return folders[0];
+    return folders[0] + ":" + posixText(folders.slice(1));
+}
+/**
+ * The text of a POSIX PATH that holds exactly `folders`, in their order, joined by `:`. programEnvironment in
+ * program-launch.ts writes a child's PATH with it. An empty list encodes to `""`: a caller with no admissible folder
+ * left refuses to look a program up on PATH at all, since an empty PATH, or none, still lets a bare name be found.
+ */
+function posixPathText(folders) {
+    // Note: the POSIX side of the PATH writer: every folder, and nothing else, read back in order.
+    //@ ensures folders.length > 0 && forall(k: nat, k < folders.length ==> rooted(folders[k]) && folders[k].indexOf(":") < 0) ==> readPosixFrom(\result, 0, "", []) === folders
+    // Note: the encoding itself, so a caller can tell the text it gets.
+    //@ ensures \result === posixText(folders)
+    return folders.join(":");
+}
+/**
+ * The PATH a program pdd-kit starts gets from `path`, PATH's text, on Windows when `windows` and elsewhere otherwise:
+ * its absolute folders (`windowsAbsoluteFolders`, `posixAbsoluteFolders`), in their order, as the PATH writer writes
+ * them, so the program reads back exactly those folders; "" when there are none, and then programEnvironment in
+ * program-launch.ts leaves PATH out, and childEnv gives Windows' own folder instead.
+ */
+function absolutePathText(path, windows) {
+    // A started program's PATH reads back as exactly PATH's absolute folders, in their order, whenever there is one
+    //@ ensures windows ==> readWindowsFrom(\result, 0, false, "", []) === keptQualified(readWindowsFrom(path, 0, false, "", []))
+    //@ ensures !windows && keptRooted(readPosixFrom(path, 0, "", [])).length > 0 ==> readPosixFrom(\result, 0, "", []) === keptRooted(readPosixFrom(path, 0, "", []))
+    // A started program's PATH is empty, and so left out, exactly when PATH has no absolute folder
+    //@ ensures \result === "" <==> (windows ? keptQualified(readWindowsFrom(path, 0, false, "", [])).length === 0 : keptRooted(readPosixFrom(path, 0, "", [])).length === 0)
+    // Note: the text itself, so a caller can tell the text it gets.
+    //@ ensures \result === (windows ? windowsText(keptQualified(readWindowsFrom(path, 0, false, "", []))) : posixText(keptRooted(readPosixFrom(path, 0, "", []))))
+    return windows ? windowsPathText(windowsAbsoluteFolders(path)) : posixPathText(posixAbsoluteFolders(path));
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by path-folders.test.ts.
+// They sit here, beside the readers their contracts name: lsc 0.6.6 writes an imported function's contract into a test
+// module with those readers unqualified and without their module, so a spot in path-folders.test.ts can't build.
+// pdd_spot: Windows PATH's folders come out in PATH's order.
+//@ ensures \result === ["C:\\a", "D:\\b"]
+function spotWindowsOrder() {
+    return windowsAbsoluteFolders("C:\\a;D:\\b");
+}
+// pdd_spot: a semicolon inside double quotes stays inside its folder, and the quotes are no part of it.
+//@ ensures \result === ["D:\\x;y", "C:\\z"]
+function spotQuotedSemicolon() {
+    return windowsAbsoluteFolders("\"D:\\x;y\";C:\\z");
+}
+// pdd_spot: an empty or relative entry is never taken: ., tools, \tools, C:tools and empty ones.
+//@ ensures \result.length === 0
+function spotRelativeDropped() {
+    return windowsAbsoluteFolders(".;tools;\\tools;C:tools;;");
+}
+// pdd_spot: a server and share folder is taken.
+//@ ensures \result === ["\\\\server\\share\\bin"]
+function spotShareKept() {
+    return windowsAbsoluteFolders("\\\\server\\share\\bin");
+}
+// pdd_spot: a folder is read without the spaces around it.
+//@ ensures \result === ["C:\\a"]
+function spotFolderTrimmed() {
+    return windowsPathFolders(" C:\\a ;");
+}
+// pdd_spot: the trim takes tabs, spaces and line ends off both ends and nothing else.
+//@ ensures \result === "a b"
+function spotTrimmed() {
+    return trimmed("\t a b \n");
+}
+// pdd_spot: a drive with a forward slash is qualified.
+//@ ensures \result === true
+function spotDriveSlash() {
+    return qualified("C:/x");
+}
+// pdd_spot: a drive with no separator after it names a folder relative to that drive's current one.
+//@ ensures \result === false
+function spotDriveRelative() {
+    return qualified("C:x");
+}
+// pdd_spot: a server with no share isn't qualified.
+//@ ensures \result === false
+function spotServerOnly() {
+    return qualified("\\\\server");
+}
+// pdd_spot: a server whose share is empty isn't qualified.
+//@ ensures \result === false
+function spotShareEmpty() {
+    return qualified("//server//x");
+}
+// pdd_spot: POSIX PATH keeps only folders that start with /, in order, and doesn't trim them.
+//@ ensures \result === ["/usr/bin", "/opt/a b "]
+function spotPosixFolders() {
+    return posixAbsoluteFolders("/usr/bin::.:rel:/opt/a b ");
+}
+// pdd_spot: a POSIX PATH that ends in : has an empty folder last.
+//@ ensures \result === ["a", ""]
+function spotPosixTrailingColon() {
+    return posixPathFolders("a:");
+}
+// pdd_spot: the Windows writer quotes a folder with a semicolon and leaves the others as they are.
+//@ ensures \result === "C:\\a;\"D:\\x;y\""
+function spotWindowsText() {
+    return windowsPathText(["C:\\a", "D:\\x;y"]);
+}
+// pdd_spot: what the Windows writer writes reads back as the same folders.
+//@ ensures \result === ["C:\\a", "D:\\x;y"]
+function spotWindowsRoundTrip() {
+    return windowsAbsoluteFolders(windowsPathText(["C:\\a", "D:\\x;y"]));
+}
+// pdd_spot: the POSIX writer joins the folders with :.
+//@ ensures \result === "/a:/b"
+function spotPosixText() {
+    return posixPathText(["/a", "/b"]);
+}
+// pdd_spot: what the POSIX writer writes reads back, unfiltered, as the same folders and nothing else.
+//@ ensures \result === ["/a", "/b c"]
+function spotPosixRoundTrip() {
+    return posixPathFolders(posixPathText(["/a", "/b c"]));
+}
+// pdd_spot: one folder, so a PATH with no : at all, reads back as that folder.
+//@ ensures \result === ["/a"]
+function spotPosixOneFolder() {
+    return posixPathFolders(posixPathText(["/a"]));
+}
+// pdd_spot: no folders encode to an empty text; a caller with no admissible folder refuses PATH lookup instead.
+//@ ensures \result === ""
+function spotPosixEmpty() {
+    return posixPathText([]);
+}
+// pdd_spot: a started program's PATH on Windows keeps the absolute folders, the quoted one quoted again, and nothing else.
+//@ ensures \result === "C:\\a;\"D:\\x;y\""
+function spotChildPathWindows() {
+    return absolutePathText("C:\\a;tools;\"D:\\x;y\";;", true);
+}
+// pdd_spot: a started program's PATH elsewhere keeps the folders that start with /, and nothing else.
+//@ ensures \result === "/usr/bin:/opt/a"
+function spotChildPathPosix() {
+    return absolutePathText("/usr/bin::.:rel:/opt/a", false);
+}
+// pdd_spot: a PATH with no absolute folder gives a started program none, on Windows or elsewhere.
+//@ ensures \result === ""
+function spotChildPathNone() {
+    return absolutePathText(".;tools;C:tools", true) + absolutePathText("bin::.", false);
+}
+return { isTrimSpace, firstKept, lastKept, trimSpec, trimmed, keptFolder, readWindowsFrom, windowsPathFolders, readPosixFrom, posixPathFolders, isSeparator, isDriveLetter, qualified, rooted, keptQualified, keptRooted, windowsAbsoluteFolders, posixAbsoluteFolders, plainFolder, quotedFolder, windowsText, windowsPathText, posixText, posixPathText, absolutePathText, spotWindowsOrder, spotQuotedSemicolon, spotRelativeDropped, spotShareKept, spotFolderTrimmed, spotTrimmed, spotDriveSlash, spotDriveRelative, spotServerOnly, spotShareEmpty, spotPosixFolders, spotPosixTrailingColon, spotWindowsText, spotWindowsRoundTrip, spotPosixText, spotPosixRoundTrip, spotPosixOneFolder, spotPosixEmpty, spotChildPathWindows, spotChildPathPosix, spotChildPathNone };
+})();
+
+// path-program.ts
+const module_backends_path_program = (() => {
+const { accessSync, constants, statSync } = node_fs;
+const { posix, win32 } = node_path;
+const { posixAbsoluteFolders, windowsAbsoluteFolders } = module_backends_path_folders;
+const { pathIndex } = module_program_environment_rules;
+/**
+ * The one of `env`'s spellings of PATH a program started with it gets, and the one a program is looked up in: on
+ * Windows, where PATH's name has any case, the first in sort order, as Node hands it on (program-environment-rules.ts's
+ * `pathIndex`, with each name in upper case).
+ */
+function pathName(env, platform) {
+    const names = Object.keys(env);
+    const at = pathIndex(names, names.map(name => platform === "win32" ? name.toUpperCase() : name));
+    return at < 0 ? undefined : names[at];
+}
+/**
+ * The folders of `env`'s PATH that a program may come from, in their order: on Windows those that name their drive or
+ * share (see `qualified`; `\folder` names neither), of the PATH spelling a program started with `env` gets
+ * (`pathName`), elsewhere those that start with `/`. Never a relative or empty entry, which names a folder the command
+ * runs in.
+ */
+function absolutePathFolders(env = process.env, platform = process.platform) {
+    if (platform !== "win32")
+        return posixAbsoluteFolders(env.PATH ?? "");
+    const key = pathName(env, platform);
+    return windowsAbsoluteFolders(key === undefined ? "" : env[key] ?? "");
+}
+/**
+ * Where the program `name` is in `env`'s PATH, as a command run anywhere finds it, reading only `absolutePathFolders`,
+ * so a folder the command runs in can't put a program of its own in its place: the first executable file `name`, or
+ * `name.exe` on Windows. Undefined when there is none. Run it by the path this gives, never by its name: Windows looks
+ * in the current folder first for a name.
+ */
+function programOnPath(name, env = process.env, platform = process.platform) {
+    const paths = platform === "win32" ? win32 : posix;
+    const file = platform === "win32" ? `${name}.exe` : name;
+    for (const folder of absolutePathFolders(env, platform)) {
+        const path = paths.join(folder, file);
+        try {
+            if (!statSync(path).isFile())
+                continue;
+            if (platform !== "win32")
+                accessSync(path, constants.X_OK);
+            return path;
+        }
+        catch {
+            continue;
+        }
+    }
+    return undefined;
+}
+/**
+ * Shell lines that keep only PATH's absolute folders, in their order, and export it, so every program the lines after
+ * them name, such as `git` or `lsc`, comes from one of those folders, never from a relative or empty entry that names a
+ * folder the command runs in. They use only the shell's own commands while PATH changes. With no absolute folder they
+ * stop: an empty PATH would search the current folder. Git for Windows' shell writes PATH with `/` folders too.
+ */
+const absolutePathLines = [
+    'path_left="${PATH:-}:"',
+    "path_kept=",
+    'while [ -n "$path_left" ]; do',
+    '  path_folder="${path_left%%:*}"',
+    '  path_left="${path_left#*:}"',
+    '  case "$path_folder" in /*) path_kept="${path_kept:+$path_kept:}$path_folder" ;; esac',
+    "done",
+    `[ -n "$path_kept" ] || { printf '%s\\n' "PATH names no absolute folder, so no program can be found outside the folder this runs in: nothing ran" >&2; exit 1; }`,
+    'PATH="$path_kept"',
+    "export PATH",
+    "unset path_left path_kept path_folder",
+];
+return { pathName, absolutePathFolders, programOnPath, absolutePathLines };
+})();
+
+// sh.ts
+const module_backends_sh = (() => {
+const { existsSync } = node_fs;
+const { win32 } = node_path;
+const { qualified } = module_backends_path_folders;
+const { absolutePathFolders } = module_backends_path_program;
+/**
+ * The sh every POSIX system has, Git for Windows' shell included, by the path that no PATH lookup can change: a command
+ * names it so, never `sh` alone, which a relative or empty PATH entry could find in the folder the command runs in.
+ */
+const posixSh = "/bin/sh";
+/**
+ * The sh that runs a backend's own command line, which is an sh script on every system: `posixSh` on Linux and macOS. On
+ * Windows, Git for Windows' sh.exe by its absolute path, never cmd: the one in the Git folder of the git.exe on PATH
+ * (Git's `cmd`, `bin` or `mingw64\bin` folder), else in Git's usual install folders. PATH is the spelling a program
+ * started with `env` gets (`absolutePathFolders`), so the sh is the same one `launchArgs` finds in that program's
+ * environment. Only a path that names its drive or its share counts, so a relative one is never found again in the
+ * folder the check runs in. Undefined on Windows with none.
+ */
+function shProgram(platform = process.platform, env = process.env, exists = existsSync) {
+    if (platform !== "win32")
+        return posixSh;
+    const roots = [];
+    for (const folder of absolutePathFolders(env, platform)) {
+        if (!exists(win32.join(folder, "git.exe")))
+            continue;
+        const parent = win32.dirname(folder);
+        const name = win32.basename(folder).toLowerCase();
+        if (name === "bin" && win32.basename(parent).toLowerCase() === "mingw64")
+            roots.push(win32.dirname(parent));
+        else if (name === "cmd" || name === "bin")
+            roots.push(parent);
+    }
+    for (const programs of [env.ProgramW6432, env.ProgramFiles, env["ProgramFiles(x86)"]])
+        if (programs)
+            roots.push(win32.join(programs, "Git"));
+    if (env.LOCALAPPDATA)
+        roots.push(win32.join(env.LOCALAPPDATA, "Programs", "Git"));
+    for (const root of roots.filter(qualified)) {
+        for (const sh of [win32.join(root, "bin", "sh.exe"), win32.join(root, "usr", "bin", "sh.exe")])
+            if (exists(sh))
+                return sh;
+    }
+    return undefined;
+}
+/** The argv that runs the command line `line` in sh, as `shProgram` finds it; undefined on a Windows with no sh. */
+function shArgv(line, platform = process.platform, env = process.env, exists = existsSync) {
+    const sh = shProgram(platform, env, exists);
+    return sh === undefined ? undefined : [sh, "-c", line];
+}
+return { posixSh, shProgram, shArgv };
+})();
+
+// launch-args-rules.ts
+const module_launch_args_rules = (() => {
+/**
+ * How the door starts Git for Windows' sh with an `sh -c` script (`launchArgs` in program-launch.ts). The script goes
+ * to sh in its environment, and sh's own command line holds `-c`, `scriptFromVariable`, a script of pdd-kit's own, and
+ * then every argument that came after the script, each as it was given, in order. sh reads those arguments only as its
+ * positional parameters: none of them, a path read from the environment among them, is ever text sh runs as code.
+ */
+/**
+ * What sh runs in place of a script `launchArgs` passes in `PDD_KIT_SH_SCRIPT`: the script as a new sh's own `-c`
+ * script, with this sh's `$0` and arguments, once the variable is unset, so it is never in the new sh's environment.
+ * One MSYS2 program passes another its arguments whole, with no Windows command line between them.
+ */
+const scriptFromVariable = 'set -- "$PDD_KIT_SH_SCRIPT" "$0" "$@"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c "$@"';
+/**
+ * Whether a start hands its script to sh in the environment: on Windows (`windows`), to the sh pdd-kit selects
+ * (`toSh`), with `-c` and a script as its first two arguments.
+ */
+function scriptViaVariable(windows, toSh, args) {
+    //@ ensures \result <==> (windows && toSh && args.length >= 2 && args[0] === "-c")
+    return windows && toSh && args.length >= 2 && args[0] === "-c";
+}
+/**
+ * The arguments sh starts with once its script is in the environment: `-c` and `scriptFromVariable` in place of `-c`
+ * and the script, and every argument after the script as it was, at the same place, so sh reads each as the same
+ * positional parameter the script would have read.
+ */
+function argsAfterScript(args) {
+    //@ type i nat
+    //@ requires args.length >= 2
+    //@ ensures \result.length === args.length
+    //@ ensures \result[0] === "-c" && \result[1] === scriptFromVariable
+    //@ ensures forall(k: nat, 2 <= k && k < args.length ==> \result[k] === args[k])
+    const out = ["-c", scriptFromVariable];
+    let i = 2;
+    while (i < args.length) {
+        //@ invariant 2 <= i && i <= args.length
+        //@ invariant out.length === i
+        //@ invariant out[0] === "-c" && out[1] === scriptFromVariable
+        //@ invariant forall(k: nat, 2 <= k && k < i ==> out[k] === args[k])
+        //@ decreases args.length - i
+        out.push(args[i]);
+        i = i + 1;
+    }
+    return out;
+}
+// pdd_spot: on Windows, to the sh pdd-kit selects, a script goes in the environment.
+//@ ensures \result === true
+function spotScriptViaVariable() {
+    return scriptViaVariable(true, true, ["-c", "echo \"$1\"", "C:\\x"]);
+}
+// pdd_spot: a start that isn't on Windows keeps its script on the command line.
+//@ ensures \result === false
+function spotKeptOffWindows() {
+    return scriptViaVariable(false, true, ["-c", "echo \"$1\"", "/x"]);
+}
+// pdd_spot: a start of another program keeps its arguments.
+//@ ensures \result === false
+function spotKeptForAnotherProgram() {
+    return scriptViaVariable(true, false, ["-c", "echo", "x"]);
+}
+// pdd_spot: an sh run with no -c script keeps its arguments.
+//@ ensures \result === false
+function spotKeptWithoutScript() {
+    return scriptViaVariable(true, true, ["-l", "x"]);
+}
+// pdd_spot: a path the script takes, shell syntax in its name, stays the first positional parameter, as given.
+//@ ensures \result === "C:\\Users\\x\\$(touch y);z"
+function spotPathStaysParameter() {
+    const args = argsAfterScript(["-c", "cd \"$1\"", "C:\\Users\\x\\$(touch y);z"]);
+    return args.length > 2 ? args[2] : "";
+}
+// pdd_spot: sh's own command line holds pdd-kit's script, never the one it is handed.
+//@ ensures \result === "set -- \"$PDD_KIT_SH_SCRIPT\" \"$0\" \"$@\"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c \"$@\""
+function spotOwnScriptOnly() {
+    const args = argsAfterScript(["-c", "rm -rf \"$1\"", "x"]);
+    return args.length > 1 ? args[1] : "";
+}
+return { scriptFromVariable, scriptViaVariable, argsAfterScript, spotScriptViaVariable, spotKeptOffWindows, spotKeptForAnotherProgram, spotKeptWithoutScript, spotPathStaysParameter, spotOwnScriptOnly };
+})();
+
+// program-launch.ts
+const module_program_launch = (() => {
+const { execFile, execFileSync, spawn, spawnSync } = node_child_process;
+const { posix, win32 } = node_path;
+const { absolutePathText, qualified } = module_backends_path_folders;
+const { argsAfterScript, scriptViaVariable } = module_launch_args_rules;
+const { pathName, programOnPath } = module_backends_path_program;
+const { shProgram } = module_backends_sh;
+const { windowsFolder } = module_backends_windows_folder;
+const { childKeeps, programKeeps } = module_program_environment_rules;
+/** The environment variable that carries an `sh -c` script to sh on Windows (`launchArgs`). */
+const scriptVariable = "PDD_KIT_SH_SCRIPT";
+/**
+ * The arguments and environment a start gives `file`, the program the door starts. They are `args` and `env` as
+ * given, except for an `sh -c` script on Windows when `file` is the sh pdd-kit runs its scripts in, the Git for Windows
+ * sh `shProgram` selects. Every other program keeps its arguments. Git for Windows' sh, an MSYS2 program, rebuilds its
+ * arguments from the single command line Windows passes it, and reads a quoted word as a glob pattern (msys2-runtime's
+ * `build_argv` and `globify`, winsup/cygwin/dcrt0.cc). That keeps at most 8,191 characters (MAXPATHLEN in
+ * winsup/cygwin/glob.cc) and turns each `\\` not before a `"` into one backslash, so pulse-c's check, longer than that,
+ * reached sh cut short. The script goes to sh in an environment variable instead, which Windows passes whole, as the
+ * only variable of that name in any case, and sh runs `scriptFromVariable`. The script, and every program it runs, sees
+ * the same environment, `$0` and arguments as anywhere else. Which starts move their script, and the arguments sh then
+ * gets, are the proved rules of launch-args-rules.ts, which holds `scriptFromVariable` too: every argument after the
+ * script reaches sh as the same positional parameter, never as text sh runs.
+ */
+function launchArgs(file, args, env, platform = process.platform, exists) {
+    const sh = platform === "win32" ? shProgram(platform, env, exists) : undefined;
+    const toSh = sh !== undefined && win32.normalize(file).toLowerCase() === win32.normalize(sh).toLowerCase();
+    if (!scriptViaVariable(platform === "win32", toSh, [...args]))
+        return { args: [...args], env };
+    const others = Object.entries(env).filter(([name]) => name.toUpperCase() !== scriptVariable);
+    return { args: argsAfterScript([...args]), env: { ...Object.fromEntries(others), [scriptVariable]: args[1] } };
+}
+/** Why a launch started nothing, when {@link resolveProgram} or {@link commandProgram} found no program for `program`. */
+const notOnPath = (program) => `${program} isn't in any absolute folder of PATH, so it wasn't started`;
+/**
+ * `env` for a program pdd-kit starts. On Windows it sets NoDefaultCurrentDirectoryInExePath, which Microsoft documents
+ * for this: a program that looks up another by its bare name, as cmd.exe does for each command of a .cmd or .bat file
+ * (`node` in npm's shims), then searches PATH only, never first the folder it runs in, which can hold a program of the
+ * same name. pdd-kit's plugin launchers and installer set it for the same reason. Its PATH keeps only the folders that
+ * name their drive or share, as `resolveProgram` reads it: the variable keeps the search out of the folder only where
+ * PATH doesn't name it, and a relative entry names a folder wherever the program runs. `absolutePathText` writes them,
+ * so the child's PATH reads back as exactly those folders. Each of the two is kept once (program-environment-rules.ts's
+ * `childKeeps`): of PATH's spellings, the one {@link pathName} picks, which Node hands a child on Windows. A PATH with
+ * no such folder, or none at all, becomes Windows' own folder (`windowsFolder`, else `C:\\Windows\\System32`): an empty
+ * or missing PATH names the folder a shell such as Git for Windows' sh runs in, and Node hands a child with none the
+ * parent's own.
+ */
+function childEnv(env = process.env, platform = process.platform) {
+    if (platform !== "win32")
+        return env;
+    const path = pathName(env, platform) ?? "Path";
+    const others = Object.entries(env).filter(([name]) => childKeeps(name.toUpperCase()));
+    const text = absolutePathText(env[path] ?? "", true);
+    return { ...Object.fromEntries(others), [path]: text !== "" ? text : windowsFolder(env) ?? "C:\\Windows\\System32", NoDefaultCurrentDirectoryInExePath: "1" };
+}
+/**
+ * Sets {@link childEnv}'s variable in `env`, pdd-kit's own environment unless another is given. Node's own search for a
+ * program pdd-kit starts by a bare name reads it from there, so on Windows that search then skips the folder pdd-kit
+ * runs in too, and so does every program that inherits the environment. The `pdd-kit` command sets it first.
+ */
+function searchPathOnly(env = process.env, platform = process.platform) {
+    if (platform !== "win32")
+        return;
+    for (const name of Object.keys(env))
+        if (name.toUpperCase() === "NODEFAULTCURRENTDIRECTORYINEXEPATH")
+            delete env[name];
+    env.NoDefaultCurrentDirectoryInExePath = "1";
+}
+const absolute = (path, platform) => platform === "win32" ? qualified(path) : path.startsWith("/");
+/**
+ * The program `command` names: itself when it is an absolute path on `platform`, else the program of that name where
+ * PATH's absolute folders in `env` have it (see programOnPath), with or without `.exe` on Windows. Undefined when they
+ * have none, and for a relative path, such as `./git` or `bin/git`, which names a file in the folder a command runs in.
+ */
+function resolveProgram(command, env = process.env, platform = process.platform) {
+    if (absolute(command, platform))
+        return command;
+    if (command === "" || /[\\/]/.test(command) || (platform === "win32" && command.includes(":")))
+        return undefined;
+    const path = pathName(env, platform);
+    const name = platform === "win32" ? command.replace(/\.exe$/i, "") : command;
+    return programOnPath(name, path === undefined ? {} : { [path]: env[path] }, platform);
+}
+/**
+ * The program a command's first word names, as a command run in `cwd` starts it: an absolute path as it is; a relative
+ * path such as `./gradlew` after `cwd`, as written, which the command's caller named, so the file system reads it as
+ * it would from `cwd`; and a bare name from PATH's absolute folders in `env` ({@link resolveProgram}), never from
+ * `cwd`. Undefined when those folders hold none, for a Windows
+ * path that names a drive but no folder on it (`C:tools\x.exe`), which Windows reads from that drive's own current
+ * folder rather than `cwd`, and when the path from `cwd` still names no drive.
+ */
+function commandProgram(command, cwd, env = process.env, platform = process.platform) {
+    if (absolute(command, platform) || !(platform === "win32" ? /[\\/:]/.test(command) : command.includes("/")))
+        return resolveProgram(command, env, platform);
+    if (platform === "win32" && /^[A-Za-z]:(?![\\/])/.test(command))
+        return undefined;
+    const path = platform === "win32" ? win32.resolve(cwd, command) : followed(cwd, command);
+    return absolute(path, platform) ? path : undefined;
+}
+/**
+ * `command` after `cwd`, joined as written, never normalized: the file system reads the whole path when the program
+ * starts, so a `..` after a link goes up from where the link led, as it would from `cwd`, and a trailing `/` still
+ * names a folder.
+ */
+function followed(cwd, command) {
+    return `${posix.isAbsolute(cwd) ? cwd : `${process.cwd()}/${cwd}`}/${command}`;
+}
+/** `path` as a program to start: a tool pdd-kit installed, or a file it placed. Refused unless it is absolute on `platform`. */
+function programAt(path, platform = process.platform) {
+    if (!absolute(path, platform))
+        throw new TypeError(`pdd-kit starts a program only by an absolute path, not ${JSON.stringify(path)}`);
+    return path;
+}
+/** The Node that runs pdd-kit. */
+const thisNode = programAt(process.execPath);
+/**
+ * The environment a program pdd-kit starts gets: PATH keeps only its absolute folders, in their order, as the shell
+ * lines pdd-kit writes do (absolutePathLines), so a program the started one looks up by its bare name can't come from
+ * the folder it runs in either. `absolutePathText` writes them, so PATH reads back as exactly those folders; with none,
+ * PATH is left out and the system's own default applies. Of PATH's spellings on Windows, the one {@link pathName} picks
+ * is read and kept, the one a program is looked up in. A shell's startup state (program-environment-rules.ts's
+ * `shellState`: BASH_ENV, SHELLOPTS, BASHOPTS and each exported function) is left out, so a shell it starts runs what it
+ * is given and nothing else; every other variable is kept as it is (`programKeeps`), its name compared in upper case
+ * on Windows. On Windows it also gets {@link childEnv}'s variable, which keeps cmd.exe's lookups out of the current
+ * folder.
+ */
+function programEnvironment(env = process.env, platform = process.platform) {
+    const spelled = (name) => platform === "win32" ? name.toUpperCase() : name;
+    const kept = Object.fromEntries(Object.entries(env).filter(([name]) => programKeeps(spelled(name))));
+    const path = pathName(env, platform);
+    if (path === undefined)
+        return childEnv(kept, platform);
+    const text = absolutePathText(env[path] ?? "", platform === "win32");
+    if (text !== "")
+        kept[path] = text;
+    return childEnv(kept, platform);
+}
+/** Windows' command interpreter by an absolute path: ComSpec when it names one, else cmd.exe in SystemRoot's System32. */
+function commandInterpreter(env) {
+    const named = (wanted) => Object.entries(env).find(([name]) => name.toUpperCase() === wanted)?.[1];
+    const comSpec = named("COMSPEC");
+    if (comSpec !== undefined && qualified(comSpec))
+        return comSpec;
+    return win32.join(windowsFolder(env) ?? "C:\\Windows\\System32", "cmd.exe");
+}
+/**
+ * How `program` starts with `args` on `platform`: as itself, except for a .cmd or .bat file on Windows, which only
+ * cmd.exe runs. cmd reads its own command line, so it gets one as is: `/d /v:off /s /c` and the whole command in quotes.
+ * A word of letters, digits and `_ . - + @ # $ ~ : / \` alone goes as it is, since the batch file sees a word's quotes
+ * too, as in `%1`; any other word, an empty one or one with a space, `,`, `;`, `=`, `(` or `)` among others, is in
+ * quotes of its own, where neither cmd nor the batch file's own arguments split it. A word cmd could read as more than
+ * a word is refused rather than escaped: one with a
+ * quote, `%`, `!`, `^`, `&`, `|`, `<`, `>` or a line break, or a trailing backslash, which a program reading its
+ * arguments the C runtime's way takes as escaping the closing quote. bash starts only with --norc and --noprofile as its
+ * first two arguments, where no option before them can take one as its value: Debian's and Ubuntu's bash runs ~/.bashrc
+ * first when it isn't interactive but its stdin is a socket, as Node's default stdio is, or SSH_CLIENT is set. On
+ * Windows a name is read as Windows reads it, without trailing dots and spaces.
+ */
+function invocation(program, args, env = process.env, platform = process.platform) {
+    if (!absolute(program, platform))
+        throw new TypeError(`pdd-kit starts a program only by an absolute path, not ${JSON.stringify(program)}`);
+    const name = platform === "win32" ? win32.basename(program).toLowerCase().replace(/[. ]+$/, "") : posix.basename(program);
+    if ((platform === "win32" ? name.replace(/\.(exe|com)$/, "") : name) === "bash" && !(args.slice(0, 2).includes("--norc") && args.slice(0, 2).includes("--noprofile"))) {
+        throw new TypeError("bash starts only with --norc and --noprofile as its first two arguments: without them a bash started with a socket for stdin, or in an SSH session, runs the person's ~/.bashrc first");
+    }
+    if (platform !== "win32" || !/\.(cmd|bat)$/.test(name))
+        return { file: program, args: [...args], verbatim: false };
+    const words = [program, ...args];
+    const unsafe = words.find(word => /["%!^&|<>\r\n]|\\$/.test(word));
+    if (unsafe !== undefined) {
+        throw new TypeError(`cmd.exe could read ${JSON.stringify(unsafe)} as more than one word, so ${win32.basename(program)} wasn't started: a word handed to a .cmd or .bat file has no quote, %, !, ^, &, |, <, >, line break or trailing backslash`);
+    }
+    const word = (text) => /^[\w.\-+@#$~:/\\]+$/.test(text) ? text : `"${text}"`;
+    return { file: commandInterpreter(env), args: ["/d", "/v:off", "/s", "/c", `"${words.map(word).join(" ")}"`], verbatim: true };
+}
+/**
+ * The options a start runs with: the caller's, with the environment {@link programEnvironment} gives, no shell, and
+ * Windows' quoting as {@link invocation} decided it. On Windows, the sh pdd-kit selects gets an `sh -c` script as
+ * {@link launchArgs} passes it. A shell, a different argv[0] or a caller's own quoting is refused, since each would
+ * change what was checked: a program reads its name from argv[0], as bash does to act as sh.
+ */
+function prepared(program, args, options) {
+    if (options.shell)
+        throw new TypeError("pdd-kit never starts a program through a shell: start the shell itself as the program");
+    if (options.argv0 !== undefined)
+        throw new TypeError("pdd-kit starts a program under its own name: argv0 isn't taken");
+    if (options.windowsVerbatimArguments !== undefined)
+        throw new TypeError("the door decides how Windows hands a program its arguments: windowsVerbatimArguments isn't taken");
+    const launch = launchArgs(program, args, programEnvironment(options.env ?? process.env, process.platform));
+    const started = invocation(program, launch.args, launch.env);
+    return { file: started.file, args: started.args, options: { ...options, env: launch.env, shell: false, windowsVerbatimArguments: started.verbatim } };
+}
+function spawnProgram(program, args, options = {}) {
+    const started = prepared(program, args, options);
+    return spawn(started.file, started.args, started.options);
+}
+function spawnProgramSync(program, args, options = {}) {
+    const started = prepared(program, args, options);
+    return spawnSync(started.file, started.args, started.options);
+}
+/** child_process.execFile of `program`, started as {@link spawnProgram} starts it, with its output as text. */
+function execProgram(program, args, options, callback) {
+    const started = prepared(program, args, options);
+    return execFile(started.file, started.args, { ...started.options, encoding: "utf8" }, callback);
+}
+function execProgramSync(program, args, options = {}) {
+    const started = prepared(program, args, options);
+    return execFileSync(started.file, started.args, started.options);
+}
+/**
+ * Runs `argv[0]`, found as {@link commandProgram} finds it, with the rest of `argv` in `cwd`, and collects what it prints.
+ * Each stream decodes as one UTF-8 text, so a character split between two chunks stays whole.
+ */
+const runCommand = (argv, cwd, env) => new Promise(done => {
+    const file = commandProgram(argv[0], cwd, env);
+    if (file === undefined)
+        return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
+    const child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
+    child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
+    child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));
+    child.on("close", code => done({ code, stdout, stderr }));
+});
+return { launchArgs, notOnPath, childEnv, searchPathOnly, resolveProgram, commandProgram, programAt, thisNode, programEnvironment, invocation, spawnProgram, spawnProgramSync, execProgram, execProgramSync, runCommand };
+})();
+
+// process-group-rules.ts
+const module_process_group_rules = (() => {
+/**
+ * Whether the integer `pid` is safe to pass negated to `process.kill(-pid, signal)`: from 2 to 2147483647 (the largest
+ * signed 32-bit `pid_t`), not this process (`ownPid`), and not this process's group (`ownGroup`, `undefined` when this
+ * process can't read it). The proof covers integers only; the bounds are written so `NaN` is refused too, and the
+ * caller refuses every other non-integer before it asks.
+ */
+function isSafeGroupId(pid, ownPid, ownGroup) {
+    // The process group rule accepts a PID only from 2 to 2147483647, never pdd-kit's own PID, and never its own process group when that group is known
+    //@ ensures \result ==> (2 <= pid && pid <= 2147483647 && pid !== ownPid && (ownGroup === undefined || pid !== ownGroup))
+    //@ ensures (2 <= pid && pid <= 2147483647 && pid !== ownPid && (ownGroup === undefined || pid !== ownGroup)) ==> \result
+    if (!(2 <= pid && pid <= 2147483647))
+        return false;
+    if (pid === ownPid)
+        return false;
+    if (ownGroup !== undefined && pid === ownGroup)
+        return false;
+    return true;
+}
+return { isSafeGroupId };
+})();
+
+// process-stat-rules.ts
+const module_process_stat_rules = (() => {
+/**
+ * How pdd-kit finds its own process group in the text of Linux's `/proc/self/stat`, kept apart from reading the file so
+ * that it is proved with LemmaScript.
+ *
+ * The text reads `pid (comm) state ppid pgrp …`. `comm`, the program's name, can hold spaces and parentheses, so the
+ * fields are counted after the last `)`: the group is the third run of characters other than white space after it. The
+ * pure functions below are the specification, and run only in this file's proofs and tests; `statGroupId` is the reader
+ * pdd-kit runs, a set of loops.
+ *
+ * The proof covers the whole answer `statGroupId` gives for a text, not the fields it skips: it doesn't check that the
+ * state or the parent is well formed. It counts Unicode characters where Node counts UTF-16 code units, so an index
+ * means something else in each and only the answer carries over. A text with an unpaired surrogate has no value in the
+ * proof, and is checked in Node only, by `test/process-stat-rules-domain.test.ts`.
+ */
+/** Whether `c` is one of the 25 characters JavaScript's `\s` and `trimStart` count as white space. */
+//@ pure
+function isStatSpace(c) {
+    // Note: a call is the function itself, which the scans' proofs rely on.
+    //@ ensures \result === isStatSpace(c)
+    return (c === " " ||
+        c === "\t" ||
+        c === "\n" ||
+        c === "\u000b" ||
+        c === "\u000c" ||
+        c === "\r" ||
+        c === "\u00a0" ||
+        c === "\u1680" ||
+        c === "\u2000" ||
+        c === "\u2001" ||
+        c === "\u2002" ||
+        c === "\u2003" ||
+        c === "\u2004" ||
+        c === "\u2005" ||
+        c === "\u2006" ||
+        c === "\u2007" ||
+        c === "\u2008" ||
+        c === "\u2009" ||
+        c === "\u200a" ||
+        c === "\u2028" ||
+        c === "\u2029" ||
+        c === "\u202f" ||
+        c === "\u205f" ||
+        c === "\u3000" ||
+        c === "\ufeff");
+}
+/** One past the index of the last `)` among the first `n` characters of `stat`, or 0 when they hold none. */
+//@ pure
+function parenEnd(stat, n) {
+    //@ type \result nat
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return 0;
+    if (stat.slice(n - 1, n) === ")")
+        return n;
+    return parenEnd(stat, n - 1);
+}
+/** The first index from `i` whose character isn't white space, or the length of `text` when there is none. */
+//@ pure
+function spaceEnd(text, i) {
+    //@ type \result nat
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return i;
+    if (isStatSpace(text.slice(i, i + 1)))
+        return spaceEnd(text, i + 1);
+    return i;
+}
+/** The first index from `i` whose character is white space, or the length of `text` when there is none. */
+//@ pure
+function wordEnd(text, i) {
+    //@ type \result nat
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return i;
+    if (isStatSpace(text.slice(i, i + 1)))
+        return i;
+    return wordEnd(text, i + 1);
+}
+/** Whether every character of `text` from index `i` up to `j` is an ASCII digit. */
+//@ pure
+function allDigits(text, i, j) {
+    //@ type i nat
+    //@ type j nat
+    //@ decreases j
+    if (j <= i)
+        return true;
+    if ("0123456789".indexOf(text.slice(j - 1, j)) < 0)
+        return false;
+    return allDigits(text, i, j - 1);
+}
+/** The number the ASCII digits of `text` from index `i` up to `j` spell. */
+//@ pure
+function digitsValue(text, i, j) {
+    //@ type i nat
+    //@ type j nat
+    //@ decreases j
+    if (j <= i)
+        return 0;
+    return digitsValue(text, i, j - 1) * 10 + "0123456789".indexOf(text.slice(j - 1, j));
+}
+/**
+ * The process group `stat` names: the third run of characters other than white space after the last `)`, when the
+ * text goes on after the run before it, the run is ASCII digits, and they spell a number from 1 to 2147483647, the
+ * largest signed 32-bit PID. 0 when there is none.
+ */
+//@ pure
+function statGroupOf(stat) {
+    const close = parenEnd(stat, stat.length);
+    if (close === 0)
+        return 0;
+    const stateEnd = wordEnd(stat, spaceEnd(stat, close));
+    if (stateEnd >= stat.length)
+        return 0;
+    const parentEnd = wordEnd(stat, spaceEnd(stat, stateEnd));
+    if (parentEnd >= stat.length)
+        return 0;
+    const groupStart = spaceEnd(stat, parentEnd);
+    const groupEnd = wordEnd(stat, groupStart);
+    if (groupStart >= groupEnd || !allDigits(stat, groupStart, groupEnd))
+        return 0;
+    const value = digitsValue(stat, groupStart, groupEnd);
+    if (value < 1 || value > 2147483647)
+        return 0;
+    return value;
+}
+/** One past the index of the last `)` in `stat`, or 0 when it holds none. */
+function lastParenEnd(stat) {
+    //@ type \result nat
+    //@ type n nat
+    //@ ensures \result === parenEnd(stat, stat.length)
+    let n = stat.length;
+    while (n > 0 && stat.slice(n - 1, n) !== ")") {
+        //@ invariant n <= stat.length
+        //@ invariant parenEnd(stat, n) === parenEnd(stat, stat.length)
+        //@ decreases n
+        n = n - 1;
+    }
+    return n;
+}
+/** The first index from `i` whose character isn't white space, or the length of `text`. */
+function skipSpace(text, i) {
+    //@ type \result nat
+    //@ type i nat
+    //@ type k nat
+    //@ requires i <= text.length
+    //@ ensures \result === spaceEnd(text, i)
+    let k = i;
+    let more = k < text.length && isStatSpace(text.slice(k, k + 1));
+    while (more) {
+        //@ invariant i <= k && k <= text.length
+        //@ invariant spaceEnd(text, k) === spaceEnd(text, i)
+        //@ invariant more === (k < text.length && isStatSpace(text.slice(k, k + 1)))
+        //@ decreases text.length - k
+        k = k + 1;
+        more = k < text.length && isStatSpace(text.slice(k, k + 1));
+    }
+    return k;
+}
+/** The first index from `i` whose character is white space, or the length of `text`. */
+function skipWord(text, i) {
+    //@ type \result nat
+    //@ type i nat
+    //@ type k nat
+    //@ requires i <= text.length
+    //@ ensures \result === wordEnd(text, i)
+    let k = i;
+    let more = k < text.length && !isStatSpace(text.slice(k, k + 1));
+    while (more) {
+        //@ invariant i <= k && k <= text.length
+        //@ invariant wordEnd(text, k) === wordEnd(text, i)
+        //@ invariant more === (k < text.length && !isStatSpace(text.slice(k, k + 1)))
+        //@ decreases text.length - k
+        k = k + 1;
+        more = k < text.length && !isStatSpace(text.slice(k, k + 1));
+    }
+    return k;
+}
+/**
+ * The number the characters of `text` from `i` up to `j` spell, when they are ASCII digits and spell a number from 1
+ * to 2147483647, and 0 otherwise. The running value stops growing once it passes 2147483647, so it stays a safe integer.
+ */
+function groupFromDigits(text, i, j) {
+    //@ type i nat
+    //@ type j nat
+    //@ type k nat
+    //@ requires i < j && j <= text.length
+    //@ ensures (allDigits(text, i, j) && 1 <= digitsValue(text, i, j) && digitsValue(text, i, j) <= 2147483647) ==> \result === digitsValue(text, i, j)
+    //@ ensures !(allDigits(text, i, j) && 1 <= digitsValue(text, i, j) && digitsValue(text, i, j) <= 2147483647) ==> \result === 0
+    let value = 0;
+    let k = i;
+    while (k < j && "0123456789".indexOf(text.slice(k, k + 1)) >= 0) {
+        //@ invariant i <= k && k <= j
+        //@ invariant allDigits(text, i, k)
+        //@ invariant digitsValue(text, i, k) <= 2147483647 ==> value === digitsValue(text, i, k)
+        //@ invariant digitsValue(text, i, k) > 2147483647 ==> value > 2147483647
+        //@ invariant 0 <= value && value <= 21474836479
+        //@ decreases j - k
+        const digit = "0123456789".indexOf(text.slice(k, k + 1));
+        if (value <= 2147483647)
+            value = value * 10 + digit;
+        k = k + 1;
+    }
+    if (k < j || value > 2147483647)
+        return 0;
+    return value;
+}
+/** The process group the text of `/proc/self/stat` names, from 1 to 2147483647, or 0 when it names none. */
+function statGroupId(stat) {
+    // The stat reader takes the third field after the last closing parenthesis and returns 0 unless it is ASCII digits that spell a number from 1 to 2147483647
+    //@ ensures \result === statGroupOf(stat)
+    const close = lastParenEnd(stat);
+    if (close === 0)
+        return 0;
+    const stateEnd = skipWord(stat, skipSpace(stat, close));
+    if (stateEnd >= stat.length)
+        return 0;
+    const parentEnd = skipWord(stat, skipSpace(stat, stateEnd));
+    if (parentEnd >= stat.length)
+        return 0;
+    const groupStart = skipSpace(stat, parentEnd);
+    const groupEnd = skipWord(stat, groupStart);
+    if (groupStart >= groupEnd)
+        return 0;
+    return groupFromDigits(stat, groupStart, groupEnd);
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by
+// process-stat-rules.test.ts. They sit here, beside the helper statGroupId's contract names: lsc 0.6.6 writes an
+// imported function's contract into another module with that helper unqualified and without its module, so a spot in
+// process-stat-rules.test.ts can't build.
+// pdd_spot: the group is the fifth field of an ordinary stat line.
+//@ ensures \result === 5
+function spotPlainLine() {
+    return statGroupId("7 (sh) S 1 5 5 0");
+}
+// pdd_spot: a program name holding a space and a closing parenthesis doesn't shift the fields.
+//@ ensures \result === 99
+function spotNameWithParenthesis() {
+    return statGroupId("42 (a) b) S 10 99 99 0");
+}
+// pdd_spot: a tab separates fields as a space does.
+//@ ensures \result === 6
+function spotTabSeparator() {
+    return statGroupId("4 (x)\tS\t1\t6\t0");
+}
+// pdd_spot: leading zeros spell the same number.
+//@ ensures \result === 7
+function spotLeadingZeros() {
+    return statGroupId("4 (x) S 1 007 0");
+}
+// pdd_spot: a group field that starts with digits but holds a letter names no group.
+//@ ensures \result === 0
+function spotDigitsThenLetter() {
+    return statGroupId("4 (x) S 1 5x 0");
+}
+// pdd_spot: 2147483647, the largest signed 32-bit PID, is a group.
+//@ ensures \result === 2147483647
+function spotLargestGroup() {
+    return statGroupId("4 (x) S 1 2147483647 0");
+}
+// pdd_spot: 2147483648, which wraps to a negative pid_t, names no group.
+//@ ensures \result === 0
+function spotWrappingGroup() {
+    return statGroupId("4 (x) S 1 2147483648 0");
+}
+// pdd_spot: group 0 names no group.
+//@ ensures \result === 0
+function spotZeroGroup() {
+    return statGroupId("4 (x) S 1 0 0");
+}
+// pdd_spot: a signed group names no group.
+//@ ensures \result === 0
+function spotSignedGroup() {
+    return statGroupId("4 (x) S 1 -5 0");
+}
+// pdd_spot: a line that ends before the group names no group.
+//@ ensures \result === 0
+function spotShortLine() {
+    return statGroupId("4 (x) S 1");
+}
+// pdd_spot: a line that ends in white space after the parent names no group.
+//@ ensures \result === 0
+function spotEmptyGroup() {
+    return statGroupId("4 (x) S 1 ");
+}
+// pdd_spot: a line with no closing parenthesis names no group.
+//@ ensures \result === 0
+function spotNoParenthesis() {
+    return statGroupId("4 x S 1 5 5");
+}
+return { isStatSpace, parenEnd, spaceEnd, wordEnd, allDigits, digitsValue, statGroupOf, statGroupId, spotPlainLine, spotNameWithParenthesis, spotTabSeparator, spotLeadingZeros, spotDigitsThenLetter, spotLargestGroup, spotWrappingGroup, spotZeroGroup, spotSignedGroup, spotShortLine, spotEmptyGroup, spotNoParenthesis };
+})();
+
+// process-list.ts
+const module_readers_process_list = (() => {
+const { printedText } = module_workflows_lib_printed_path;
+/** Each process the list names, in its order, and each line of it that can't be read. */
+function readProcessList(output) {
+    if (output === "")
+        return { records: [], unread: [] };
+    const lines = output.split("\n");
+    const last = lines.pop();
+    const unread = [];
+    if (last !== "")
+        unread.push(`"${printedText(last)}" ends the list without a line break, so it may be cut short`);
+    const records = [];
+    for (const line of lines) {
+        const fields = /^[ \t]*(\d{1,10})[ \t]+(\d{1,10})[ \t]*$/.exec(line);
+        const pid = Number(fields?.[1]);
+        const parent = Number(fields?.[2]);
+        if (fields === null || pid > 0x7fff_ffff || parent > 0x7fff_ffff)
+            unread.push(`"${printedText(line)}" isn't a process's id and its parent's`);
+        else
+            records.push({ pid, parent });
+    }
+    return { records, unread };
+}
+return { readProcessList };
+})();
+
+// process-group.ts
+const module_process_group = (() => {
+const { readdirSync, readFileSync } = node_fs;
+const { isSafeGroupId } = module_process_group_rules;
+const { statGroupId } = module_process_stat_rules;
+const { programAt, spawnProgramSync } = module_program_launch;
+const { readProcessList } = module_readers_process_list;
+/**
+ * Maximum signed 32-bit POSIX `pid_t`. Node.js passes PIDs through V8 `ToInt32` to libuv `uv_kill(int, int)`, so
+ * larger JS integers wrap: `-(2 ** 32)` becomes `0` (own process group) and `-(2 ** 32 + 1)` becomes `-1` (every
+ * process this user can signal).
+ */
+const maxPosixPid = 0x7fff_ffff;
+/**
+ * Parses the POSIX process group ID (`pgrp`, field 5 — the third token after the closing `)` of `comm`) from the
+ * contents of Linux `/proc/self/stat`, or returns `undefined` when that token is missing or isn't ASCII digits that
+ * spell a number from 1 to `0x7fffffff`.
+ */
+function parseLinuxStatPgrp(stat) {
+    const pgrp = statGroupId(stat);
+    return pgrp === 0 ? undefined : pgrp;
+}
+/**
+ * This process's current POSIX process group ID on Linux, read from `/proc/self/stat`, or `undefined` when unavailable.
+ * When `/proc/self/stat` is unreadable or on non-Linux hosts, {@link isSafeProcessGroupId} still rejects `process.pid`.
+ */
+function currentProcessGroupId() {
+    if (process.platform !== "linux")
+        return undefined;
+    try {
+        return parseLinuxStatPgrp(readFileSync("/proc/self/stat", "utf8"));
+    }
+    catch {
+        return undefined;
+    }
+}
+/** Whether `pid` is a valid positive signed 32-bit PID (`[1, 0x7fffffff]`), safe for single-process liveness probes. */
+function isValidPositivePid(pid) {
+    return typeof pid === "number" && Number.isInteger(pid) && pid >= 1 && pid <= maxPosixPid;
+}
+/**
+ * Whether `pid` is safe to pass negated to `process.kill(-pid, signal)`: a signed 32-bit integer in `[2, 0x7fffffff]`
+ * that is neither this process nor its own process group. Rejects `0`, `-0`, `1`, negatives, floats, `NaN`,
+ * `±Infinity`, `undefined`, non-numbers, values that wrap in 32-bit `pid_t`, `process.pid`, and the caller's own
+ * process group ID.
+ */
+function isSafeProcessGroupId(pid) {
+    // A safe integer, the numbers isSafeGroupId's proof holds for; any other integer is past its 32-bit bound anyway.
+    if (typeof pid !== "number" || !Number.isSafeInteger(pid))
+        return false;
+    if (!isSafeGroupId(pid, process.pid, undefined))
+        return false;
+    return isSafeGroupId(pid, process.pid, currentProcessGroupId());
+}
+/**
+ * Sends `signal` to POSIX process group `-pid`, refusing any `pid` that fails {@link isSafeProcessGroupId}. Throws
+ * `RangeError` on a refused `pid` without calling `process.kill`. Propagates OS errors (such as `ESRCH` or `EPERM`)
+ * from `process.kill` unchanged.
+ */
+function signalProcessGroup(pid, signal) {
+    if (!isSafeProcessGroupId(pid)) {
+        throw new RangeError(`Refusing to signal process group for unsafe pid: ${String(pid)}`);
+    }
+    process.kill(-pid, signal);
+}
+/**
+ * Stops `child` via its POSIX process group when `ownGroup` is true, or directly otherwise. Snapshots `child.pid` once
+ * and refuses any numeric invalid PID without calling `process.kill` or `child.kill`. On POSIX, falls back to
+ * `child.kill(signal)` only when `process.kill` throws a non-`RangeError` OS error for a validated PID.
+ */
+function stopChildProcessGroup(child, signal, ownGroup) {
+    const pid = child.pid;
+    if (ownGroup) {
+        if (!isSafeProcessGroupId(pid))
+            return;
+        try {
+            signalProcessGroup(pid, signal);
+        }
+        catch (error) {
+            if (!(error instanceof RangeError))
+                child.kill(signal);
+        }
+        return;
+    }
+    if (pid !== undefined && !isSafeProcessGroupId(pid))
+        return;
+    child.kill(signal);
+}
+/** Whether `pid` is one process it's safe to signal alone: a valid PID other than init's and this process's own. */
+const isSafeProcessId = (pid) => isValidPositivePid(pid) && pid >= 2 && pid !== process.pid;
+/**
+ * Each live process's parent, by its id, as the system lists them now: from /proc on Linux and from `ps` elsewhere;
+ * undefined when they can't be listed whole.
+ */
+function processParents() {
+    const parents = new Map();
+    if (process.platform === "linux") {
+        let entries;
+        try {
+            entries = readdirSync("/proc");
+        }
+        catch {
+            return undefined;
+        }
+        for (const entry of entries) {
+            if (!/^\d+$/.test(entry))
+                continue;
+            let stat;
+            try {
+                stat = readFileSync(`/proc/${entry}/stat`, "utf8");
+            }
+            catch {
+                // It ended since the folder was read.
+                continue;
+            }
+            // pid (comm) state ppid pgrp …: the parent is the second field after the name's closing parenthesis.
+            const parent = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
+            if (Number.isInteger(parent))
+                parents.set(Number(entry), parent);
+        }
+        return parents;
+    }
+    // spawnSync reports a failure to start in its result, never by throwing.
+    const listed = spawnProgramSync(programAt("/bin/ps"), ["-A", "-o", "pid=", "-o", "ppid="], { encoding: "utf8", timeout: 5_000, windowsHide: true, env: { ...process.env, LC_ALL: "C" } });
+    if (listed.error !== undefined || listed.status !== 0)
+        return undefined;
+    const { records, unread } = readProcessList(listed.stdout);
+    if (unread.length > 0)
+        return undefined;
+    for (const { pid, parent } of records)
+        parents.set(pid, parent);
+    return parents;
+}
+/** The descendants of process `root`, by the parent links in `parents`, nearest first. */
+function descendantsOf(root, parents) {
+    const children = new Map();
+    for (const [pid, parent] of parents) {
+        if (pid === parent)
+            continue;
+        const siblings = children.get(parent);
+        if (siblings === undefined)
+            children.set(parent, [pid]);
+        else
+            siblings.push(pid);
+    }
+    const found = [];
+    const seen = new Set([root]);
+    for (let next = [root]; next.length > 0;) {
+        const after = [];
+        for (const pid of next) {
+            for (const child of children.get(pid) ?? []) {
+                if (seen.has(child))
+                    continue;
+                seen.add(child);
+                found.push(child);
+                after.push(child);
+            }
+        }
+        next = after;
+    }
+    return found;
+}
+/** How many times {@link killProcessTree} looks again for processes the tree started before it kills them. */
+const treeLooks = 16;
+/**
+ * Kills `child`'s POSIX process group and every process its members started, wherever that runs now: a tool that runs
+ * its commands in process groups of their own, as pdd-kit's own commands do, starts them outside the group, and only
+ * their parent links find them, and a SIGKILL to the group alone would leave them running, reparented away. Each is
+ * stopped first (SIGSTOP), and the processes are listed again until a look finds none it hadn't, so none of them starts
+ * another unseen; then the group and each of them are killed (SIGKILL). Where the processes can't be listed, the group
+ * alone is. Refuses, as {@link stopChildProcessGroup} does, a group it isn't safe to signal, and never signals init or
+ * this process.
+ */
+function killProcessTree(child) {
+    const pid = child.pid;
+    if (!isSafeProcessGroupId(pid))
+        return;
+    const send = (target, signal) => {
+        if (!isSafeProcessId(target))
+            return;
+        try {
+            process.kill(target, signal);
+        }
+        catch {
+            // It ended since it was listed.
+        }
+    };
+    try {
+        signalProcessGroup(pid, "SIGSTOP");
+    }
+    catch {
+        // Its leader has ended; what it started is still listed by its links.
+    }
+    const found = [];
+    const seen = new Set();
+    for (let look = 0; look < treeLooks; look++) {
+        const parents = processParents();
+        if (parents === undefined)
+            break;
+        const fresh = descendantsOf(pid, parents).filter(descendant => !seen.has(descendant));
+        if (fresh.length === 0)
+            break;
+        for (const descendant of fresh) {
+            seen.add(descendant);
+            found.push(descendant);
+            send(descendant, "SIGSTOP");
+        }
+    }
+    stopChildProcessGroup(child, "SIGKILL", true);
+    for (const descendant of found)
+        send(descendant, "SIGKILL");
+}
+return { maxPosixPid, parseLinuxStatPgrp, currentProcessGroupId, isValidPositivePid, isSafeProcessGroupId, signalProcessGroup, stopChildProcessGroup, killProcessTree };
+})();
+
 // windows-acl.ts
 const module_readers_windows_acl = (() => {
 const { printedText } = module_workflows_lib_printed_path;
@@ -39301,8 +40904,9 @@ const { spawn, spawnSync } = node_child_process;
 const { createHash, randomBytes } = node_crypto;
 const { accessSync, closeSync, constants, createReadStream, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, statSync, writeFileSync } = node_fs;
 const { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } = node_fs_promises;
-const { homedir, tmpdir } = node_os;
+const { constants: systemConstants, homedir, tmpdir } = node_os;
 const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } = node_path;
+const { killProcessTree } = module_process_group;
 const { shQuote } = module_shell_words;
 const { linkBelow } = module_backends_link_walk;
 const { ancestorProblem, folderAclScript, inheritanceProblem, ownerOnlyProblem, readFolderAcls, readWhoamiUser } = module_readers_windows_acl;
@@ -39377,7 +40981,7 @@ async function cargoPackages(crate, run, graph) {
  * The facts `VirFacts` holds, read from the log of the crate `crate`: trait-impl methods of every mode, spec and proof
  * ones among them, and each `drop` Verus checks, which its log names no trait for but in the impl's own form.
  */
-function virFacts(log, crate) {
+function virFacts(log, crate, names = new Map()) {
     const methods = [];
     const specs = [];
     for (const fn of log.functions) {
@@ -39405,7 +41009,7 @@ function virFacts(log, crate) {
         const self = /^\(\(Typ Datatype \(Dt Path ([^\s()]+)\)/.exec(printNode(fields.get("trait_typ_args") ?? { t: "atom", s: "" }))?.[1];
         methods.push({ ...at, impl, trait, ...self === undefined ? {} : { self } });
     }
-    return { specs, allTraits: new Set([...log.traits].map(friendlyName)), traits: new Set([...log.traits, ...log.traitImpls.values()].map(trait => lastRustSegment(friendlyName(trait)))), types: new Set(log.datatypes.filter(entry => !entry.proxy).map(entry => friendlyName(entry.path))), methods };
+    return { specs, starts: new Map([...names].map(([path, { file, line, column }]) => [path, { file, line, column }])), allTraits: new Set([...log.traits].map(friendlyName)), traits: new Set([...log.traits, ...log.traitImpls.values()].map(trait => lastRustSegment(friendlyName(trait)))), types: new Set(log.datatypes.filter(entry => !entry.proxy).map(entry => friendlyName(entry.path))), methods };
 }
 /**
  * Offsets and lines of a text: the line an offset is on, and the offset of a line and a column counted in characters,
@@ -39955,7 +41559,7 @@ async function targetAccount(crate, packageName, crateName, flags, run, verusVer
             // column can't be told from another on its line, so it is none.
             const checked = own.filter(fn => fn.mode !== "Spec" && fn.proxy === undefined && fn.attributes.get("is_external_body") !== "true" && !fn.assumptions.length)
                 .flatMap(fn => fn.span.column === undefined ? [] : [{ file: fn.span.file, line: fn.span.line, column: fn.span.column, name: lastRustSegment(friendlyName(fn.path)) }]);
-            return { ...outcome, lines, items, ...names instanceof Map ? { implNames: names } : {}, ghost: ghostPaths(log), ghostTraits: ghostTraitPaths(log), verified, checked, vir: virFacts(log, crateName), checkedDrops: new Set(droppedChecked(log).map(type => itemPlace({ id: "drop", path: type.path, ...type.span }))), problems: resolutions.problems };
+            return { ...outcome, lines, items, ...names instanceof Map ? { implNames: names } : {}, ghost: ghostPaths(log), ghostTraits: ghostTraitPaths(log), verified, checked, vir: virFacts(log, crateName, names instanceof Map ? names : undefined), checkedDrops: new Set(droppedChecked(log).map(type => itemPlace({ id: "drop", path: type.path, ...type.span }))), problems: resolutions.problems };
         }
         catch (error) {
             const why = error instanceof VirLogError ? error.message : String(error);
@@ -40408,6 +42012,15 @@ async function renamedAccount(crate, packageName, crateName, flags, run, verusVe
         // One target directory for every renamed copy of this crate, so what the tool prints names no temporary folder.
         const account = await targetAccount(copy.at(crate), packageName, crateName, flags, run, verusVersion, `${accountTarget(crate, metadata)}-ascii`, [], copy.at(projectRootOf(crate)));
         const back = (text) => fromStandIns(copy.original(text), standIns);
+        // A stand-in is no longer or shorter than its name but by chance, so a place in the copy is read back by what stands
+        // before it on its line.
+        const copied = new Map(sources.map((path, index) => [realPath(path), toStandIns(texts[index], standIns).split("\n")]));
+        const placeBack = (place) => {
+            const file = back(place.file);
+            const path = resolveFile(file, crate, projectRootOf(crate));
+            const line = path === undefined ? undefined : copied.get(realPath(path))?.[place.line - 1];
+            return { ...place, file, ...line === undefined ? {} : { column: [...fromStandIns([...line].slice(0, place.column - 1).join(""), standIns)].length + 1 } };
+        };
         return {
             exit: account.exit, output: account.output, stdout: back(account.stdout), truncated: account.truncated, subject: account.subject, printerStops: account.printerStops.map(back),
             lines: [`Verus's VIR log could not be read for ${packageName}, and its sources have ${standIns.size} non-ASCII identifier(s) (${[...standIns.keys()].join(", ")}), which this Verus's --log vir didn't get past. Read instead from a copy in which each has an ASCII stand-in; every name below is mapped back:`, ...account.lines.map(back)],
@@ -40417,7 +42030,7 @@ async function renamedAccount(crate, packageName, crateName, flags, run, verusVe
             ...account.verified === undefined ? {} : { verified: new Set([...account.verified].map(back)) },
             ...account.checkedDrops === undefined ? {} : { checkedDrops: new Set([...account.checkedDrops].map(back)) },
             ...account.checked === undefined ? {} : { checked: account.checked.map(fn => ({ ...fn, file: back(fn.file), name: back(fn.name) })) },
-            ...account.vir === undefined ? {} : { vir: { specs: account.vir.specs.map(spec => ({ file: back(spec.file), name: back(spec.name), trait: back(spec.trait) })), allTraits: new Set([...account.vir.allTraits].map(back)), traits: new Set([...account.vir.traits].map(back)), types: new Set([...account.vir.types].map(back)), methods: account.vir.methods.map(method => ({ ...method, file: back(method.file), impl: back(method.impl), trait: back(method.trait), ...method.self === undefined ? {} : { self: back(method.self) } })) } },
+            ...account.vir === undefined ? {} : { vir: { specs: account.vir.specs.map(spec => ({ file: back(spec.file), name: back(spec.name), trait: back(spec.trait) })), allTraits: new Set([...account.vir.allTraits].map(back)), traits: new Set([...account.vir.traits].map(back)), types: new Set([...account.vir.types].map(back)), starts: new Map([...account.vir.starts].map(([path, place]) => [back(path), placeBack(place)])), methods: account.vir.methods.map(method => ({ ...placeBack(method), impl: back(method.impl), trait: back(method.trait), ...method.self === undefined ? {} : { self: back(method.self) } })) } },
             ...account.problems === undefined ? {} : { problems: account.problems.map(back) },
             ...account.unreadable === undefined ? {} : { unreadable: account.unreadable },
         };
@@ -42733,8 +44346,9 @@ function compilersItemsOf(items, implNames, compilers, crate, root) {
 }
 /**
  * The impls of `impls`, a build's, that Verus verified: the compiler's own record says it checked each. An impl path in
- * the log (`vir`) whose every method starts inside an impl's exact span, and in no impl written inside it, belongs to it
- * alone; the impl is verified when as many paths belong to it as the expansion has copies of it (one per call of the
+ * the log (`vir`) belongs to the impl that is written where rustc says the path's impl starts, when its every method
+ * starts inside that impl's exact span too, and in no impl written inside it: a macro called in a method's body can write
+ * an impl whose methods stand there as well. The impl is verified when as many paths belong to it as the expansion has copies of it (one per call of the
  * `macro_rules!` it is written in), and each copy takes one of its own: of the copy's trait, for its Self type, with a
  * function of any mode, and with as many that run as the copy has. Where it sits, or a line number, never decides.
  */
@@ -42742,20 +44356,28 @@ function verifiedAmong(impls, vir, sources, dir, root) {
     const verifiedImpls = new Set();
     const indexes = new Map();
     const spans = impls.flatMap(impl => impl.site === undefined ? [] : [impl.site]);
+    const placed = ({ file, line, column }) => {
+        const path = resolveFile(file, dir, root);
+        const source = path === undefined ? undefined : sources.find(candidate => candidate.path === path);
+        if (source === undefined)
+            return undefined;
+        if (!indexes.has(source))
+            indexes.set(source, lineIndex(source.text));
+        return { source, offset: indexes.get(source).offsetOf(line, column) };
+    };
     const paths = new Map();
     for (const method of vir.methods) {
-        const path = resolveFile(method.file, dir, root);
-        const source = path === undefined ? undefined : sources.find(candidate => candidate.path === path);
+        const start = placed(method);
         let owner;
-        if (source !== undefined) {
-            if (!indexes.has(source))
-                indexes.set(source, lineIndex(source.text));
-            const offset = indexes.get(source).offsetOf(method.line, method.column);
+        if (start !== undefined) {
+            const { source, offset } = start;
             let innermost;
             for (const span of spans)
                 if (span.source === source && span.at <= offset && offset < span.stop && (innermost === undefined || span.at > innermost.at))
                     innermost = { index: span.index, at: span.at };
-            owner = innermost?.index;
+            const written = innermost === undefined || !vir.starts.has(method.impl) ? undefined : placed(vir.starts.get(method.impl));
+            if (written?.source === source && written.offset === innermost.at)
+                owner = innermost.index;
         }
         const entry = paths.get(method.impl) ?? { methods: [], owner, mixed: false };
         if (entry.methods.length && entry.owner !== owner)
@@ -43256,6 +44878,9 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     lines.push(...verdict.lines);
     return { lines, matches: verdict.justified, ...verdict.justified ? {} : refusal };
 }
+/** The commands that run now, and the signal that stopped the committed gate, after which it starts no other. */
+const running = new Set();
+let gateStopped;
 /** Runs a command the way the committed script does, with Node's own `spawn`. */
 const spawnCommand = (argv, options) => new Promise(done => {
     const env = options.clean ? { ...options.env } : { ...process.env, ...options.env };
@@ -43279,7 +44904,12 @@ const spawnCommand = (argv, options) => new Promise(done => {
                 delete env[name];
         env.NoDefaultCurrentDirectoryInExePath = "1";
     }
+    if (gateStopped !== undefined) {
+        const stopped = `${argv[0]} wasn't started, since ${gateStopped} stopped the check`;
+        return done({ exit_code: null, stdout: "", stderr: stopped, timed_out: false, error: stopped });
+    }
     const child = spawn(program, argv.slice(1), { cwd: options.cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    running.add(child);
     const stdout = [];
     const stderr = [];
     let timedOut = false;
@@ -43304,6 +44934,7 @@ const spawnCommand = (argv, options) => new Promise(done => {
         if (settled)
             return;
         settled = true;
+        running.delete(child);
         clearTimeout(timer);
         clearTimeout(grace);
         child.stdout.destroy();
@@ -43391,9 +45022,27 @@ async function installedVerus(cwd, run) {
  * Verus the account runs is `release`, the one the script was written for, prints the trust account of the crate
  * (`--crate`, else the current folder) and returns 0 only when it is justified, or matches the list `--expect` names. A
  * mistake in its arguments, or a crate folder that isn't there, returns 2 and runs nothing; a Verus of another release,
- * or none, returns 1. `--help` by itself prints the usage and returns 0, running nothing.
+ * or none, returns 1. `--help` by itself prints the usage and returns 0, running nothing. Stopped by a signal, it returns
+ * 128 and the signal's number.
  */
 async function checkTrust(args, release) {
+    // A signal may reach this process alone, as when a CI job is cancelled: the first one ends what it runs, with every
+    // program that started, and the check then ends by itself, its temporary folders removed. A second one ends it at once.
+    for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+        process.once(name, () => {
+            gateStopped ??= name;
+            for (const child of running)
+                killProcessTree(child);
+        });
+    }
+    const exitCode = await checkedTrust(args, release);
+    if (gateStopped === undefined)
+        return exitCode;
+    process.stderr.write(`trust-gate.mjs verus was stopped by ${gateStopped}, so what it printed is no verdict.\n`);
+    return 128 + systemConstants.signals[gateStopped];
+}
+/** checkTrust's own check, whatever stops it. */
+async function checkedTrust(args, release) {
     const verusVersion = release.version;
     const options = verusGateOptions(args);
     if ("error" in options) {
