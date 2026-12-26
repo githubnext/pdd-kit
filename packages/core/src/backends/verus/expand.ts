@@ -221,29 +221,35 @@ export function firstPass(output: string): string | undefined {
 export function withoutGenerics(text: string): string {
   let out = "";
   let depth = 0;
+  let brackets = 0;
   for (let at = 0; at < text.length; at++) {
     const char = text[at]!;
+    if (depth > 0) brackets = bracketsAfter(brackets, char);
+    if (brackets > 0) continue;
     if (char === "<") depth++;
-    else if (char === ">" && text[at - 1] !== "-" && text[at - 1] !== "=") depth = Math.max(0, depth - 1);
+    else if (closesGeneric(text, at)) depth = Math.max(0, depth - 1);
     else if (depth === 0) out += char;
-    else if ("{[(".includes(char)) at = closingBracket(text, at) - 1;
   }
   return out;
 }
 
+/** How many `{`, `[` and `(` are open after `char`, when `open` were before it. */
+const bracketsAfter = (open: number, char: string) => "{[(".includes(char) ? open + 1 : "}])".includes(char) ? Math.max(0, open - 1) : open;
+
+/** Whether the character at `at` of `text` is a `>` that closes a `<`, not the end of a `->` or `=>`. */
+const closesGeneric = (text: string, at: number) => text[at] === ">" && text[at - 1] !== "-" && text[at - 1] !== "=";
+
 /** Where the impl head read from offset `at` of masked Rust `code` ends: at its body's `{` or its `;`, never at a brace a const argument or an array length holds. */
 function headEnd(code: string, at: number): number {
   let depth = 0;
-  while (at < code.length) {
+  let brackets = 0;
+  for (; at < code.length; at++) {
     const char = code[at]!;
-    if (depth === 0 && (char === "{" || char === ";")) return at;
-    if ("{[(".includes(char)) {
-      at = closingBracket(code, at);
-      continue;
-    }
+    if (depth === 0 && brackets === 0 && (char === "{" || char === ";")) return at;
+    brackets = bracketsAfter(brackets, char);
+    if (brackets > 0) continue;
     if (char === "<") depth++;
-    else if (char === ">" && code[at - 1] !== "-" && code[at - 1] !== "=") depth = Math.max(0, depth - 1);
-    at++;
+    else if (closesGeneric(code, at)) depth = Math.max(0, depth - 1);
   }
   return at;
 }
@@ -644,11 +650,13 @@ function implParts(head: string): { trait: string; self: string } | undefined {
   let trait = generic ? -1 : start;
   let self = -1;
   let depth = 0;
+  let brackets = 0;
   for (let at = start; at < head.length; at++) {
     const char = head[at]!;
-    if ("{[(".includes(char)) at = closingBracket(head, at) - 1;
-    else if (char === "<") depth++;
-    else if (char === ">" && head[at - 1] !== "-" && head[at - 1] !== "=") {
+    brackets = bracketsAfter(brackets, char);
+    if (brackets > 0) continue;
+    if (char === "<") depth++;
+    else if (closesGeneric(head, at)) {
       depth = Math.max(0, depth - 1);
       if (depth === 0 && trait < 0) trait = at + 1;
     } else if (depth === 0 && trait >= 0) {

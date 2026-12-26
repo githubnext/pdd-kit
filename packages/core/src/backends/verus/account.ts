@@ -3242,22 +3242,24 @@ function compilersItemsOf(items: readonly TrustItem[], implNames: ReadonlyMap<Vi
  */
 function implsToList(unverified: readonly CompiledImpl[], compiled: readonly CompiledImpl[], items: readonly TrustItem[], crate: string, root: string, target: string, placeOf: (source: Source, line: number) => { file: string; line: number }): UnverifiedImpl[] {
   const placeKey = (path: string, line: number) => `${path}\0${line}`;
-  const reported = new Map<string, Set<VirPathText>>();
+  const reported = new Map<string, VirPathText[]>();
   for (const item of items) {
     if (item.ignored || item.trait === undefined || item.id !== "external" || item.macro === true) continue;
     const path = resolveFile(item.file, crate, root);
     if (path === undefined) continue;
     const key = placeKey(path, item.line);
-    reported.set(key, (reported.get(key) ?? new Set<VirPathText>()).add(parentPath(item.path)));
+    const impls = reported.get(key) ?? [];
+    if (!impls.includes(parentPath(item.path))) reported.set(key, [...impls, parentPath(item.path)]);
   }
-  const written = new Map<string, number>();
-  for (const { site } of compiled) if (site !== undefined) written.set(placeKey(site.source.path, site.line), (written.get(placeKey(site.source.path, site.line)) ?? 0) + 1);
+  const written = compiled.flatMap(({ site }) => site === undefined ? [] : [placeKey(site.source.path, site.line)]);
   const isDrop = (impl: CompiledImpl) => impl.traits.includes(rustName("Drop"));
   const dropsReported = new Set(items.filter(item => item.id === "drop" && !item.ignored).map(item => item.path)).size === unverified.filter(isDrop).length;
   return unverified.flatMap((impl, index) => {
     if (dropsReported && isDrop(impl)) return [];
     const key = impl.site === undefined || impl.site.inMacro ? undefined : placeKey(impl.site.source.path, impl.site.line);
-    if (!implNeedsLine(impl.unsafe, key === undefined ? 0 : reported.get(key)?.size ?? 0, key === undefined ? 0 : written.get(key) ?? 0)) return [];
+    const reportedThere = key === undefined ? [] : reported.get(key) ?? [];
+    const writtenThere = written.filter(place => place === key);
+    if (!implNeedsLine(impl.unsafe, reportedThere.length, writtenThere.length)) return [];
     const at = impl.site ?? impl.region;
     return [{ unsafe: impl.unsafe, name: impl.listed, identity: `${target} impl ${index}`, ...at === undefined ? { file: "", line: 1 } : placeOf(at.source, at.line) }];
   });
