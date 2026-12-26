@@ -32,3 +32,10 @@ export function readMsbuildImports(text: string): string[] {
   if (records.size === 0) unread.push("it names no file");
   return whole("the project MSBuild put together", [...records], unread);
 }
+
+/** The full path `msbuild -getProperty:<name>` prints for one property, on its last line, after what `dotnet` says on its first use. It throws when that is no full path. */
+export function readMsbuildProperty(text: string): string {
+  const value = text.trim().split(/\r?\n/).at(-1)!.trim();
+  if (!isAbsolute(value)) throw new Error(`MSBuild named no full path: "${printedText(value)}"`);
+  return value;
+}

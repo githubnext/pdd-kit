@@ -15,7 +15,7 @@ import { statAt } from "../../progress/project-files.ts";
 import { containedFolder, type ContainedWrites } from "../contained-writes.ts";
 import { foldersUp, nearestPlaces } from "../sought.ts";
 import type { FilesRead } from "../types.ts";
-import { buildFolders, type CargoMetadata, type RunCommand } from "./account.ts";
+import { buildFolders, type CargoMetadata, type CargoPackage, type RunCommand } from "./account.ts";
 
 /** A dependency file a build left or used: the files it names, as written, when it was written, whether by rustc, and whether by this build. */
 type DependencyFile = { files: string[]; written: number; rustc: boolean; fresh: boolean };
@@ -100,20 +100,32 @@ function copyRoot(cwd: string): string | undefined {
   return undefined;
 }
 
-/** The packages that are folders, never a registry's or a repository's, which the build of the crate at `crate` can hold: its own and each it depends on, however deep. */
-function pathPackages(crate: string, metadata: CargoMetadata) {
+/**
+ * The packages that are folders, never a registry's or a repository's, of the build of the crate at `crate`: `all` it can
+ * hold, its own and each it depends on, however deep; and `always`, those it depends on in every build, for no one
+ * platform, test or build script.
+ */
+function pathPackages(crate: string, metadata: CargoMetadata): { all: CargoPackage[]; always: CargoPackage[] } {
   const members = metadata.packages.filter(entry => entry.id === undefined || (metadata.workspace_members ?? []).includes(entry.id));
-  const own = members.filter(entry => entry.manifest_path !== undefined && realPathAsStored(dirname(entry.manifest_path)) === crate);
-  const nodes = new Map((metadata.resolve?.nodes ?? []).map(node => [node.id, (node.deps ?? []).map(dep => dep.pkg)]));
-  const reached = new Set<string | undefined>();
-  const queue = (own.length > 0 ? own : members).map(entry => entry.id);
-  while (queue.length > 0) {
-    const id = queue.pop();
-    if (reached.has(id)) continue;
-    reached.add(id);
-    if (id !== undefined) queue.push(...nodes.get(id) ?? []);
-  }
-  return metadata.packages.filter(entry => entry.source == null && reached.has(entry.id));
+  const here = members.filter(entry => entry.manifest_path !== undefined && realPathAsStored(dirname(entry.manifest_path)) === crate);
+  const own = here.length > 0 ? here : members;
+  const nodes = new Map((metadata.resolve?.nodes ?? []).map(node => [node.id, node.deps ?? []]));
+  type Dependency = (typeof nodes extends Map<string, infer Dependencies> ? Dependencies : never)[number];
+  const reach = (from: readonly CargoPackage[], takes: (dependency: Dependency) => boolean) => {
+    const reached = new Set<string | undefined>();
+    const queue = from.map(entry => entry.id);
+    while (queue.length > 0) {
+      const id = queue.pop();
+      if (reached.has(id)) continue;
+      reached.add(id);
+      if (id !== undefined) queue.push(...(nodes.get(id) ?? []).filter(takes).map(dependency => dependency.pkg));
+    }
+    return metadata.packages.filter(entry => entry.source == null && reached.has(entry.id));
+  };
+  const everywhere = ({ dep_kinds }: Dependency) => dep_kinds === undefined || dep_kinds.some(({ kind, target }) => kind == null && target == null);
+  // The account builds only the packages Verus verifies.
+  const verified = own.filter(entry => entry.metadata?.verus?.verify === true);
+  return { all: reach(own, () => true), always: reach(verified, everywhere).filter(entry => !verified.includes(entry)) };
 }
 
 /**
@@ -160,8 +172,10 @@ export async function verusReads(builds: readonly Build[], opened: string, metad
   const top = realPathAsStored(root);
   const workspace = metadata.workspace_root ?? crate;
   const { base } = buildFolders(crate, metadata);
-  const packages = pathPackages(crate, metadata);
-  const roots = new Set(packages.flatMap(entry => entry.targets ?? []).flatMap(entry => entry.src_path ?? []));
+  const { all: packages, always } = pathPackages(crate, metadata);
+  // Each root file by one spelling, since on Windows a path can mix both separators.
+  const rootsOf = (entries: readonly CargoPackage[]) => entries.flatMap(entry => entry.targets ?? []).flatMap(entry => entry.src_path === undefined ? [] : [resolve(entry.src_path)]);
+  const roots = new Set(rootsOf(packages));
   const compiled = new Set<string>();
   const watched = new Set<string>();
   for (const { verified, cwd, target, left, problem } of builds) {
@@ -171,15 +185,22 @@ export async function verusReads(builds: readonly Build[], opened: string, metad
     if (problem !== undefined) throw new Error(`the files the crate is compiled from can't be told: ${problem}`);
     if (verified && !left.some(file => file.fresh && file.rustc)) throw new Error("rustc left no dependency file of a build Verus verified, so the files the crate is compiled from can't be told");
     // rustc names a workspace's own files from its root, where Cargo runs it, and any other by its full path.
-    const placed = (file: string) => !isAbsolute(file) ? `${workspace}${sep}${file}` : copy !== undefined && file.startsWith(`${copy}${sep}`) ? `${base}${file.slice(copy.length)}` : file;
+    const placed = (file: string) => !isAbsolute(file) ? `${workspace}${sep}${file}` : copy !== undefined && [sep, "/"].some(end => file.startsWith(`${copy}${end}`)) ? `${base}${file.slice(copy.length)}` : file;
     for (const { files, written, rustc, fresh } of left) {
       const paths = files.map(placed);
-      const used = () => copy === undefined && rustc && paths.some(path => roots.has(path))
+      const used = () => copy === undefined && rustc && paths.some(path => roots.has(resolve(path)))
         && paths.map(statAt).every(found => typeof found === "object" && found.mtimeMs <= written);
       if (fresh || used()) for (const path of paths) if (!inside(path, target)) (rustc ? compiled : watched).add(path);
     }
   }
   if (compiled.size === 0) throw new Error("rustc left no dependency file, so the files the crate is compiled from can't be told");
+  // Every build holds the packages the crate always depends on, so one with no dependency file here was read some way this
+  // doesn't know: its files are never just left out.
+  const known = new Set([...compiled].map(path => resolve(path)));
+  for (const entry of always) {
+    const library = rootsOf([{ ...entry, targets: entry.targets?.filter(target => target.kind.some(kind => kind.endsWith("lib") || kind === "proc-macro")) }]);
+    if (library.length > 0 && !library.some(path => known.has(path))) throw new Error(`rustc left no dependency file of the package ${entry.name}, so the files the crate is compiled from can't be told`);
+  }
   const read = [...compiled];
   const manifests = packages.flatMap(entry => entry.manifest_path ?? []);
   const sought = [join(workspace, "Cargo.toml"), join(workspace, "Cargo.lock"), ...manifests, ...await settingsSought(crate, manifests, top)];

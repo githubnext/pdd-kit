@@ -5,7 +5,7 @@
  */
 import { existsSync, lstatSync, readlinkSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, parse, posix, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, posix, relative, resolve, sep } from "node:path";
 
 import { fromRelative } from "../path-rules.ts";
 import { toolsHome } from "../backends/tools-home.ts";
@@ -43,17 +43,17 @@ function placeFor(path: string): string {
 }
 
 /**
- * The folders whose files an installer put there, not the project: PDD Kit's tools, the caches of Cargo, rustup, elan
+ * The folders whose files an installer put there, not the project: those of the tools that ran (`tools`), PDD Kit's tools, the caches of Cargo, rustup, elan
  * and NuGet, a PAL checkout the person named, and the system's own. One that holds the project itself, as /opt can, is
  * left out, since what is beside the project there may be the person's code.
  */
-function installedFolders(top: string, env: NodeJS.ProcessEnv): string[] {
+function installedFolders(top: string, tools: readonly string[], env: NodeJS.ProcessEnv): string[] {
   const cargo = env.CARGO_HOME || join(homedir(), ".cargo");
   const system = process.platform === "win32"
     ? [env.SystemRoot, env.ProgramFiles, env["ProgramFiles(x86)"]]
     : ["/usr/include", "/usr/lib", "/usr/lib32", "/usr/lib64", "/usr/libexec", "/usr/share", "/usr/local/include", "/usr/local/lib", "/usr/local/share", "/usr/local/Cellar", "/lib", "/opt", "/nix/store", "/home/linuxbrew/.linuxbrew", "/Library/Developer", "/Applications", "/System"];
   const folders = [
-    toolsHome(env), join(cargo, "registry"), join(cargo, "git"), env.RUSTUP_HOME || join(homedir(), ".rustup"), env.ELAN_HOME || join(homedir(), ".elan"),
+    ...tools, toolsHome(env), join(cargo, "registry"), join(cargo, "git"), env.RUSTUP_HOME || join(homedir(), ".rustup"), env.ELAN_HOME || join(homedir(), ".elan"),
     env.NUGET_PACKAGES || join(homedir(), ".nuget", "packages"), env.DOTNET_ROOT, env.PDD_KIT_PAL_HOME, env.PDD_KIT_PALCS_HOME, ...system,
   ];
   return folders.flatMap(folder => (folder ? realOf(folder) : undefined) ?? []).filter(folder => below(folder, top) === undefined);
@@ -69,14 +69,15 @@ const isLink = (path: string) => {
 
 /**
  * The links `path` is reached through, each by its place with no link left on the way to it. `path` is walked name by
- * name as the system does it, so a `..` after a link leaves the folder the link leads to.
+ * name as the system does it, so a `..` after a link leaves the folder the link leads to, but on Windows, which settles
+ * each `..` of a path by its names alone before it follows any link.
  */
 function linksTo(path: string, linkAt: (path: string) => string | undefined): string[] {
   const links: string[] = [];
   const namesOf = (text: string) => text.split(sep === "\\" ? /[\\/]/ : "/").filter(name => name !== "" && name !== ".");
   const { root } = parse(path);
   let at = root;
-  const names = namesOf(path.slice(root.length));
+  const names = namesOf((sep === "\\" ? resolve(path) : path).slice(root.length));
   while (names.length > 0) {
     const name = names.shift()!;
     if (name === "..") { at = dirname(at); continue; }
@@ -106,7 +107,7 @@ export interface FilesToBind { files: string[]; absent: string[]; outside: strin
  */
 export function filesToBind(root: string, given: FilesRead, gitFolders: readonly string[] = [], env: NodeJS.ProcessEnv = process.env): FilesToBind {
   const top = realPathAsStored(root);
-  const installed = installedFolders(top, env);
+  const installed = installedFolders(top, given.tools ?? [], env);
   const files = new Set<string>();
   const absent = new Set<string>();
   const outside = new Set<string>();

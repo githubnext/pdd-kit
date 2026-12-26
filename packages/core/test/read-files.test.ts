@@ -15,7 +15,7 @@ import { resolveProgram } from "../src/program-launch.ts";
 import { filesToBind } from "../src/progress/read-files.ts";
 import { readIndexEntries } from "../src/readers/git-index.ts";
 import { readLakeModules, readLeanPlaces } from "../src/readers/lake-modules.ts";
-import { readMsbuildImports } from "../src/readers/msbuild-imports.ts";
+import { readMsbuildImports, readMsbuildProperty } from "../src/readers/msbuild-imports.ts";
 import { readRustDepInfo } from "../src/readers/rust-dep-info.ts";
 import { fakeTools, lemmascriptProject } from "./support/lemmascript-project.ts";
 import { readTomlStrings } from "../src/readers/toml-strings.ts";
@@ -55,6 +55,14 @@ test("a tool's own file is bound to no receipt when PDD Kit's tools folder is in
   assert.deepEqual(bound(root, read, [], { PDD_KIT_TOOLS_HOME: join(root, "elsewhere") }).files, ["kept/Mine.lean", "src/a.ts", "tools/lean/Lemma.lean"]);
 });
 
+test("the folders of the tool that ran are its own, wherever a person installed it, and a project beside them there isn't", async t => {
+  const root = await folderOf(t, ["dotnet/sdk/11/Sdk.props", "dotnet/packs/x.targets", "dotnet/mine/p/app.csproj", "dotnet/mine/shared.props", "dotnet/loose.props"]);
+  const at = (...files: string[]) => files.map(file => join(root, "dotnet", file));
+  const read = at("sdk/11/Sdk.props", "packs/x.targets", "mine/p/app.csproj", "mine/shared.props", "loose.props");
+  assert.deepEqual(bound(join(root, "dotnet", "mine", "p"), { read, sought: [], tools: at("sdk/11", "packs") }), { files: ["app.csproj"], outside: at("loose.props", "mine/shared.props") });
+  assert.deepEqual(bound(join(root, "dotnet", "mine", "p"), { read, sought: [], tools: [join(root, "dotnet")] }).outside.length, 4, "a folder that holds the project is no tool's");
+});
+
 test("git's own folders are never source, a worktree's shared one too, and a project inside one keeps its files", async t => {
   const root = await folderOf(t, ["p/.git/HEAD", "p/src/lib.rs", "bare/HEAD", "bare/worktrees/p/HEAD", "main/.git/worktrees/w/HEAD", "main/.git/HEAD", "main/.git/trees/w/src/lib.rs", "bared.rs"]);
   const project = join(root, "p");
@@ -76,9 +84,12 @@ test("a place a tool looks at is bound when it holds a file and absent when it h
 
 test("a place below a file holds nothing, and one the system won't look at is named, never a throw", { skip: needsLinks }, async t => {
   const root = await folderOf(t, ["src/lib.rs"]);
-  await symlink(join(root, "loop"), join(root, "loop"));
+  await symlink(join(root, "loop"), join(root, "loop"), "dir");
+  await symlink(join(root, "round"), join(root, "about"), "file");
+  await symlink(join(root, "about"), join(root, "round"), "file");
+  await symlink(join(root, "gone"), join(root, "nowhere"), "dir");
   const at = (...files: string[]) => files.map(file => join(root, file));
-  assert.deepEqual(filesToBind(root, { read: at("src/lib.rs"), sought: at("src/lib.rs/x.toml", "loop/x.toml") }), { files: ["loop/x.toml", "src/lib.rs"], absent: ["src/lib.rs/x.toml"], outside: [] });
+  assert.deepEqual(filesToBind(root, { read: at("src/lib.rs"), sought: at("src/lib.rs/x.toml", "loop/x.toml", "round/x.toml", "nowhere/x.toml") }), { files: ["loop/x.toml", "round/x.toml", "src/lib.rs"], absent: ["nowhere/x.toml", "src/lib.rs/x.toml"], outside: [] });
 });
 
 test("a package linked from outside the project is pinned by its lockfile when its whole dependency folder is linked or a package manager's store keeps it, and a person's own folder isn't", { skip: needsLinks }, async t => {
@@ -112,14 +123,14 @@ test("a file of a dependency folder is bound by the lockfile that pins it, and b
   assert.deepEqual(bound(root, read).files, ["package-lock.json", "packages/b/lake-manifest.json", "packages/b/yarn.lock"], "the nearest lockfile");
 });
 
-test("a file read through links is bound where it is and by each link of the project on the way, a .. taken from where a link leads", { skip: needsLinks }, async t => {
-  const root = await folderOf(t, ["p/shared/deep/used.rs", "p/shared/beside.rs", "p/k/src/lib.rs", "out/made.rs"]);
+test("a file read through links is bound where it is and by each link of the project on the way, a .. taken from where a link leads, but on Windows, which settles it first", { skip: needsLinks }, async t => {
+  const root = await folderOf(t, ["p/shared/deep/used.rs", "p/shared/beside.rs", "p/k/src/lib.rs", "p/k/src/beside.rs", "out/made.rs"]);
   const project = join(root, "p");
   await symlink(join("..", "..", "shared", "deep"), join(project, "k", "src", "linked"), "dir");
   await symlink(join(root, "out"), join(project, "k", "src", "away"), "dir");
   await symlink(project, join(root, "alias"), "dir");
   assert.deepEqual(bound(project, [`${project}${sep}k${sep}src${sep}linked${sep}used.rs`]), { files: ["k/src/linked", "shared/deep/used.rs"], outside: [] });
-  assert.deepEqual(bound(project, [["", "k", "src", "linked", "..", "beside.rs"].join(sep)].map(path => `${project}${path}`)), { files: ["k/src/linked", "shared/beside.rs"], outside: [] });
+  assert.deepEqual(bound(project, [["", "k", "src", "linked", "..", "beside.rs"].join(sep)].map(path => `${project}${path}`)), { files: process.platform === "win32" ? ["k/src/beside.rs"] : ["k/src/linked", "shared/beside.rs"], outside: [] });
   assert.deepEqual(bound(project, [join(project, "k", "src", "away", "made.rs")]), { files: ["k/src/away"], outside: [join(root, "out", "made.rs")] });
   assert.deepEqual(bound(project, [join(root, "alias", "k", "src", "lib.rs")]), { files: ["k/src/lib.rs"], outside: [] }, "a link above the project is the person's own");
 });
@@ -147,6 +158,8 @@ test("Lake's modules, MSBuild's imports and git's tagged files are read by name,
   const file = process.platform === "win32" ? "C:\\p\\app.csproj" : "/p/app.csproj";
   assert.deepEqual(readMsbuildImports(`<!--\n${line}\n${file}\n${line}\n-->\n<Project>\n<!--\n${line}\n  </Import>\n\n${line}\n-->\n`), [file]);
   assert.throws(() => readMsbuildImports(`<!--\n${line}\nnothing\n${line}\n-->\n`), /a header names no file: "nothing"; it names no file/);
+  assert.equal(readMsbuildProperty(`\nWelcome to .NET!\n----\n${file}\n`), file);
+  assert.throws(() => readMsbuildProperty("nothing\n"), /MSBuild named no full path: "nothing"/);
   const entry = { mode: "100644", object: "a".repeat(40), stage: "0" };
   const listed = (tag: string, path: string) => `${tag} 100644 ${entry.object} 0\t${path}\0`;
   assert.deepEqual(readIndexEntries([listed("H", "a b"), listed("h", "c"), listed("S", "d"), listed("s", "e")].join("")), { records: [
@@ -171,7 +184,7 @@ test("a Verus account's files are those rustc names in each of its builds, a cop
   const crate = join(project, "k");
   const target = join(root, "target");
   const copy = join(root, "pdd-kit-verus-copy-x");
-  const entry = (name: string) => ({ id: name, name, source: null, manifest_path: join(project, name, "Cargo.toml"), targets: [{ kind: ["lib"], name, src_path: join(project, name, "src", "lib.rs") }] });
+  const entry = (name: string) => ({ id: name, name, source: null, manifest_path: join(project, name, "Cargo.toml"), targets: [{ kind: ["lib"], name, src_path: join(project, name, "src", "lib.rs") }], ...name === "k" ? { metadata: { verus: { verify: true } } } : {} });
   const metadata: CargoMetadata = {
     packages: [entry("k"), entry("h"), entry("j"), { id: "vstd", name: "vstd", source: "registry+x", manifest_path: join(root, "vstd", "Cargo.toml") }],
     workspace_members: ["k", "h", "j"], workspace_root: project,
@@ -187,9 +200,12 @@ test("a Verus account's files are those rustc names in each of its builds, a cop
   await run(["cargo", "verus", "new", "--target-dir", target], { cwd: join(root, "scratch") });
   const expected = [".cargo/config.toml", "Cargo.lock", "Cargo.toml", "h/Cargo.toml", "h/src/lib.rs", "k/Cargo.toml", "k/src/deep/mod.rs", "k/src/lib.rs", "real/glue.rs", "shared/out.rs"];
   assert.deepEqual(bound(project, await verusReads(builds, crate, metadata, project)), { files: expected, outside: [] });
-  // A crate of the graph whose file is newer than what rustc left of it was compiled again, so that file is an older build's.
+  // A crate of the graph whose file is newer than what rustc left of it was compiled again, so that file is an older
+  // build's, and what this one read of the crate isn't known, unless it is one only some builds hold.
   const later = new Date(Date.now() + 60_000);
   await utimes(join(project, "h", "src", "lib.rs"), later, later);
+  await assert.rejects(verusReads(builds, crate, metadata, project), /rustc left no dependency file of the package h, so the files the crate is compiled from can't be told/);
+  metadata.resolve!.nodes[0]!.deps![0]!.dep_kinds = [{ kind: "dev", target: null }, { kind: null, target: "cfg(windows)" }];
   assert.deepEqual(bound(project, await verusReads(builds, crate, metadata, project)).files, expected.filter(file => file !== "h/src/lib.rs"));
 });
 

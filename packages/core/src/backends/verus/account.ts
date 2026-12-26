@@ -85,7 +85,7 @@ export type CargoMetadata = {
   packages: CargoPackage[];
   workspace_members?: string[];
   workspace_root?: string;
-  resolve?: { nodes: { id: string; deps?: { name: string; pkg: string; dep_kinds?: { kind?: string | null }[] }[] }[] } | null;
+  resolve?: { nodes: { id: string; deps?: { name: string; pkg: string; dep_kinds?: { kind?: string | null; target?: string | null }[] }[] }[] } | null;
 };
 
 export async function cargoMetadata(crate: string, run: RunCommand, graph: boolean): Promise<{ error: string } | { error?: undefined; metadata: CargoMetadata }> {

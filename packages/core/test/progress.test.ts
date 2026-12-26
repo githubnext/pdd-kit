@@ -1250,6 +1250,24 @@ test("an edit to a file git marks assume-unchanged changes the fingerprint", nat
   assert.equal(await worktreeState(root), base, "the same content again");
 });
 
+test("a link to a folder that git doesn't track, a Windows junction too, keeps the fingerprint readable, leading it elsewhere changes it, and no file is shown read through it", { skip: noLinks }, async t => {
+  const root = await project(t, true);
+  for (const folder of ["one", "two"]) {
+    await mkdir(join(root, folder));
+    await writeFile(join(root, folder, "lib.rs"), "");
+  }
+  const base = await worktreeState(root);
+  await symlink(join(root, "one"), join(root, "k"), "junction");
+  const linked = await worktreeState(root);
+  assert.ok(linked, "git lists what is in a junction as if it were a folder");
+  assert.notEqual(linked, base);
+  assert.deepEqual(await unboundFilesIn(root)("pulse-c", [{ path: "k/lib.rs", folder: false }]), ["k/lib.rs"]);
+  assert.deepEqual(await unboundFilesIn(root)("pulse-c", [{ path: "one/lib.rs", folder: false }]), []);
+  await rm(join(root, "k"));
+  await symlink(join(root, "two"), join(root, "k"), "junction");
+  assert.notEqual(await worktreeState(root), linked);
+});
+
 test("an edit to a file git was told to skip changes the fingerprint, and one a sparse checkout leaves out keeps it readable", native, async t => {
   const root = await project(t, true);
   await mkdir(join(root, "docs"));

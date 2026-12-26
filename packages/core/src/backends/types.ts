@@ -170,9 +170,10 @@ export interface BackendGate {
 /**
  * The files a gate and its tools read (`read`), and each place they looked for a file that decides which ones they read
  * (`sought`), whether or not one is there, all by their full paths: a file put at a place that held none, such as a
- * nearer `tsconfig.json`, would be read by the next run.
+ * nearer `tsconfig.json`, would be read by the next run. `tools` are folders that hold nothing but the tools that ran, as
+ * they say themselves, for one a person can install anywhere, such as the .NET SDK.
  */
-export interface FilesRead { read: readonly string[]; sought: readonly string[] }
+export interface FilesRead { read: readonly string[]; sought: readonly string[]; tools?: readonly string[] }
 
 /**
  * What a gate judged: its text and exit code; `read`, how to tell the files it and its tools read, by their full paths,

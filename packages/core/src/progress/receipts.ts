@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants, existsSync } from "node:fs";
-import { access, stat } from "node:fs/promises";
+import { access, readlink, stat } from "node:fs/promises";
 import { dirname, join, posix } from "node:path";
 
 import { goInputs } from "../backends/gobra/unit.ts";
@@ -16,7 +16,7 @@ import { readIndexEntries } from "../readers/git-index.ts";
 import { readGitRoot } from "../readers/git-root.ts";
 import { completeGitList, readNulList } from "../readers/git-list.ts";
 import { keepsProgress, readProjectFile, stateFolder, writeState } from "./progress-record.ts";
-import { openBelow, statAt } from "./project-files.ts";
+import { openBelow, ReachedThroughLink, statAt } from "./project-files.ts";
 import { currentProof, recordedWorktree } from "./step-rules.ts";
 
 /**
@@ -112,12 +112,18 @@ const blobOf = (bytes: Buffer, algorithm: "sha1" | "sha256") => createHash(algor
  * What is at `path`, below `root`, now: its mode, as git names one, and its git blob id, computed as git computes it,
  * streaming a file so a large one never sits in memory. A link is named `120000` and its target's text, as git stores a
  * link, never followed; a file `100755` when it may run, else `100644`. Something that isn't there is `missing`, a
- * folder `folder`, anything else `other`. Nothing is read through a link (see openBelow): the path is opened first, then
+ * folder `folder`, anything else `other`. A file git doesn't track (`untracked`) that is reached through a link is one
+ * beyond a Windows junction, which git takes for a folder: it is named by the junction's own target, as any link git
+ * doesn't track is, and no unit's file is shown read through one (see readsAsFile). A tracked file reached so throws. Nothing is read through a link (see openBelow): the path is opened first, then
  * looked at, so nothing put at the path after a look is read in its place. Any other error throws, so the files'
  * fingerprint is never one that hides what couldn't be read.
  */
-async function blobIdOf(root: string, path: string, algorithm: "sha1" | "sha256"): Promise<string> {
-  const opened = await openBelow(root, join(root, path));
+async function blobIdOf(root: string, path: string, algorithm: "sha1" | "sha256", untracked = false): Promise<string> {
+  const opened = await openBelow(root, join(root, path)).catch(async (error: unknown) => {
+    if (!untracked || !(error instanceof ReachedThroughLink)) throw error;
+    return { kind: "beyond" as const, target: await readlink(error.link) };
+  });
+  if (opened.kind === "beyond") return `beyond ${blobOf(Buffer.from(opened.target), algorithm)}`;
   if (opened.kind === "link") return `120000 ${blobOf(Buffer.from(opened.target), algorithm)}`;
   if (opened.kind !== "file") return opened.kind;
   const { handle, found } = opened;
@@ -175,7 +181,8 @@ export async function worktreeState(root: string, signal?: AbortSignal): Promise
       if (!isPlanDocument(entry.path)) ids.set(`${entry.path}\0${entry.stage}`, skipped.has(entry.path) ? "missing" : `${entry.mode} ${entry.object}`);
     }
     const paths = [...new Set([...changed.records, ...unlisted])].filter(path => !isPlanDocument(path));
-    const blobs = await eachAtMost(paths, hashingAtOnce, path => blobIdOf(root, path, algorithm));
+    const tracked = new Set(index.records.map(entry => entry.path));
+    const blobs = await eachAtMost(paths, hashingAtOnce, path => blobIdOf(root, path, algorithm, !tracked.has(path)));
     paths.forEach((path, at) => ids.set(`${path}\u00000`, blobs[at]!));
   } catch (error) {
     if (signal?.aborted) throw error;

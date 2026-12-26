@@ -23,8 +23,8 @@ export const trustTool = (backend: Exclude<GateBackend, "verus">, help: ToolHelp
     // The gate's own reason, said as this command's, then this command's usage.
     if (result.exitCode === 2) throw new UsageError(`${result.text.split("\n")[0]!.replace(/^trust-gate \S+/, `pdd-kit tool ${backend} trust`)} Usage: ${[help.usage].flat().join(" ")}`);
     return { ...result, read: async (root, signal) => {
-      const { read, sought } = await reads(args, root, signal);
-      return { read: [...result.read ?? [], ...read], sought };
+      const own = await reads(args, root, signal);
+      return { ...own, read: [...result.read ?? [], ...own.read] };
     } };
   },
 });
