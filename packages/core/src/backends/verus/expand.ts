@@ -13,7 +13,7 @@ import { readFile } from "node:fs/promises";
 import { mentions } from "./attribute-rules.ts";
 import { compiledOutCounts, globsOrRenames, itemHeads, matchedInOrder, useTreePaths } from "./expand-rules.ts";
 import { closingBracket } from "./rust-text-rules.ts";
-import { attributes, maskRust, wordEndingAt } from "./rusttext.ts";
+import { attributes, bracketsAfter, closesGeneric, headEnd, implParts, maskRust, wordEndingAt } from "./rusttext.ts";
 import { rustName, type RustName } from "./vir.ts";
 import { printedPath } from "../../workflows/lib/printed-path.ts";
 
@@ -231,27 +231,6 @@ export function withoutGenerics(text: string): string {
     else if (depth === 0) out += char;
   }
   return out;
-}
-
-/** How many `{`, `[` and `(` are open after `char`, when `open` were before it. */
-const bracketsAfter = (open: number, char: string) => "{[(".includes(char) ? open + 1 : "}])".includes(char) ? Math.max(0, open - 1) : open;
-
-/** Whether the character at `at` of `text` is a `>` that closes a `<`, not the end of a `->` or `=>`. */
-const closesGeneric = (text: string, at: number) => text[at] === ">" && text[at - 1] !== "-" && text[at - 1] !== "=";
-
-/** Where the impl head read from offset `at` of masked Rust `code` ends: at its body's `{` or its `;`, never at a brace a const argument or an array length holds. */
-function headEnd(code: string, at: number): number {
-  let depth = 0;
-  let brackets = 0;
-  for (; at < code.length; at++) {
-    const char = code[at]!;
-    if (depth === 0 && brackets === 0 && (char === "{" || char === ";")) return at;
-    brackets = bracketsAfter(brackets, char);
-    if (brackets > 0) continue;
-    if (char === "<") depth++;
-    else if (closesGeneric(code, at)) depth = Math.max(0, depth - 1);
-  }
-  return at;
 }
 
 /** Verus prints the crate once for each pass; the last is the one with the ghost code erased, the code the build compiles. */
@@ -641,39 +620,11 @@ export function implSelfWritten(head: string): string | undefined {
   return implParts(head)?.self.replace(/\s+/g, "");
 }
 
-/** The trait and the type an impl's head names, each as written, its `where` clause left out, or none for an inherent impl. */
-function implParts(head: string): { trait: string; self: string } | undefined {
-  const start = /^(?:(?:default|unsafe)\s+)*impl\s*/.exec(head)?.[0].length;
-  if (start === undefined) return undefined;
-  // The impl's own parameters, then the trait up to the first ` for ` in no bracket, then the type up to its ` where `.
-  const generic = head[start] === "<";
-  let trait = generic ? -1 : start;
-  let self = -1;
-  let depth = 0;
-  let brackets = 0;
-  for (let at = start; at < head.length; at++) {
-    const char = head[at]!;
-    brackets = bracketsAfter(brackets, char);
-    if (brackets > 0) continue;
-    if (char === "<") depth++;
-    else if (closesGeneric(head, at)) {
-      depth = Math.max(0, depth - 1);
-      if (depth === 0 && trait < 0) trait = at + 1;
-    } else if (depth === 0 && trait >= 0) {
-      if (self < 0 && head.startsWith(" for ", at)) {
-        self = at + 5;
-        at += 4;
-      } else if (self >= 0 && head.startsWith(" where ", at)) return { trait: head.slice(trait, self - 5), self: head.slice(self, at) };
-    }
-  }
-  return self < 0 ? undefined : { trait: head.slice(trait, self - 5), self: head.slice(self) };
-}
-
 /**
  * Whether an impl's head can be read: it names a trait and a type (implParts), or it is an inherent impl's, which holds
  * no ` for `. One that can't must stop its reader, since it may be a trait's impl.
  */
-export const headReads = (head: string): boolean => implParts(head) !== undefined || !head.includes(" for ");
+export const headReads = (head: string): boolean => implParts(head) !== undefined || !/(?<![A-Za-z0-9_'])for(?![A-Za-z0-9_])(?!\s*<)/.test(head);
 
 /** The trait an impl's head names, as written (its last path segment, a negative impl's `!` left out), and the type it is for, or none for an inherent impl. */
 export function implTrait(head: string): { unsafe: boolean; trait: string; self: string } | undefined {

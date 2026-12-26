@@ -45,7 +45,7 @@ import { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttribu
 import { closingBracket, lineOf } from "./rust-text-rules.ts";
 import { closingCount, driftOf, isErrorLine, runCut } from "./account-run-rules.ts";
 import { chainOf, folderVerdict, isMine } from "./account-folder-rules.ts";
-import { attributes, maskRust, wordEndingAt } from "./rusttext.ts";
+import { attributes, headEnd, maskRust, wordEndingAt } from "./rusttext.ts";
 import { readPrinterStops, readVerusDocuments, readVerusRun, type VerusDocument, type VerusRun } from "../../readers/verus-run.ts";
 import { crateOf, isVstdPath } from "./trust-list-rules.ts";
 import { implNeedsLine } from "./trust-list-rules.ts";
@@ -1694,8 +1694,7 @@ async function compiledImpls(crate: string, packageName: string, crateName: stri
         if (word !== "unsafe" && word !== "default") break;
         at = back + 1 - word.length;
       }
-      let open = impl.at;
-      while (open < code.length && code[open] !== "{" && code[open] !== ";") open++;
+      const open = headEnd(code, impl.at);
       const stop = code[open] === "{" ? closingBracket(code, open) : open + 1;
       sites.push({ kind: "site", source, at, stop, insert: at, line: lines.lineOf(at), end: lines.lineOf(stop), inMacro: inMacro(at) });
     }
@@ -1783,13 +1782,8 @@ async function compiledImpls(crate: string, packageName: string, crateName: stri
       let start = found;
       while (start > 0 && !";{}".includes(mask.code[start - 1]!)) start--;
       let end = found + /^(?:struct|enum|union)\s+(?:r#)?[A-Za-z_][A-Za-z0-9_]*/.exec(mask.code.slice(found))![0].length;
-      for (let depth = 0; end < mask.code.length; end++) {
-        const char = mask.code[end]!;
-        if (char === "(" || char === "[") depth++;
-        else if (char === ")" || char === "]") depth--;
-        else if (depth === 0 && char === "{") { end = closingBracket(mask.code, end); break; }
-        else if (depth === 0 && char === ";") { end++; break; }
-      }
+      end = headEnd(mask.code, end);
+      end = mask.code[end] === "{" ? closingBracket(mask.code, end) : Math.min(end + 1, mask.code.length);
       const definition = text.slice(start, end);
       if (!derivedOf.has(start)) derivedOf.set(start, { definition, derives, name, site: sites[owner.index]!, impls: [] });
       derivedOf.get(start)!.impls.push({ impl: compiled, text: text.slice(impl.at, impl.end), at: impl.at });
@@ -3232,15 +3226,19 @@ function compilersItemsOf(items: readonly TrustItem[], implNames: ReadonlyMap<Vi
   });
 }
 
+/** What tells the drop of one type from another's that a log reports: its path, which a binary may share with its library, and where the type is written. */
+const dropKey = (item: TrustItem) => `${item.path}\0${item.file}\0${item.line}`;
+
 /**
  * The impls of `unverified`, those one target's build compiles and Verus doesn't verify, that a trust list must name on a
  * line of their own, each at the place `placeOf` gives. `compiled` holds every impl of that build and `items` what the
  * target's log reports. An impl goes without its line only when the log's own item can be no other's: it is the one impl
  * written on its source line, and rustc places an impl the log reports there, written by hand rather than by a macro.
- * A type has one Drop impl at most and the log reports each such type's drop, so when it reports as many as the build
- * compiles unverified, it reports them all.
+ * An impl with no function is in no log. A type has one Drop impl at most, in its own crate, so when the log reports as
+ * many drops as the build compiles unverified Drop impls, it reports them all: `libraryDrops` are the drops a binary's
+ * log holds of the library it uses, which that build doesn't compile.
  */
-function implsToList(unverified: readonly CompiledImpl[], compiled: readonly CompiledImpl[], items: readonly TrustItem[], crate: string, root: string, target: string, placeOf: (source: Source, line: number) => { file: string; line: number }): UnverifiedImpl[] {
+function implsToList(unverified: readonly CompiledImpl[], compiled: readonly CompiledImpl[], items: readonly TrustItem[], libraryDrops: ReadonlySet<string>, crate: string, root: string, target: string, placeOf: (source: Source, line: number) => { file: string; line: number }): UnverifiedImpl[] {
   const placeKey = (path: string, line: number) => `${path}\0${line}`;
   const reported = new Map<string, VirPathText[]>();
   for (const item of items) {
@@ -3253,10 +3251,10 @@ function implsToList(unverified: readonly CompiledImpl[], compiled: readonly Com
   }
   const written = compiled.flatMap(({ site }) => site === undefined ? [] : [placeKey(site.source.path, site.line)]);
   const isDrop = (impl: CompiledImpl) => impl.traits.includes(rustName("Drop"));
-  const dropsReported = new Set(items.filter(item => item.id === "drop" && !item.ignored).map(item => item.path)).size === unverified.filter(isDrop).length;
+  const dropsReported = new Set(items.filter(item => item.id === "drop" && !item.ignored).map(dropKey).filter(key => !libraryDrops.has(key))).size === unverified.filter(isDrop).length;
   return unverified.flatMap((impl, index) => {
     if (dropsReported && isDrop(impl)) return [];
-    const key = impl.site === undefined || impl.site.inMacro ? undefined : placeKey(impl.site.source.path, impl.site.line);
+    const key = impl.site === undefined || impl.site.inMacro || impl.methods === 0 ? undefined : placeKey(impl.site.source.path, impl.site.line);
     const reportedThere = key === undefined ? [] : reported.get(key) ?? [];
     const writtenThere = written.filter(place => place === key);
     if (!implNeedsLine(impl.unsafe, reportedThere.length, writtenThere.length)) return [];
@@ -3271,11 +3269,12 @@ function implsToList(unverified: readonly CompiledImpl[], compiled: readonly Com
  * (app::Handle)`, so a list line approves no other. A `#` would open a comment in the list, so it is written `\u{23}`.
  */
 function listedName(text: string, trait: string, self: RustName, plain: boolean): string {
-  if (plain) return `${trait} for ${self}`.replace(/(?<![A-Za-z0-9_])r#/g, "");
+  const unrawed = (name: string) => name.replace(/(?<![\p{XID_Continue}])r#(?=[\p{XID_Start}_])/gu, "");
+  if (plain) return unrawed(`${trait} for ${self}`);
   let head = text;
   for (const comment of maskRust(text).comments.reverse()) head = `${head.slice(0, comment.start)} ${head.slice(comment.end)}`;
-  const words = head.replace(/^\s*(?:(?:default|unsafe)\s+)*impl(?![\p{XID_Continue}])/u, "").replace(/(?<![A-Za-z0-9_])r#(?=[\p{XID_Start}_])/gu, "").replaceAll("#", "\\u{23}");
-  return `${words.trim().replace(/\s+/g, " ")} (${self})`;
+  const words = unrawed(head.replace(/^\s*(?:(?:default|unsafe)\s+)*impl(?![\p{XID_Continue}])/u, "")).replaceAll("#", "\\u{23}");
+  return `${words.trim().replace(/\s+/g, " ")} (${unrawed(self)})`;
 }
 
 /** The crate types Cargo links into a package's other targets (its `is_linkable`), so their runs build the library too. */
@@ -3387,6 +3386,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
     const buildOnlyCode = listedBuildOnlyModules(packageSources);
     // The library first: a binary's log also holds the items of the library it uses, which aren't the binary's own.
     const libraryItems = new Set<string>();
+    const libraryDrops = new Set<string>();
     const isLibrary = (target: { kind: string[] }) => target.kind.some(kind => kind !== "bin" && builtKinds.includes(kind));
     for (const target of [...entry.targets ?? []].sort((a, b) => Number(isLibrary(b)) - Number(isLibrary(a)))) {
       const flags = target.kind.some(kind => kind !== "bin" && builtKinds.includes(kind)) ? ["--lib"] : target.kind.includes("bin") ? ["--bin", target.name] : undefined;
@@ -3415,7 +3415,10 @@ export async function trustAccount(opened: string, expectFile: string | undefine
       if (account.exit !== 0 || (account.errors ?? 0) > 0) problems.push(`NOT VERIFIED ${entry.name} ${flags.join(" ")}: cargo verus verify exits ${account.exit ?? "with no code"}${account.errors === undefined ? "" : ` with ${account.errors} verification error(s)`}${account.items === undefined ? "" : ", so its log accounts for code Verus didn't verify"}: ${printedTail(lastChars(account.output.trim(), 600))}`);
       if (account.items === undefined) complete = false;
       else own.push(...account.items);
-      if (flags[0] === "--lib") for (const item of account.verified ?? []) libraryItems.add(item);
+      if (flags[0] === "--lib") {
+        for (const item of account.verified ?? []) libraryItems.add(item);
+        for (const item of account.items ?? []) if (item.id === "drop") libraryDrops.add(dropKey(item));
+      }
       // A binary whose own crate Verus's log, read whole, shows nothing of (no function, no type, beside its library's)
       // holds no code any proof is about: it is unverified glue, trusted as a whole, and its expansions aren't compared. A
       // library never is: other crates' proofs may rest on it. Each linking attribute in what it builds still needs a
@@ -3542,7 +3545,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
         }
         if (generated.length) lines.push(`--- ${generated.length} impl(s) rustc's built-in derives write, trusted as part of the compiler, so they need no TRUSTED comment`, ...generated);
         for (const item of compilersItemsOf(account.items ?? [], account.implNames, credited, dir, root)) compilersItems.add(item);
-        listedImpls.push(...implsToList(unverified, compiled.impls, account.items ?? [], dir, root, label, (source, line) => ({ file: pathFrom(crate, source.path), line })));
+        listedImpls.push(...implsToList(unverified, compiled.impls, account.items ?? [], flags[0] === "--lib" ? new Set() : libraryDrops, dir, root, label, (source, line) => ({ file: pathFrom(crate, source.path), line })));
         // Every impl Verus's log lists as one it doesn't check of a trait it knows is among those read here: the build
         // compiles at least as many impls of that trait that Verus doesn't verify.
         const listed = new Map<RustName, Set<VirPathText>>();
@@ -3621,7 +3624,9 @@ export async function trustAccount(opened: string, expectFile: string | undefine
     else {
       // Each difference from the list is a refusal: the account matches the list only where the ledger holds, every
       // target's run verified whole too.
-      const compared = compareTrust(all.filter(item => !compilersItems.has(item)), expected, expectFile, listedImpls);
+      // A binary's log reports its library's items again: the same item at the same place is one to list.
+      const places = new Map(all.filter(item => !compilersItems.has(item)).map(item => [`${item.id}\0${item.path}\0${item.file}\0${item.line}`, item]));
+      const compared = compareTrust([...places.values()], expected, expectFile, listedImpls);
       lines.push(compared.header, ...compared.differences.map(difference => ledger.refusal(difference)));
     }
     const verdict = ledger.verdict(expectFile);

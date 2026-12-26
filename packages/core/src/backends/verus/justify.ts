@@ -13,7 +13,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 
 import { attributePathOf, buildOnlyRefusal, firstLinkingName, lastSegmentOf, linkingOf, mentions, namesOf, plainAttribute, readBuildOnly, takenOnTrust } from "./attribute-rules.ts";
 import { closingBracket, lineOf, verusBlocks } from "./rust-text-rules.ts";
-import { attributes, maskRust, wordEndingAt, type RustComment } from "./rusttext.ts";
+import { attributes, headEnd, implParts, maskRust, wordEndingAt, type RustComment } from "./rusttext.ts";
 import type { TrustItem } from "./trust.ts";
 import { friendlyName, type VirPathText } from "./vir.ts";
 import { printedPath } from "../../workflows/lib/printed-path.ts";
@@ -151,25 +151,12 @@ export function traitImpls(source: Source): { at: number; line: number; trait: s
     while (back >= 0 && /\s/.test(code[back]!)) back--;
     const word = wordEndingAt(code, back);
     if (!(back < 0 || ";{}]".includes(code[back]!) || word === "unsafe" || word === "default")) continue;
-    let at = match.index! + 4;
-    while (/\s/.test(source.code[at] ?? "")) at++;
-    if (source.code[at] === "<") {
-      let depth = 0;
-      for (; at < source.code.length; at++) {
-        if (source.code[at] === "<") depth++;
-        else if (source.code[at] === ">" && --depth === 0) { at++; break; }
-      }
-    }
-    let end = at;
-    while (end < code.length && code[end] !== "{" && code[end] !== ";") end++;
-    const header = code.slice(at, end);
-    const split = /^(.*?)\bfor\b(.*)$/s.exec(header);
-    if (!split) continue;
+    const parts = implParts(code.slice(match.index!, headEnd(code, match.index! + 4)));
+    if (parts === undefined) continue;
     const line = lines(match.index!);
     const external = regions.some(region => region.start <= match.index! && match.index! < region.end);
-    const written = lastSegmentOf(split[1]!.replace(/^\s*!/, ""));
-    const where = /\bwhere\b/.exec(split[2]!);
-    found.push({ at: match.index!, line, trait: aliases.get(written) ?? written, self: (where === null ? split[2]! : split[2]!.slice(0, where.index)).trim(), outside: !inVerus(source, match.index!) || external });
+    const written = lastSegmentOf(parts.trait.replace(/^\s*!/, ""));
+    found.push({ at: match.index!, line, trait: aliases.get(written) ?? written, self: parts.self.trim(), outside: !inVerus(source, match.index!) || external });
   }
   return found;
 }

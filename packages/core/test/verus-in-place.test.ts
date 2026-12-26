@@ -324,6 +324,8 @@ test("every impl of a build's expansion is found wherever it is written, a funct
         ["unsafe impl<X: Q<{ 2 > 1 }>> Send for W<X> where X: Q<{ 3 < 4 }>", "Send", "W", "Send"],
         ["unsafe impl Tag for [u8; { 1 + 2 }]", "Tag", "[u8; { 1 + 2 }]", "Tag"],
         ["unsafe impl<F: Fn(u8) -> [u8; 2]> Tag<F> for Box<dyn Fn(u8) -> u8>", "Tag", "Box", "Tag<F>"],
+        ["unsafe impl Tag for for<'a> fn(&'a u8)", "Tag", "for fn(&'a u8)", "Tag"],
+        ["unsafe impl Tag for <A as B>::C where A: B", "Tag", "::C", "Tag"],
     ] as const;
     for (const [head, trait, self, written] of heads) {
         const [impl] = implsIn(`${head} { fn f() {} }\nfn after() {}`);
@@ -1831,6 +1833,18 @@ test("real Verus: compared with a trust list, the account still holds each SPOT 
         ["unsafe_impl <const N : usize> Fits<{ N }> for Buf<N> (base_probe::Buf)", "unsafe_impl <X: Send> Send for Cell<X> where X: Copy (base_probe::Cell)", "unsafe_impl Send for Ch<'\\u{23}'> (base_probe::Ch)"]);
     const inline = await trustAccount(dir, undefined, spawnCommand, verusRelease);
     assert.match(inline.lines.join("\n"), /^MISSING {4}unsafe impl Fits<\{N\}> for Buf<N>, an axiom whatever its trait /m, "without a list too");
+    // A raw name is listed by its plain one, so a line copied from the account matches.
+    await listsExactly(`${proven}pub struct r#fn(*const u8);\nunsafe impl Send for r#fn {}\npub mod r#try { pub struct H<X>(*const X); }\nunsafe impl<X> Send for r#try::H<X> {}\n`,
+        ["unsafe_impl Send for fn (base_probe::fn)", "unsafe_impl <X> Send for try::H<X> (base_probe::try::H)"]);
+    // A binary's Drop impl is its own, though the crates share a name and its log holds the library's drop too.
+    await writeFile(join(dir, "src", "main.rs"), "use vstd::prelude::*;\nverus! { pub fn two(_t: &base_probe::Kept) -> (r: u64) ensures r == 2 { 2 } }\npub struct Out { pub x: u64 }\nimpl Drop for Out { fn drop(&mut self) {} }\nfn main() {}\n");
+    await listsExactly(`${proven}impl Drop for Kept { fn drop(&mut self) {} }\n`, ["drop base_probe::Kept", "trait_impl Drop for base_probe::Out"]);
+    await rm(join(dir, "src", "main.rs"));
+    // Without a list, an impl Verus verifies needs nothing though its head holds braces, nor does a derive on such a type.
+    const braced = `${proven}verus! {\npub trait Lim<const N: usize> { fn lim(&self) -> (r: usize) ensures r <= N; }\npub struct Held<const N: usize> { pub x: u64 }\nimpl<const N: usize> Lim<{ N }> for Held<N> { fn lim(&self) -> (r: usize) { 0 } }\nimpl Lim<{ 3 }> for Kept { fn lim(&self) -> (r: usize) { 3 } }\n}\npub trait Q<const B: bool> {}\n#[derive(Clone, PartialEq)]\npub struct C<X: Q<{ 2 > 1 }>> { pub x: X }\npub unsafe trait Fits<const N: usize> {}\nfn hidden() {\n    // TRUSTED: the probe reads nothing of it.\n    unsafe impl Fits<{ 1 + 2 }> for Kept {}\n}\n`;
+    await writeFile(join(dir, "src", "lib.rs"), braced);
+    const verified = await trustAccount(dir, undefined, spawnCommand, verusRelease);
+    assert.equal(verified.lines.at(-1), justifiedLine, verified.lines.join("\n"));
     // A trait renamed to a raw or a non-ASCII name is the trait it renames.
     await listsExactly(`${tagged}use Tag as r#type;\nuse Tag as Étiquette;\nimpl r#type<u8> for Kept {}\nimpl Étiquette<u16> for Kept {}\n`,
         ["trait_impl type<u8> for Kept (base_probe::Kept)", "trait_impl Étiquette<u16> for Kept (base_probe::Kept)"]);

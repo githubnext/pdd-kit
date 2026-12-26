@@ -30542,7 +30542,62 @@ function attributes(code) {
 function wordEndingAt(code, end) {
     return end < 0 ? "" : wordBefore(code, Math.min(end + 1, code.length));
 }
-return { maskRust, attributes, wordEndingAt };
+/** How many `{`, `[` and `(` are open after `char`, when `open` were before it. */
+const bracketsAfter = (open, char) => "{[(".includes(char) ? open + 1 : "}])".includes(char) ? Math.max(0, open - 1) : open;
+/** Whether the character at `at` of `text` is a `>` that closes a `<`, not the end of a `->` or `=>`. */
+const closesGeneric = (text, at) => text[at] === ">" && text[at - 1] !== "-" && text[at - 1] !== "=";
+/** Where the head of an impl, a struct, an enum or a union read from offset `at` of masked Rust `code` ends: at its body's `{` or its `;`, never at a brace a const argument or an array length holds. */
+function headEnd(code, at) {
+    let depth = 0;
+    let brackets = 0;
+    for (; at < code.length; at++) {
+        const char = code[at];
+        if (depth === 0 && brackets === 0 && (char === "{" || char === ";"))
+            return at;
+        brackets = bracketsAfter(brackets, char);
+        if (brackets > 0)
+            continue;
+        if (char === "<")
+            depth++;
+        else if (closesGeneric(code, at))
+            depth = Math.max(0, depth - 1);
+    }
+    return at;
+}
+/** Whether the word `word` stands at offset `at` of masked Rust `code`. */
+const wordAt = (code, at, word) => code.startsWith(word, at) && !/[A-Za-z0-9_']/.test(code[at - 1] ?? "") && !/[A-Za-z0-9_]/.test(code[at + word.length] ?? "");
+/** The trait and the type an impl's head names, each as written, its `where` clause left out, or none for an inherent impl. The head is masked Rust, from its `impl` or what opens it. */
+function implParts(head) {
+    const start = /^(?:(?:default|unsafe)\s+)*impl(?![A-Za-z0-9_])\s*/.exec(head)?.[0].length;
+    if (start === undefined)
+        return undefined;
+    // The impl's own parameters, then the trait up to the first `for` in no bracket that opens no `for<'a>`, then the type.
+    let trait = head[start] === "<" ? undefined : start;
+    let split;
+    let depth = 0;
+    let brackets = 0;
+    for (let at = start; at < head.length; at++) {
+        const char = head[at];
+        brackets = bracketsAfter(brackets, char);
+        if (brackets > 0)
+            continue;
+        if (char === "<")
+            depth++;
+        else if (closesGeneric(head, at)) {
+            depth = Math.max(0, depth - 1);
+            if (depth === 0)
+                trait ??= at + 1;
+        }
+        else if (depth === 0 && trait !== undefined) {
+            if (split === undefined && wordAt(head, at, "for") && !/^for\s*<\s*['>]/.test(head.slice(at, at + 64)))
+                split = { at, trait };
+            else if (split !== undefined && wordAt(head, at, "where"))
+                return { trait: head.slice(split.trait, split.at), self: head.slice(split.at + 3, at) };
+        }
+    }
+    return split === undefined ? undefined : { trait: head.slice(split.trait, split.at), self: head.slice(split.at + 3) };
+}
+return { maskRust, attributes, wordEndingAt, bracketsAfter, closesGeneric, headEnd, implParts };
 })();
 
 // derive-rules.ts
@@ -34998,7 +35053,7 @@ const { readFile } = node_fs_promises;
 const { basename, dirname, isAbsolute, join, relative, resolve, sep } = node_path;
 const { attributePathOf, buildOnlyRefusal, firstLinkingName, lastSegmentOf, linkingOf, mentions, namesOf, plainAttribute, readBuildOnly, takenOnTrust } = module_backends_verus_attribute_rules;
 const { closingBracket, lineOf, verusBlocks } = module_backends_verus_rust_text_rules;
-const { attributes, maskRust, wordEndingAt } = module_backends_verus_rusttext;
+const { attributes, headEnd, implParts, maskRust, wordEndingAt } = module_backends_verus_rusttext;
 const { friendlyName } = module_backends_verus_vir;
 const { printedPath } = module_workflows_lib_printed_path;
 /**
@@ -35138,32 +35193,13 @@ function traitImpls(source) {
         const word = wordEndingAt(code, back);
         if (!(back < 0 || ";{}]".includes(code[back]) || word === "unsafe" || word === "default"))
             continue;
-        let at = match.index + 4;
-        while (/\s/.test(source.code[at] ?? ""))
-            at++;
-        if (source.code[at] === "<") {
-            let depth = 0;
-            for (; at < source.code.length; at++) {
-                if (source.code[at] === "<")
-                    depth++;
-                else if (source.code[at] === ">" && --depth === 0) {
-                    at++;
-                    break;
-                }
-            }
-        }
-        let end = at;
-        while (end < code.length && code[end] !== "{" && code[end] !== ";")
-            end++;
-        const header = code.slice(at, end);
-        const split = /^(.*?)\bfor\b(.*)$/s.exec(header);
-        if (!split)
+        const parts = implParts(code.slice(match.index, headEnd(code, match.index + 4)));
+        if (parts === undefined)
             continue;
         const line = lines(match.index);
         const external = regions.some(region => region.start <= match.index && match.index < region.end);
-        const written = lastSegmentOf(split[1].replace(/^\s*!/, ""));
-        const where = /\bwhere\b/.exec(split[2]);
-        found.push({ at: match.index, line, trait: aliases.get(written) ?? written, self: (where === null ? split[2] : split[2].slice(0, where.index)).trim(), outside: !inVerus(source, match.index) || external });
+        const written = lastSegmentOf(parts.trait.replace(/^\s*!/, ""));
+        found.push({ at: match.index, line, trait: aliases.get(written) ?? written, self: parts.self.trim(), outside: !inVerus(source, match.index) || external });
     }
     return found;
 }
@@ -36497,7 +36533,7 @@ const { readFile } = node_fs_promises;
 const { mentions } = module_backends_verus_attribute_rules;
 const { compiledOutCounts, globsOrRenames, itemHeads, matchedInOrder, useTreePaths } = module_backends_verus_expand_rules;
 const { closingBracket } = module_backends_verus_rust_text_rules;
-const { attributes, maskRust, wordEndingAt } = module_backends_verus_rusttext;
+const { attributes, bracketsAfter, closesGeneric, headEnd, implParts, maskRust, wordEndingAt } = module_backends_verus_rusttext;
 const { rustName } = module_backends_verus_vir;
 const { printedPath } = module_workflows_lib_printed_path;
 /**
@@ -36732,28 +36768,6 @@ function withoutGenerics(text) {
             out += char;
     }
     return out;
-}
-/** How many `{`, `[` and `(` are open after `char`, when `open` were before it. */
-const bracketsAfter = (open, char) => "{[(".includes(char) ? open + 1 : "}])".includes(char) ? Math.max(0, open - 1) : open;
-/** Whether the character at `at` of `text` is a `>` that closes a `<`, not the end of a `->` or `=>`. */
-const closesGeneric = (text, at) => text[at] === ">" && text[at - 1] !== "-" && text[at - 1] !== "=";
-/** Where the impl head read from offset `at` of masked Rust `code` ends: at its body's `{` or its `;`, never at a brace a const argument or an array length holds. */
-function headEnd(code, at) {
-    let depth = 0;
-    let brackets = 0;
-    for (; at < code.length; at++) {
-        const char = code[at];
-        if (depth === 0 && brackets === 0 && (char === "{" || char === ";"))
-            return at;
-        brackets = bracketsAfter(brackets, char);
-        if (brackets > 0)
-            continue;
-        if (char === "<")
-            depth++;
-        else if (closesGeneric(code, at))
-            depth = Math.max(0, depth - 1);
-    }
-    return at;
 }
 /** Verus prints the crate once for each pass; the last is the one with the ghost code erased, the code the build compiles. */
 function erasedPass(output) {
@@ -37152,45 +37166,11 @@ function implTraitWritten(head) {
 function implSelfWritten(head) {
     return implParts(head)?.self.replace(/\s+/g, "");
 }
-/** The trait and the type an impl's head names, each as written, its `where` clause left out, or none for an inherent impl. */
-function implParts(head) {
-    const start = /^(?:(?:default|unsafe)\s+)*impl\s*/.exec(head)?.[0].length;
-    if (start === undefined)
-        return undefined;
-    // The impl's own parameters, then the trait up to the first ` for ` in no bracket, then the type up to its ` where `.
-    const generic = head[start] === "<";
-    let trait = generic ? -1 : start;
-    let self = -1;
-    let depth = 0;
-    let brackets = 0;
-    for (let at = start; at < head.length; at++) {
-        const char = head[at];
-        brackets = bracketsAfter(brackets, char);
-        if (brackets > 0)
-            continue;
-        if (char === "<")
-            depth++;
-        else if (closesGeneric(head, at)) {
-            depth = Math.max(0, depth - 1);
-            if (depth === 0 && trait < 0)
-                trait = at + 1;
-        }
-        else if (depth === 0 && trait >= 0) {
-            if (self < 0 && head.startsWith(" for ", at)) {
-                self = at + 5;
-                at += 4;
-            }
-            else if (self >= 0 && head.startsWith(" where ", at))
-                return { trait: head.slice(trait, self - 5), self: head.slice(self, at) };
-        }
-    }
-    return self < 0 ? undefined : { trait: head.slice(trait, self - 5), self: head.slice(self) };
-}
 /**
  * Whether an impl's head can be read: it names a trait and a type (implParts), or it is an inherent impl's, which holds
  * no ` for `. One that can't must stop its reader, since it may be a trait's impl.
  */
-const headReads = (head) => implParts(head) !== undefined || !head.includes(" for ");
+const headReads = (head) => implParts(head) !== undefined || !/(?<![A-Za-z0-9_'])for(?![A-Za-z0-9_])(?!\s*<)/.test(head);
 /** The trait an impl's head names, as written (its last path segment, a negative impl's `!` left out), and the type it is for, or none for an inherent impl. */
 function implTrait(head) {
     const parts = implParts(head);
@@ -38752,7 +38732,7 @@ const { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttribut
 const { closingBracket, lineOf } = module_backends_verus_rust_text_rules;
 const { closingCount, driftOf, isErrorLine, runCut } = module_backends_verus_account_run_rules;
 const { chainOf, folderVerdict, isMine } = module_backends_verus_account_folder_rules;
-const { attributes, maskRust, wordEndingAt } = module_backends_verus_rusttext;
+const { attributes, headEnd, maskRust, wordEndingAt } = module_backends_verus_rusttext;
 const { readPrinterStops, readVerusDocuments, readVerusRun } = module_readers_verus_run;
 const { crateOf, isVstdPath } = module_backends_verus_trust_list_rules;
 const { implNeedsLine } = module_backends_verus_trust_list_rules;
@@ -40410,9 +40390,7 @@ async function compiledImpls(crate, packageName, crateName, flags, edition, run,
                     break;
                 at = back + 1 - word.length;
             }
-            let open = impl.at;
-            while (open < code.length && code[open] !== "{" && code[open] !== ";")
-                open++;
+            const open = headEnd(code, impl.at);
             const stop = code[open] === "{" ? closingBracket(code, open) : open + 1;
             sites.push({ kind: "site", source, at, stop, insert: at, line: lines.lineOf(at), end: lines.lineOf(stop), inMacro: inMacro(at) });
         }
@@ -40513,21 +40491,8 @@ async function compiledImpls(crate, packageName, crateName, flags, edition, run,
             while (start > 0 && !";{}".includes(mask.code[start - 1]))
                 start--;
             let end = found + /^(?:struct|enum|union)\s+(?:r#)?[A-Za-z_][A-Za-z0-9_]*/.exec(mask.code.slice(found))[0].length;
-            for (let depth = 0; end < mask.code.length; end++) {
-                const char = mask.code[end];
-                if (char === "(" || char === "[")
-                    depth++;
-                else if (char === ")" || char === "]")
-                    depth--;
-                else if (depth === 0 && char === "{") {
-                    end = closingBracket(mask.code, end);
-                    break;
-                }
-                else if (depth === 0 && char === ";") {
-                    end++;
-                    break;
-                }
-            }
+            end = headEnd(mask.code, end);
+            end = mask.code[end] === "{" ? closingBracket(mask.code, end) : Math.min(end + 1, mask.code.length);
             const definition = text.slice(start, end);
             if (!derivedOf.has(start))
                 derivedOf.set(start, { definition, derives, name, site: sites[owner.index], impls: [] });
@@ -42046,15 +42011,18 @@ function compilersItemsOf(items, implNames, compilers, crate, root) {
         return implsOf.get(key) === 1 && name.trait === friendlyName(item.trait) && path !== undefined && credited.has(`${key}\0${path}\0${name.line}`);
     });
 }
+/** What tells the drop of one type from another's that a log reports: its path, which a binary may share with its library, and where the type is written. */
+const dropKey = (item) => `${item.path}\0${item.file}\0${item.line}`;
 /**
  * The impls of `unverified`, those one target's build compiles and Verus doesn't verify, that a trust list must name on a
  * line of their own, each at the place `placeOf` gives. `compiled` holds every impl of that build and `items` what the
  * target's log reports. An impl goes without its line only when the log's own item can be no other's: it is the one impl
  * written on its source line, and rustc places an impl the log reports there, written by hand rather than by a macro.
- * A type has one Drop impl at most and the log reports each such type's drop, so when it reports as many as the build
- * compiles unverified, it reports them all.
+ * An impl with no function is in no log. A type has one Drop impl at most, in its own crate, so when the log reports as
+ * many drops as the build compiles unverified Drop impls, it reports them all: `libraryDrops` are the drops a binary's
+ * log holds of the library it uses, which that build doesn't compile.
  */
-function implsToList(unverified, compiled, items, crate, root, target, placeOf) {
+function implsToList(unverified, compiled, items, libraryDrops, crate, root, target, placeOf) {
     const placeKey = (path, line) => `${path}\0${line}`;
     const reported = new Map();
     for (const item of items) {
@@ -42070,11 +42038,11 @@ function implsToList(unverified, compiled, items, crate, root, target, placeOf) 
     }
     const written = compiled.flatMap(({ site }) => site === undefined ? [] : [placeKey(site.source.path, site.line)]);
     const isDrop = (impl) => impl.traits.includes(rustName("Drop"));
-    const dropsReported = new Set(items.filter(item => item.id === "drop" && !item.ignored).map(item => item.path)).size === unverified.filter(isDrop).length;
+    const dropsReported = new Set(items.filter(item => item.id === "drop" && !item.ignored).map(dropKey).filter(key => !libraryDrops.has(key))).size === unverified.filter(isDrop).length;
     return unverified.flatMap((impl, index) => {
         if (dropsReported && isDrop(impl))
             return [];
-        const key = impl.site === undefined || impl.site.inMacro ? undefined : placeKey(impl.site.source.path, impl.site.line);
+        const key = impl.site === undefined || impl.site.inMacro || impl.methods === 0 ? undefined : placeKey(impl.site.source.path, impl.site.line);
         const reportedThere = key === undefined ? [] : reported.get(key) ?? [];
         const writtenThere = written.filter(place => place === key);
         if (!implNeedsLine(impl.unsafe, reportedThere.length, writtenThere.length))
@@ -42089,13 +42057,14 @@ function implsToList(unverified, compiled, items, crate, root, target, placeOf) 
  * (app::Handle)`, so a list line approves no other. A `#` would open a comment in the list, so it is written `\u{23}`.
  */
 function listedName(text, trait, self, plain) {
+    const unrawed = (name) => name.replace(/(?<![\p{XID_Continue}])r#(?=[\p{XID_Start}_])/gu, "");
     if (plain)
-        return `${trait} for ${self}`.replace(/(?<![A-Za-z0-9_])r#/g, "");
+        return unrawed(`${trait} for ${self}`);
     let head = text;
     for (const comment of maskRust(text).comments.reverse())
         head = `${head.slice(0, comment.start)} ${head.slice(comment.end)}`;
-    const words = head.replace(/^\s*(?:(?:default|unsafe)\s+)*impl(?![\p{XID_Continue}])/u, "").replace(/(?<![A-Za-z0-9_])r#(?=[\p{XID_Start}_])/gu, "").replaceAll("#", "\\u{23}");
-    return `${words.trim().replace(/\s+/g, " ")} (${self})`;
+    const words = unrawed(head.replace(/^\s*(?:(?:default|unsafe)\s+)*impl(?![\p{XID_Continue}])/u, "")).replaceAll("#", "\\u{23}");
+    return `${words.trim().replace(/\s+/g, " ")} (${unrawed(self)})`;
 }
 /** The crate types Cargo links into a package's other targets (its `is_linkable`), so their runs build the library too. */
 const linkedKinds = ["lib", "rlib", "dylib", "proc-macro"];
@@ -42202,6 +42171,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
         const buildOnlyCode = listedBuildOnlyModules(packageSources);
         // The library first: a binary's log also holds the items of the library it uses, which aren't the binary's own.
         const libraryItems = new Set();
+        const libraryDrops = new Set();
         const isLibrary = (target) => target.kind.some(kind => kind !== "bin" && builtKinds.includes(kind));
         for (const target of [...entry.targets ?? []].sort((a, b) => Number(isLibrary(b)) - Number(isLibrary(a)))) {
             const flags = target.kind.some(kind => kind !== "bin" && builtKinds.includes(kind)) ? ["--lib"] : target.kind.includes("bin") ? ["--bin", target.name] : undefined;
@@ -42240,9 +42210,13 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                 complete = false;
             else
                 own.push(...account.items);
-            if (flags[0] === "--lib")
+            if (flags[0] === "--lib") {
                 for (const item of account.verified ?? [])
                     libraryItems.add(item);
+                for (const item of account.items ?? [])
+                    if (item.id === "drop")
+                        libraryDrops.add(dropKey(item));
+            }
             // A binary whose own crate Verus's log, read whole, shows nothing of (no function, no type, beside its library's)
             // holds no code any proof is about: it is unverified glue, trusted as a whole, and its expansions aren't compared. A
             // library never is: other crates' proofs may rest on it. Each linking attribute in what it builds still needs a
@@ -42393,7 +42367,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                     lines.push(`--- ${generated.length} impl(s) rustc's built-in derives write, trusted as part of the compiler, so they need no TRUSTED comment`, ...generated);
                 for (const item of compilersItemsOf(account.items ?? [], account.implNames, credited, dir, root))
                     compilersItems.add(item);
-                listedImpls.push(...implsToList(unverified, compiled.impls, account.items ?? [], dir, root, label, (source, line) => ({ file: pathFrom(crate, source.path), line })));
+                listedImpls.push(...implsToList(unverified, compiled.impls, account.items ?? [], flags[0] === "--lib" ? new Set() : libraryDrops, dir, root, label, (source, line) => ({ file: pathFrom(crate, source.path), line })));
                 // Every impl Verus's log lists as one it doesn't check of a trait it knows is among those read here: the build
                 // compiles at least as many impls of that trait that Verus doesn't verify.
                 const listed = new Map();
@@ -42494,7 +42468,9 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
         else {
             // Each difference from the list is a refusal: the account matches the list only where the ledger holds, every
             // target's run verified whole too.
-            const compared = compareTrust(all.filter(item => !compilersItems.has(item)), expected, expectFile, listedImpls);
+            // A binary's log reports its library's items again: the same item at the same place is one to list.
+            const places = new Map(all.filter(item => !compilersItems.has(item)).map(item => [`${item.id}\0${item.path}\0${item.file}\0${item.line}`, item]));
+            const compared = compareTrust([...places.values()], expected, expectFile, listedImpls);
             lines.push(compared.header, ...compared.differences.map(difference => ledger.refusal(difference)));
         }
         const verdict = ledger.verdict(expectFile);
