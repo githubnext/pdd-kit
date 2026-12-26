@@ -117,10 +117,14 @@ export function trustItems(log: VirLog, scope: TrustScope = {}): TrustItem[] {
 export type TrustScope = { crate?: string; implNames?: ReadonlyMap<string, ImplName> };
 
 /**
- * A trait impl the build compiles that Verus doesn't verify and whose assumption no item of its log stands for, such as
- * `unsafe impl Send for T {}`: how a trust list names it after its id, an `identity` no other impl has, and its place.
+ * A trait impl the build compiles that Verus doesn't verify, such as `unsafe impl Send for T {}`: how a trust list names
+ * it after its id, an `identity` no other impl has, and its place. `unpinned` says why no name can tell what the impl
+ * is, when none can, so no list line approves it.
  */
-export type UnverifiedImpl = { unsafe: boolean; name: string; identity: string; file: string; line: number };
+export type UnverifiedImpl = { unsafe: boolean; name: string; identity: string; file: string; line: number; unpinned?: string };
+
+/** What a trust list writes before an impl's name. */
+const implId = (impl: UnverifiedImpl) => impl.unsafe ? "unsafe_impl" : "trait_impl";
 
 /** One line per item, for a reader: its kind, its full path as Rust names it, where it is, and what Verus does with it. */
 export const describeTrustItems = (items: readonly TrustItem[]): string[] =>
@@ -132,14 +136,15 @@ export const describeTrustItems = (items: readonly TrustItem[]): string[] =>
  * as Rust names it. Each line is one piece: two items Verus keeps apart that Rust names alike (in `mod m` and in `fn m`)
  * need a line each. Every item Verus trusts that the list doesn't name, and every listed piece Verus doesn't trust, is
  * printed, and so is each of `impls` it doesn't name, as `unsafe_impl <trait> for <type>` or, for a safe one,
- * `trait_impl <trait> for <type>`; an assumption (`assume`, `admit`, `assume_termination`) is never a trusted piece, so it differs even when
+ * `trait_impl <trait> for <type>`, whatever items of Verus's log are methods of it: an item's path numbers its impl and
+ * doesn't say which it is. An assumption (`assume`, `admit`, `assume_termination`) is never a trusted piece, so it differs even when
  * listed, and code Verus ignores that verified code can't reach needs no line. Gives back the comparison's heading and
  * each difference, none when both agree; the account refuses on each.
  */
 export function compareTrust(items: readonly TrustItem[], expected: string, file: string, impls: readonly UnverifiedImpl[] = []): { header: string; differences: string[] } {
   const reported = [
     ...items.map(item => ({ id: item.id, name: friendlyName(item.path) as string, path: item.path as string, file: item.file, line: item.line, assumption: item.assumption, ignored: item.ignored })),
-    ...impls.map(impl => ({ id: impl.unsafe ? "unsafe_impl" : "trait_impl", name: impl.name, path: impl.identity, file: impl.file, line: impl.line, assumption: false, ignored: false })),
+    ...impls.filter(impl => impl.unpinned === undefined).map(impl => ({ id: implId(impl), name: impl.name, path: impl.identity, file: impl.file, line: impl.line, assumption: false, ignored: false })),
   ];
   const listed = new Map<string, number>();
   for (const line of expected.split("\n")) {
@@ -160,7 +165,7 @@ export function compareTrust(items: readonly TrustItem[], expected: string, file
     if (count) left.set(piece.key, count - 1);
     taken.set(piece.identity, count > 0);
   }
-  const lines: string[] = [];
+  const lines = impls.flatMap(impl => impl.unpinned === undefined ? [] : [`NOT LISTED ${itemKey(implId(impl), impl.name)}  ${printedPath(impl.file)}:${impl.line}  (no line can approve it: ${impl.unpinned})`]);
   for (const item of reported) {
     const key = itemKey(item.id, item.name);
     const where = item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)";

@@ -28,6 +28,8 @@ import { programFile, shArgv } from "./support/stand-in.ts";
 import { describeResults, jsonObjects } from "../src/backends/verus/tools.ts";
 import { accountTarget, accountTargetProblem, boundedRun, buildConfigProblems, buildEnvironment, configEntries, cutShort, forgetBinary, judgeRefute, logDrift, missingVerus, refuteRuns, refuteTargets, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
 import { readPrinterStops, readVerusDocuments, readVerusRun } from "../src/readers/verus-run.ts";
+import { listedName, readImplHeads } from "../src/backends/verus/impl-heads.ts";
+import { implsIn } from "../src/backends/verus/expand.ts";
 import { compareTrust, describeTrustItems, trustItems, type TrustItem } from "../src/backends/verus/trust.ts";
 import { TrustLedger } from "../src/trust/ledger.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "../src/backends/verus/ascii.ts";
@@ -1056,6 +1058,32 @@ test("the VIR reader and trust printer read logs Verus wrote: every function by 
     assert.throws(() => readVirLog("(@ \"x\" (Function :name (Fun :path a::b)"), VirLogError);
     assert.throws(() => parseVir("(a))"), /unbalanced/);
     assert.throws(() => parseVir("(a \"b"), /never ends/);
+});
+
+// Real output of the pinned Rust, `rustc -Zunpretty=hir-tree` of the crate beside it (hir/src/lib.rs).
+test("each trait impl's head is read by what rustc resolved it to, in the order the code writes them: an import, an alias and a leading `::` by the item they mean; one only an alias of more than a name or a projection tells is unpinned", async () => {
+    const tree = await readFile(join(fixtures, "hir", "named.hir"), "utf8");
+    const source = await readFile(join(fixtures, "hir", "src", "lib.rs"), "utf8");
+    const heads = readImplHeads(tree)!;
+    assert.deepEqual(heads.map(head => [head.unsafe, head.written, head.trait, head.self]), [
+        [false, "PartialEq", "core::cmp::PartialEq", "named::A"], [true, "Send", "core::marker::Send", "named::A"], [true, "Sync", "core::marker::Sync", "named::Held"], [false, "Same", "core::cmp::Eq", "named::A"],
+        [false, "Pick", "named::inner::Pick", undefined], [false, "From", "core::convert::From", "named::A"], [false, "Pick", "named::inner::Pick", undefined],
+    ]);
+    const written = implsIn(source).map(impl => source.slice(impl.at, impl.bodyAt));
+    assert.deepEqual(heads.map((head, index) => listedName(written[index]!, head.paths)), [
+        "core::cmp::PartialEq for named::A", "core::marker::Send for named::A", "<T: core::marker::Send> core::marker::Sync for named::Held<T> where named::A: core::marker::Sized", "core::cmp::Eq for named::A",
+        "named::inner::Pick for named::Long", "core::convert::From<<named::Held<named::A> as named::inner::Pick>::Out> for named::A", "<const N: usize> named::inner::Pick for [named::A; N]",
+    ]);
+    assert.deepEqual(heads.map(head => head.unpinned), [undefined, undefined, undefined, undefined,
+        "it names the type alias named::Long, which is more than another name of one type: write the type itself",
+        "it names named::inner::Pick::Out of a type that is no parameter of the impl, which another impl decides: write the type itself", undefined]);
+    for (const cut of [tree.slice(0, -2), tree.slice(tree.indexOf("\n}\n") + 3), ""]) assert.equal(readImplHeads(cut), undefined, "a tree cut short is no tree");
+});
+
+test("a list names an impl with each path in full and its raw names, comments and `#` plainly, and a path its text doesn't hold whole beside it", () => {
+    const paths = [{ written: "Tag", means: "app::Tag" }, { written: "try::H", means: "app::try::H" }, { written: "a::B::C", means: "dep::C" }];
+    assert.equal(listedName("unsafe impl<'Tag, T: Tag> Tag /* Tag */ for r#try :: H<T, '#', \"Tag\", a::B<T>::C>", paths), "<'Tag, T: app::Tag> app::Tag for app::try::H<T, '\\u{23}', \"Tag\", a::B<T>::C> (a::B::C = dep::C)");
+    assert.equal(listedName("impl X for X", [{ written: "X", means: "app::X" }, { written: "X", means: "dep::X" }]), "X for X (X = app::X, X = dep::X)");
 });
 
 test("a Drop impl Verus checks is no trusted item, on a generic type too, and one written outside verus! is", async () => {
