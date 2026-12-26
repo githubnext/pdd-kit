@@ -356,12 +356,15 @@ function itemEnd(code: string, at: number): number {
 
 /** The stretches of masked Rust `code` that an attribute which isn't {@link inertAttribute} is on: a macro may be handed all of each, and write any part of it out. */
 function rewritten(code: string): { start: number; end: number }[] {
-  return attributes(code).filter(attribute => !inertAttribute.test(plainAttribute(attribute.inner))).map(attribute => {
-    if (!isInnerAttribute(code, attribute.start)) return { start: attribute.start, end: itemEnd(code, pastAttributes(code, attribute.end)) };
-    let end = attribute.end;
-    for (let brackets = 0; end < code.length && brackets >= 0; end++) brackets += "([{".includes(code[end]!) ? 1 : ")]}".includes(code[end]!) ? -1 : 0;
-    return { start: Math.max(0, enclosingBrace(code, attribute.start)), end };
-  });
+  return attributes(code).filter(attribute => !inertAttribute.test(plainAttribute(attribute.inner))).map(attribute => attributeReach(code, attribute));
+}
+
+/** What the attribute `attribute` of masked Rust `code` is on, itself included: the item, statement or expression after it, or for an inner one what it stands in. */
+export function attributeReach(code: string, attribute: { start: number; end: number }): { start: number; end: number } {
+  if (!isInnerAttribute(code, attribute.start)) return { start: attribute.start, end: itemEnd(code, pastAttributes(code, attribute.end)) };
+  let end = attribute.end;
+  for (let brackets = 0; end < code.length && brackets >= 0; end++) brackets += "([{".includes(code[end]!) ? 1 : ")]}".includes(code[end]!) ? -1 : 0;
+  return { start: Math.max(0, enclosingBrace(code, attribute.start)), end };
 }
 
 /**

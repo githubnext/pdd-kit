@@ -5,16 +5,18 @@
  * account takes the trait an impl is of, the type it is for and every other item its head names from here. The tree is
  * rustc's debug output, read by its indentation: one that doesn't read so reads as none, and the account fails.
  */
-import { maskRust } from "./rusttext.ts";
+import { bracketsAfter, closesGeneric, implParts, maskRust } from "./rusttext.ts";
 import { isToolchainCrate } from "./trust-list-rules.ts";
-import { rustName, type RustName } from "./vir.ts";
+import { readVirPath, rustName, type RustName, type VirNode, type VirPathText } from "./vir.ts";
 
 /**
  * A trait impl as rustc resolved it: whether it is `unsafe`, its trait's last segment as the code writes it, and its
- * type's (empty for a type that is no path), the trait's full path, the full path of the type it is for when that is a type by name (its arguments left out), and each path its
- * head writes with the full path of the item it `means`. `unpinned` says why the head can't be told whole, when it can't.
+ * type's (empty for a type that is no path), the trait's full path, the full path of the type it is for when that is a
+ * type by name (its arguments left out), and each path its head writes with the full path of the item it `means`, and
+ * whether it names just that trait or type (`exact`), no alias of more or projection. `unpinned` says why the head can't
+ * be told whole, when it can't.
  */
-export type ResolvedHead = { unsafe: boolean; written: string; writtenSelf: string; trait: RustName; self?: RustName; paths: { written: string; means: string }[]; unpinned?: string };
+export type ResolvedHead = { unsafe: boolean; written: string; writtenSelf: string; trait: RustName; self?: RustName; paths: { written: string; means: string; exact: boolean }[]; unpinned?: string };
 
 /** One path of a tree: what it resolved to, its kind (`Struct`, `TyAlias`, `PrimTy`) and full path, and the index of a local item. */
 type Path = { written: string; kind: string; means: string; local?: number; hasArguments: boolean; indent: number; at: number };
@@ -173,7 +175,8 @@ export async function readImplHeads(tree: AsyncIterable<string> | Iterable<strin
         if ("why" in followed) head.unpinned ??= followed.why;
         const means = "why" in followed ? path.means : followed.means;
         const [written, full] = projected ? [path.written, means].map(name => name.split("::").slice(0, -1).join("::")) as [string, string] : [path.written, means];
-        if (!head.paths.some(other => other.written === written && other.means === full)) head.paths.push({ written, means: full });
+        const exact = !projected && !("why" in followed) && ["Trait", "Struct", "Enum", "Union", "PrimTy"].includes(followed.kind);
+        if (!head.paths.some(other => other.written === written && other.means === full && other.exact === exact)) head.paths.push({ written, means: full, exact });
       }
     }
     const trait = pathsOf(node.slice(of + 1, self).split("\n"))[0];
@@ -200,6 +203,207 @@ export async function readImplHeads(tree: AsyncIterable<string> | Iterable<strin
   visit(0);
   // Every item is one some other holds: an impl the walk didn't reach would be one the account doesn't see.
   return unread || [...items.values()].some(item => item.impl && !read.has(item.index)) ? undefined : heads;
+}
+
+/**
+ * A type, a const argument or a trait as an impl's head has it, compared with another by what it is: a name with its
+ * arguments (a full path, a primitive, a number, or `&`, `[]` or `()` for the types written so), one of the impl's own
+ * parameters, or one that can't be read. With `partly`, more of its arguments may be left out. Lifetimes are left out
+ * always, since two impls that differ in those alone overlap, and rustc refuses them.
+ */
+export type HeadType = { name: string; args: HeadType[]; partly?: true } | { parameter: string } | { unread: true };
+
+/** What tells an impl from every other in its crate, as rustc compiles no two that overlap: its trait, and the type it is for followed by the trait's arguments. */
+export type ImplIdentity = { trait: HeadType; types: HeadType[] };
+
+const unread: HeadType = { unread: true };
+const primitives = new Set(["bool", "char", "str", "f16", "f32", "f64", "f128", ...["8", "16", "32", "64", "128", "size"].flatMap(size => [`i${size}`, `u${size}`])]);
+
+/** Whether a trailing argument is the allocator the standard library's own types take when the code writes none. */
+const defaultAllocator = (type: HeadType) => "name" in type && type.name === "alloc::alloc::Global";
+
+/** Whether two types, consts or traits of two heads are the same, differ, or can't be told apart from here. */
+export function sameType(one: HeadType, other: HeadType): "same" | "differs" | "unknown" {
+  if ("unread" in one || "unread" in other) return "unknown";
+  // An impl's parameters have the same names wherever the same impl is read.
+  if ("parameter" in one || "parameter" in other) return "parameter" in one && "parameter" in other && one.parameter === other.parameter ? "same" : "differs";
+  if (one.name !== other.name) return "differs";
+  return sameTypes(one.args, other.args, one.partly === true || other.partly === true, one.name.includes("::"), isToolchainCrate(one.name.split("::")[0]!));
+}
+
+/** The same of two lists. With `defaults`, those of an item a crate declares, one may leave out what the item has a default for. */
+function sameTypes(one: readonly HeadType[], other: readonly HeadType[], partly: boolean, defaults: boolean, toolchain: boolean): "same" | "differs" | "unknown" {
+  const shared = Math.min(one.length, other.length);
+  const each = one.slice(0, shared).map((type, index) => sameType(type, other[index]!));
+  if (each.includes("differs")) return "differs";
+  const rest = [...one.slice(shared), ...other.slice(shared)];
+  if (rest.length > 0 && !defaults) return "differs";
+  return each.includes("unknown") || !partly && rest.length > 0 && !(toolchain && rest.every(defaultAllocator)) ? "unknown" : "same";
+}
+
+/** Whether two impls are the same one, differ, or can't be told apart by what their heads name. */
+export function sameImpl(one: ImplIdentity | undefined, other: ImplIdentity | undefined): "same" | "differs" | "unknown" {
+  if (one === undefined || other === undefined) return "unknown";
+  const trait = sameType(one.trait, other.trait);
+  const types = sameTypes(one.types, other.types, false, true, false);
+  return trait === "differs" || types === "differs" ? "differs" : trait === "unknown" || types === "unknown" ? "unknown" : "same";
+}
+
+/** `text` split at each `separator` that no bracket or `<…>` holds. */
+function splitOutside(text: string, separator: string): string[] {
+  const parts: string[] = [];
+  let from = 0;
+  let brackets = 0;
+  let angles = 0;
+  for (let at = 0; at < text.length; at++) {
+    const char = text[at]!;
+    brackets = bracketsAfter(brackets, char);
+    if (brackets > 0) continue;
+    if (char === "<") angles++;
+    else if (closesGeneric(text, at)) angles = Math.max(0, angles - 1);
+    else if (char === separator && angles === 0) {
+      parts.push(text.slice(from, at));
+      from = at + 1;
+    }
+  }
+  return [...parts, text.slice(from)];
+}
+
+const ident = "(?:r#)?[\\p{XID_Start}_]\\p{XID_Continue}*";
+/** A path rustc prints that holds a number, which counts what the crate has of one name, or a `const _`: another build of the crate can count otherwise. */
+const undistinguished = /[#{]|(?:^|::)_(?:::|$)/;
+const lifetime = new RegExp(`^'${ident}$`, "u");
+const written = new RegExp(`^((?:(?:::)?${ident}|\\$crate)(?:::${ident})*)(?:<(.*)>)?$`, "su");
+
+/**
+ * The identity of the impl whose head, masked Rust with its comments and literals blanked, is `head`: each path in it is
+ * the item rustc resolved it to (`paths`). What isn't a name, a reference, a slice, an array, a tuple or a whole number,
+ * such as an alias of more than one type, a projection or an expression, isn't read, and neither is a path that two
+ * places of the head write alike and mean differently. Its trait is `resolved`, however the code writes it.
+ */
+export function writtenIdentity(head: string, paths: ResolvedHead["paths"], resolved: RustName): ImplIdentity | undefined {
+  const parts = implParts(head);
+  if (parts === undefined) return undefined;
+  const plain = (text: string) => text.replace(/(?<![\p{XID_Continue}])r#(?=[\p{XID_Start}_])/gu, "");
+  const generics = /^(?:(?:default|unsafe)\s+)*impl\s*</.exec(head)?.[0].length;
+  const own = new Set<string>();
+  if (generics !== undefined) {
+    let angles = 1;
+    let brackets = 0;
+    let end = generics;
+    for (; end < head.length && angles > 0; end++) {
+      brackets = bracketsAfter(brackets, head[end]!);
+      if (brackets === 0 && head[end] === "<") angles++;
+      else if (brackets === 0 && closesGeneric(head, end)) angles--;
+    }
+    for (const parameter of splitOutside(head.slice(generics, end - 1), ",")) {
+      const name = new RegExp(`^\\s*(?:const\\s+)?(${ident})`, "u").exec(parameter)?.[1];
+      if (name !== undefined) own.add(plain(name));
+    }
+  }
+  let self: HeadType = unread;
+  const typeOf = (spaced: string): HeadType => {
+    const text = spaced.trim();
+    const reference = new RegExp(`^&\\s*(?:'${ident}\\s*)?(mut(?!\\p{XID_Continue}))?`, "u").exec(text);
+    if (reference !== null) return { name: reference[1] === undefined ? "&" : "&mut", args: [typeOf(text.slice(reference[0].length))] };
+    const inside = /^[([{]/.test(text) && closes(text) ? text.slice(1, -1) : undefined;
+    if (inside !== undefined && text[0] === "(") {
+      const items = splitOutside(inside, ",");
+      if (items.length === 1 && inside.trim() !== "") return typeOf(inside);
+      return { name: "()", args: (items.at(-1)!.trim() === "" ? items.slice(0, -1) : items).map(typeOf) };
+    }
+    if (inside !== undefined && text[0] === "[") {
+      const items = splitOutside(inside, ";");
+      return items.length > 2 ? unread : { name: items.length === 2 ? "[;]" : "[]", args: items.map(typeOf) };
+    }
+    if (inside !== undefined) return typeOf(inside);
+    if (/^\d[\d_]*$/.test(text)) return { name: text.replace(/_/g, "").replace(/^0+(?=\d)/, ""), args: [] };
+    if (text === "true" || text === "false") return { name: text, args: [] };
+    const path = written.exec(plain(text.replace(/\s*(::|[<>,])\s*/g, "$1")));
+    if (path === null) return unread;
+    const [, name, list] = path as unknown as [string, string, string | undefined];
+    const args = list === undefined ? [] : splitOutside(list, ",").filter(item => item !== "" && !lifetime.test(item)).map(typeOf);
+    if (list === undefined && own.has(name)) return { parameter: name };
+    if (list === undefined && name === "Self") return self;
+    const means = paths.filter(entry => entry.written === name);
+    if (means.length === 0) return list === undefined && primitives.has(name) ? { name, args } : unread;
+    if (means.length > 1 || !means[0]!.exact || undistinguished.test(means[0]!.means)) return unread;
+    return { name: means[0]!.means, args };
+  };
+  self = typeOf(parts.self);
+  const trait = written.exec(plain(parts.trait.trim().replace(/\s*(::|[<>,])\s*/g, "$1")));
+  const args = trait?.[2] === undefined ? [] : splitOutside(trait[2], ",").filter(item => item !== "" && !lifetime.test(item)).map(typeOf);
+  return { trait: undistinguished.test(resolved) ? unread : { name: resolved, args: [] }, types: trait === null ? [self, unread] : [self, ...args] };
+}
+
+/** Whether the bracket that opens masked Rust `text` closes at its end. */
+function closes(text: string): boolean {
+  let brackets = 0;
+  for (let at = 0; at < text.length; at++) {
+    brackets = bracketsAfter(brackets, text[at]!);
+    if (brackets === 0) return at === text.length - 1;
+  }
+  return false;
+}
+
+/** The name of the trait or type `item` of Verus's log, by the modules it is in, or none for one in a body or a `const _`, which its name alone doesn't tell from another. */
+function loggedName(item: VirPathText): string | undefined {
+  const { krate, segments } = readVirPath(item);
+  const names = segments.map(segment => segment.namespace === "type" && segment.disambiguator === 0 && segment.name !== "_" ? segment.name : undefined);
+  return names.includes(undefined) ? undefined : [krate, ...names].join("::");
+}
+
+/** What Verus's log writes some types as, by the name each has in Rust. */
+const loggedWrappers: Record<string, string> = { Ref: "&", Box: "alloc::boxed::Box", Rc: "alloc::rc::Rc", Arc: "alloc::sync::Arc", Ghost: "verus_builtin::Ghost", Tracked: "verus_builtin::Tracked" };
+const loggedNumbers: Record<string, string> = { USize: "usize", ISize: "isize", Char: "char", Int: "verus_builtin::int", Nat: "verus_builtin::nat" };
+const loggedPrimitives: Record<string, string> = { Array: "[;]", Slice: "[]", StrSlice: "str" };
+
+/** A `(Typ …)` form of Verus's log as a type of an impl's head. */
+function loggedType(form: VirNode | undefined): HeadType {
+  if (form?.t !== "list" || form.i[0]?.t !== "atom" || form.i[0].s !== "Typ" || form.i[1]?.t !== "atom") return unread;
+  const [, kind, ...rest] = form.i as [VirNode, { t: "atom"; s: string }, ...VirNode[]];
+  const listOf = (node: VirNode | undefined) => node?.t === "list" ? node.i : undefined;
+  const atoms = (node: VirNode | undefined) => listOf(node)?.map(item => item.t === "atom" ? item.s : "") ?? [];
+  const named = (name: string | undefined, args: readonly (VirNode | undefined)[] = []): HeadType => name === undefined ? unread : { name, args: args.map(loggedType) };
+  const known = (names: Record<string, string>, name: string | undefined) => name !== undefined && Object.hasOwn(names, name) ? names[name] : undefined;
+  if (kind.s === "Bool" && rest.length === 0) return named("bool");
+  if (kind.s === "TypParam" && rest[0]?.t === "str") return { parameter: rest[0].s };
+  if (kind.s === "ConstInt" && rest[0]?.t === "atom" && /^\d+$/.test(rest[0].s)) return named(rest[0].s);
+  if (kind.s === "ConstBool" && rest[0]?.t === "atom" && /^(?:true|false)$/.test(rest[0].s)) return named(rest[0].s);
+  if (kind.s === "Float" && rest[0]?.t === "atom" && /^\d+$/.test(rest[0].s)) return named(`f${rest[0].s}`);
+  if (kind.s === "MutRef") return named("&mut", rest);
+  if (kind.s === "Int") {
+    const [, range, bits] = atoms(rest[0]);
+    return named(range === "U" || range === "I" ? /^\d+$/.test(bits ?? "") ? `${range.toLowerCase()}${bits}` : undefined : known(loggedNumbers, range));
+  }
+  if (kind.s === "Primitive") return named(known(loggedPrimitives, atoms(rest[0])[1]), listOf(rest[1]) ?? [undefined]);
+  if (kind.s === "Decorate") {
+    const allocator = listOf(rest[1]);
+    return named(known(loggedWrappers, atoms(rest[0])[1]), [rest[2], ...allocator === undefined ? [] : [allocator[2]]]);
+  }
+  if (kind.s === "Datatype") {
+    const [, of, item] = atoms(rest[0]);
+    return named(of === "Tuple" ? "()" : of === "Path" && item ? loggedName(item as VirPathText) : undefined, listOf(rest[1]) ?? [undefined]);
+  }
+  return unread;
+}
+
+/** The identity of an impl in Verus's log: its trait's path, and the form that holds its type and the trait's arguments. */
+export function loggedIdentity(trait: VirPathText, types: VirNode | undefined): ImplIdentity {
+  const name = loggedName(trait);
+  return { trait: name === undefined ? unread : { name, args: [] }, types: types?.t === "list" ? types.i.map(loggedType) : [unread] };
+}
+
+/** The identity of a `Drop` impl in Verus's log, which says of its type just which it is: a type has one `Drop` impl at most. */
+export function loggedDrop(trait: VirPathText, self: VirPathText): ImplIdentity {
+  const name = loggedName(self);
+  return { ...loggedIdentity(trait, undefined), types: [name === undefined ? unread : { name, args: [], partly: true }] };
+}
+
+/** `identity` with each name read back through `back`. */
+export function renamedIdentity(identity: ImplIdentity, back: (text: string) => string): ImplIdentity {
+  const type = (one: HeadType): HeadType => "unread" in one ? one : "parameter" in one ? { parameter: back(one.parameter) } : { ...one, name: back(one.name), args: one.args.map(type) };
+  return { trait: type(identity.trait), types: identity.types.map(type) };
 }
 
 /**

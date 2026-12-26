@@ -225,6 +225,8 @@ export type VirFunction = {
    * function of its own, `(FunctionKind Static)`, never as a trait impl's method, so no other field names the type.
    */
   dropOf: VirPathText | undefined;
+  /** Whether the log holds the function's body: not another crate's, which the log of a crate that uses it has without, nor an `external_body` one's. */
+  body: boolean;
 };
 
 /** A datatype of the log; `destructor` is whether rustc finds a `Drop` impl for it, wherever and however it is written. */
@@ -238,6 +240,8 @@ export type VirLog = {
   externalTypes: VirPathText[];
   /** Each trait impl Verus knows, by its path (`app::impl&%0`), with the trait it implements. */
   traitImpls: Map<VirPathText, VirPathText>;
+  /** The same impls as the log lists them, one after the other: two crates of one name, a binary and its library, can each have an impl at one path. */
+  implForms: [VirPathText, VirPathText][];
   /** The path of each trait Verus knows. */
   traits: Set<VirPathText>;
 };
@@ -317,6 +321,7 @@ function functionOf(form: Extract<VirNode, { t: "list" }>, spanText: string): Vi
     path, span: { file: declared.file, line: declared.line, column: declared.column }, owningModule: pathText(fields.get("owning_module")) ?? "" as VirPathText, mode: atomText(fields.get("mode")) ?? "", itemKind: printNode(fields.get("item_kind")!),
     proxy: proxy !== undefined && !isAtom(proxy, "None") ? printNode(proxy) : undefined, attributes, assumptions, resolutions, undeclaredCalls, kind: fields.get("kind"),
     dropOf: attributes.get("is_drop") === "true" ? mutablyBorrowed(fields.get("params")) : undefined,
+    body: fields.has("body") && !isAtom(fields.get("body"), "None"),
   };
 }
 
@@ -375,7 +380,7 @@ function checkPaths(form: VirNode): void {
  * writes last.
  */
 export function readVirLog(text: string): VirLog {
-  const log: VirLog = { functions: [], datatypes: [], externalFns: [], externalTypes: [], traitImpls: new Map(), traits: new Set() };
+  const log: VirLog = { functions: [], datatypes: [], externalFns: [], externalTypes: [], traitImpls: new Map(), implForms: [], traits: new Set() };
   let last = undefined as VirNode | undefined;
   eachVirForm(text, form => {
     last = form;
@@ -413,6 +418,7 @@ export function readVirLog(text: string): VirLog {
       const [impl, trait] = [pathText(second), pathText(third)];
       if (impl === undefined || trait === undefined) throw new VirLogError("a trait_impl form names no impl or no trait");
       log.traitImpls.set(impl, trait);
+      log.implForms.push([impl, trait]);
     } else if (!["group_id", "module_id", "arch_word_bits"].some(kind => isAtom(head, kind))) {
       // `vir::printer::write_krate` writes these forms and no other; a damaged or unknown one isn't skipped.
       throw new VirLogError(`a top-level form of the log isn't one the pinned Verus writes: ${shownNode(form).slice(0, 200)}`);
@@ -422,8 +428,8 @@ export function readVirLog(text: string): VirLog {
   return log;
 }
 
-/** A trait impl as `--log impl-names` lists it: the trait, the type it is for, and where rustc says the impl is (a derive's or a macro's own place for an impl one wrote). */
-export type ImplName = { trait: RustName; self: RustName; file: string; line: number; column: number; macro: boolean };
+/** A trait impl as `--log impl-names` lists it: the trait, the type it is for, and where rustc says the impl is (a derive's or a macro's own place for an impl one wrote); and `others`, where each impl listed before it at the same path is, in another crate of this name. */
+export type ImplName = { trait: RustName; self: RustName; file: string; line: number; column: number; macro: boolean; others?: { file: string; line: number; column: number }[] };
 
 /**
  * The trait impls of `crate.impl_names`, the file `--log impl-names` writes, by their path in `log`, the VIR log of the
@@ -437,7 +443,7 @@ export type ImplName = { trait: RustName; self: RustName; file: string; line: nu
 export function readImplNames(text: string, log: VirLog): Map<VirPathText, ImplName> {
   const impls = new Map<VirPathText, ImplName>();
   const lines = text.split("\n").filter(line => line.trim());
-  const paths = [...log.traitImpls];
+  const paths = log.implForms;
   if (lines.length !== paths.length) throw new VirLogError(`the impl names list ${lines.length} impl(s), and the VIR log ${paths.length}`);
   for (const [index, line] of lines.entries()) {
     const parts = line.split("   ###   ");
@@ -457,7 +463,9 @@ export function readImplNames(text: string, log: VirLog): Map<VirPathText, ImplN
       else if (types[at] === "," && depth === 0) { end = at; break; }
     }
     const where = parseSpan(span.trim());
-    impls.set(path, { trait: rustName(trait.trim()), self: rustName(types.slice(0, end).trim()), file: where.file, line: where.line, column: where.column, macro: where.macro });
+    const before = impls.get(path);
+    const others = before === undefined ? [] : [...before.others ?? [], { file: before.file, line: before.line, column: before.column }];
+    impls.set(path, { trait: rustName(trait.trim()), self: rustName(types.slice(0, end).trim()), file: where.file, line: where.line, column: where.column, macro: where.macro, ...others.length ? { others } : {} });
   }
   return impls;
 }
