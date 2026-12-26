@@ -3174,7 +3174,7 @@ test("real LemmaScript: prove ends with the trust gate, which passes an //@ exte
         };
         const trusted = await prove("pddtotal");
         assert.equal(trusted.code, 0, trusted.out);
-        assert.match(trusted.out, /^justified {2}\/\/@ extern roundUp \(lsc's opaque roundUp, whose contract is the axiom roundUp_spec; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/pddtotal\.ts:7 {2}\/\/ TRUSTED: the package's rounding/m);
+        assert.match(trusted.out, /^justified {2}\/\/@ extern roundUp \(lsc's opaque roundUp, whose contract is the axiom roundUp_spec; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state; lsc \S+ never checks its requires \(x >= 0\) where this file calls it: [^\n]*\) {2}src\/pddtotal\.ts:7 {2}\/\/ TRUSTED: the package's rounding/m);
         assert.match(trusted.out, /^proven {5}total {2}src\/pddtotal\.ts {2}«pddtotal\.proof» proves total\.spec, the generated total\.spec_triple$/m);
         assert.match(trusted.out, /\ntrust account: justified\n/);
         await writeFile(join(cwd, "src", "pddtotal.ts"), total.replace(/\/\/ TRUSTED: .*\n/, ""));

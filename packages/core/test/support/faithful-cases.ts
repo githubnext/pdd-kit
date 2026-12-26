@@ -42,8 +42,22 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             lines("// TRUSTED: JavaScript's own parseInt and String.fromCodePoint read the digits as a character.", "//@ extern hexCharacter", "export function hexCharacter(digits: string): string {", "  return String.fromCodePoint(parseInt(digits, 16));", "}"),
             // A declare function with an //@ extern line of its own name is the contract of an opaque of that name.
             lines("// TRUSTED: the digits as a character.", "//@ extern hexCharacter", "declare function hexCharacter(digits: string): string;", "export function f(digits: string): string {", "  return hexCharacter(digits);", "}"),
+            // One named for a function the file imports is the contract of that import; its own name is unused.
+            lines("import roundUp from \"round-up\";", "// TRUSTED: the package rounds up.", "//@ extern roundUp", "declare function roundUpContract(x: number): number;", "export function f(x: number): number {", "  return roundUp(x);", "}"),
+            lines("import { up as roundUp } from \"round-up\";", "// TRUSTED: the package rounds up.", "//@ extern roundUp", "declare function roundUpContract(x: number): number;", "export function f(x: number): number {", "  return roundUp(x);", "}"),
         ],
         refuses: [
+            // lsc keeps the first contract a name gets and drops the others without a word.
+            [lines("import roundUp from \"round-up\";", "// TRUSTED: the package rounds up.", "//@ extern roundUp", "declare function roundUpContract(x: number): number;", "// TRUSTED: the package rounds up.", "//@ extern roundUp", "declare function roundUpAgain(x: number): number;", "export function f(x: number): number {", "  return roundUp(x);", "}"), "function-declaration"],
+            // lsc reads the comment that ends the line before too, so this contract is b's, whatever the line above it says.
+            [lines("import { a, b } from \"pkg\"; //@ extern b", "// TRUSTED: the package's a.", "//@ extern a", "declare function aContract(x: number): number;", "export function f(x: number): number {", "  return b(x);", "}"), "function-declaration"],
+            // Not a function the file imports: the file's own, a type, an import's name before `as`, or nothing at all.
+            [lines("export function g(x: number): number {", "  return x + 1;", "}", "// TRUSTED: g gives 0.", "//@ extern g", "declare function gContract(x: number): number;"), "function-declaration"],
+            [lines("import type { roundUp } from \"round-up\";", "// TRUSTED: the package rounds up.", "//@ extern roundUp", "declare function roundUpContract(x: number): number;"), "function-declaration"],
+            [lines("import { up as roundUp } from \"round-up\";", "// TRUSTED: the package rounds up.", "//@ extern up", "declare function roundUpContract(x: number): number;", "export function f(x: number): number {", "  return roundUp(x);", "}"), "function-declaration"],
+            [lines("// TRUSTED: the package rounds up.", "//@ extern roundUp", "declare function roundUpContract(x: number): number;"), "function-declaration"],
+            // The declaration that carries an import's contract is no function at run time.
+            [lines("import roundUp from \"round-up\";", "// TRUSTED: the package rounds up.", "//@ extern roundUp", "declare function roundUpContract(x: number): number;", "export function f(x: number): number {", "  return roundUpContract(x);", "}"), "function-declaration"],
             [lines("// TRUSTED: the digits as a character.", "//@ extern other", "export function hexCharacter(digits: string): string {", "  return String.fromCodePoint(parseInt(digits, 16));", "}"), "function-declaration"],
             [lines("export function hexCharacter(digits: string): string {", "  return digits;", "}", "export function f(digits: string): string {", "  //@ extern hexCharacter", "  return hexCharacter(digits);", "}"), "function-declaration"],
             // lsc's grammar has one space between //@ and extern: it doesn't read this line, so it translates the body.
