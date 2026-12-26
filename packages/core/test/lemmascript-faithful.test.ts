@@ -440,12 +440,23 @@ test("an extern's clauses are read as a function's are, and a name lsc resolves 
     const found = (...ensures: object[]) => clauseProblems(extern(...ensures), faithfulSubset, faithfulSubset.lsc, new Set(["short"])).map(problem => [problem.function, problem.clause, problem.construct, problem.read]);
     const result = name("\\result");
     assert.deepEqual(found(compare(">=", result, { kind: "num", value: 0, ty: nat })), []);
-    assert.deepEqual(found(compare("===", result, { kind: "call", fn: name("twice", unknown), args: [name("opts", unknown)], ty: int, callKind: "pure" })), []);
+    const call = (fn: object, ...args: object[]) => ({ kind: "call", fn, args, ty: int, callKind: "pure" });
+    assert.deepEqual(found(compare("===", result, call(name("short", unknown), name("opts", unknown)))), []);
+    assert.deepEqual(found(compare("===", result, call({ kind: "field", obj: name("Math", unknown), field: "max", ty: unknown, isDiscriminant: false }, result, three))), []);
+    assert.deepEqual(found(compare("===", result, call(name("min", unknown), result))), [["short", "ensures", "contract-name", "min"]], "Lean has a min of its own");
     assert.deepEqual(found({ kind: "forall", var: "k", varTy: unknown, body: compare("!==", result, name("k", unknown)), ty: bool }), []);
     assert.deepEqual(found(compare("<=", result, name("limt", unknown))), [["short", "ensures", "contract-name", "limt"]]);
     assert.deepEqual(found(compare("<=", length, { kind: "binop", op: "-", left: length, right: three, ty: nat })), [["short", "ensures", "clause-subtraction", "xs.length - 3"]]);
     assert.deepEqual(found(compare("===", result, { kind: "index", obj: name("xs", array), idx: three, ty: int })), [["short", "ensures", "clause-element-read", "xs[3]"]]);
     assert.deepEqual(clauseProblems(extern(compare("<=", result, name("limt", unknown))), faithfulSubset, faithfulSubset.lsc), [], "an imported function's contract is read where it is written");
+    // Two arrays JavaScript tells apart can hold the same, which Lean calls equal; one array is equal to itself in both.
+    const copied = (op: string) => compare(op, name("\\result", array), name("xs", array));
+    const not = (expr: object) => ({ kind: "unop", op: "!", expr, ty: bool });
+    const implies = (left: object, right: object) => ({ kind: "binop", op: "==>", left, right, ty: bool });
+    assert.deepEqual(found(copied("===")), []);
+    assert.deepEqual(found(not(copied("!=="))), []);
+    assert.deepEqual(found(implies(copied("!=="), compare(">=", result, three))), []);
+    for (const clause of [copied("!=="), not(copied("===")), implies(copied("==="), compare(">=", result, three))]) assert.equal(found(clause)[0]?.[2], "contract-identity");
     const read = [{ qualified: "short", requires: [], ensures: ["\\result >= 0"] }];
     assert.equal(clauseEvidenceProblems(extern(), [], read).length, 1, "a clause lsc extract reads and its typed IR leaves out");
     assert.equal(clauseEvidenceProblems({ functions: [] }, [], read).length, 1, "and an extern");

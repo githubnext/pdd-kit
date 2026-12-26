@@ -10161,19 +10161,51 @@ function irFreeNaturals(e, bound = new Set(), names = new Set()) {
   return names;
 }
 
+/** What lsc's typed IR gives of JavaScript's own in a clause: the objects whose members it translates, and the call it writes for `perm`. */
+const lscNamespaces = new Set(["Math", "Number", "Array", "String"]);
+const lscCalls = new Set(["Perm", "BigInt"]);
+
 /**
- * The names an extern's clause reads that lsc resolves to nothing, so types as unknown: neither a parameter, `\result`, a
- * name a quantifier binds, nor a function it calls. Lean binds such a name itself, as any value, or reads one of its own.
+ * The names an extern's clause reads or calls that lsc resolves to nothing, so types as unknown: neither a parameter,
+ * `\result`, `undefined`, a name a quantifier binds, a function in `functions`, nor JavaScript's own that lsc translates.
+ * Lean binds such a name itself, as any value, or reads one of its own: `min` is Lean's, whatever the file imports.
  */
-function irUnresolved(e, params, bound = new Set(), names = new Set()) {
+function irUnresolved(e, params, functions, bound = new Set(), names = new Set()) {
   if (!e || typeof e !== "object") return names;
   if (e.kind === "var" && e.ty?.kind === "unknown" && e.name !== "\\result" && !params.has(e.name) && !bound.has(e.name)) names.add(e.name);
   const inner = e.kind === "forall" || e.kind === "exists" ? new Set([...bound, e.var]) : bound;
+  const called = e.kind === "call" && e.fn.kind === "var" ? e.fn.name : undefined;
+  if (called !== undefined && !functions.has(called) && !lscCalls.has(called) && !params.has(called) && !bound.has(called)) names.add(called);
   for (const [key, value] of Object.entries(e)) {
-    if (key === "ty" || key === "varTy" || (e.kind === "call" && key === "fn" && value?.kind === "var")) continue;
-    for (const child of Array.isArray(value) ? value : [value]) if (child && typeof child === "object") irUnresolved(child, params, inner, names);
+    if (key === "ty" || key === "varTy" || (key === "fn" && called !== undefined)) continue;
+    if (e.kind === "field" && key === "obj" && value.kind === "var" && lscNamespaces.has(value.name) && !params.has(value.name) && !bound.has(value.name)) continue;
+    for (const child of Array.isArray(value) ? value : [value]) if (child && typeof child === "object") irUnresolved(child, params, functions, inner, names);
   }
   return names;
+}
+
+/**
+ * The comparisons of two arrays, maps, sets or records in an extern's clause that Lean may hold where JavaScript doesn't:
+ * `===` there is whether two are one object, and in Lean whether they hold the same. So two that are one are equal in
+ * Lean, and a contract may promise that; but two that aren't may be equal there, so it may neither promise a `!==` nor
+ * require a `===`. `promised` says whether the clause at `e` is promised, required (false), or both (undefined).
+ */
+function irIdentities(e, promised, records, found = []) {
+  if (!e || typeof e !== "object") return found;
+  const opposite = promised === undefined ? undefined : !promised;
+  const down = (child, how) => irIdentities(child, how, records, found);
+  const holds = ty => ["array", "map", "set", "tuple", "object"].includes(ty?.kind) || (ty?.kind === "user" && records.has(ty.name)) || (ty?.kind === "optional" && holds(ty.inner));
+  if (e.kind === "binop" && (e.op === "===" || e.op === "!==") && holds(e.left.ty) && holds(e.right.ty) && (e.op === "===") !== promised) found.push(e);
+  if (e.kind === "binop" && (e.op === "&&" || e.op === "||")) { down(e.left, promised); down(e.right, promised); return found; }
+  if (e.kind === "binop" && e.op === "==>") { down(e.left, opposite); down(e.right, promised); return found; }
+  if (e.kind === "unop" && e.op === "!") return down(e.expr, opposite);
+  if (e.kind === "forall" || e.kind === "exists") return down(e.body, promised);
+  if (e.kind === "conditional") { down(e.cond, undefined); down(e.then, promised); down(e.else, promised); return found; }
+  for (const [key, value] of Object.entries(e)) {
+    if (key === "ty" || key === "varTy") continue;
+    for (const child of Array.isArray(value) ? value : [value]) if (child && typeof child === "object") down(child, undefined);
+  }
+  return found;
 }
 
 /** The names an IR expression reads, bound or not. */
@@ -10680,12 +10712,15 @@ function clauseProblems(info, subset, pin, contracts = new Set()) {
     return { admitted, refused: group.map((clause, index) => admitted.has(clause) ? [] : inClause(clause, known).map(problem => ({ ...problem, index: index + 1 }))) };
   };
   const externs = externsOf(info).filter(entry => contracts.has(entry.name));
+  const functions = new Set([...info.functions ?? [], ...externsOf(info)].map(fn => fn.name));
+  const records = new Set((Array.isArray(info.typeDecls) ? info.typeDecls : []).filter(decl => !["string-union", "alias"].includes(decl?.kind) || (decl.kind === "alias" && ["array", "map", "set", "tuple", "object", "user"].includes(decl.aliasOfTy?.kind))).map(decl => decl.name));
   for (const fn of [...info.functions ?? [], ...externs]) {
     if (externs.includes(fn)) {
       const params = new Set((fn.params ?? []).map(param => param.name));
       for (const kind of ["requires", "ensures"]) {
         for (const [at, clause] of fn[kind].entries()) {
-          for (const name of irUnresolved(clause, params)) problems.push({ function: fn.name, clause: kind, index: at + 1, read: name, construct: "contract-name", detail: `names \`${name}\`, which lsc resolves to nothing where it writes the contract: a misspelled name, or a const of the file, which comes after it. Lean then takes it as any value, or as a name of its own, and the contract says something else. Write the value itself` });
+          for (const same of irIdentities(clause, kind === "ensures", records)) problems.push({ function: fn.name, clause: kind, index: at + 1, read: irText(same), construct: "contract-identity", detail: `\`${irText(same)}\` compares two arrays, maps, sets or records. JavaScript asks whether they are one object, and Lean whether they hold the same, so a contract that ${kind === "ensures" ? "promises they differ" : "requires them to be one"} says something else in Lean. Say what holds of their contents` });
+          for (const name of irUnresolved(clause, params, functions)) problems.push({ function: fn.name, clause: kind, index: at + 1, read: name, construct: "contract-name", detail: `names \`${name}\`, which lsc resolves to nothing where it writes the contract: a misspelled name, a const of the file, which comes after it, or a function no code of the file calls. Lean then takes it as any value, or as a name of its own, and the contract says something else. Write what it stands for` });
         }
       }
     }
@@ -12100,8 +12135,13 @@ async function faithfulClauseProblemsIn(file, root, extracted, lsc) {
         return { ...line === undefined ? {} : { line }, detail: `${problem.function === undefined ? "" : `\`${problem.function}\`'s ${problem.clause} `}${problem.detail} (faithful subset: ${problem.construct})` };
     });
 }
-/** Whether `source` itself writes the contract of the extern `name`: an `//@ extern` line names it, or it is a function the file declares, on whose text a line with no name sits. */
-const writesContract = (source, name) => [...source.matchAll(/^[ \t]*\/\/@ extern[ \t]+(\S+)/gm)].some(match => match[1] === name) || [...source.matchAll(/\bfunction\s+([\p{L}_$][\p{L}\p{N}_$]*)/gu)].some(match => match[1] === name);
+/** Whether `source` itself writes the contract of the extern `name`: an `//@ extern` line names it, or the file's code declares a function of that name, on whose text a line with no name sits. */
+function writesContract(source, name) {
+    if ([...source.matchAll(/\/\/@ extern[ \t]+(\S+)/g)].some(match => match[1] === name))
+        return true;
+    const code = source.replace(/\/\*[^]*?\*\/|\/\/.*/g, "");
+    return [...code.matchAll(/\bfunction\s*\*?\s*([\p{L}_$][\p{L}\p{N}_$]*)/gu)].some(match => match[1] === name);
+}
 /** The line of the first `//@ <clause>` in function `name`, or in the contract an `//@ extern <name>` line opens, that holds `read`, or the function's own line. */
 function clauseLine(lines, name, clause, read) {
     const extern = lines.findIndex(line => /^\s*\/\/@ extern[ \t]+(\S+)/.exec(line)?.[1] === name);

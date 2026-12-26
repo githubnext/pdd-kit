@@ -3213,10 +3213,11 @@ test("real LemmaScript: the trust gate refuses an //@ extern contract that names
         assert.match(misspelled.out, /^proven {5}f {2}/m, "Lean accepts the proof, so nothing but the contract is wrong");
         assert.match(misspelled.out, /^CONTRACT {3}src\/pddtypo\.ts {2}the contract of up names limt, which nothing defines where lsc writes the contract, so Lean's axiom up_spec states it of every value of that name, which can prove anything: /m);
         assert.match(misspelled.out, /^UNFAITHFUL src\/pddtypo\.ts:3 {2}`up`'s ensures names `limt`, which lsc resolves to nothing where it writes the contract: /m);
-        // Lean has a `default` of its own, a const of the file comes after the contract, and a natural number stops at 0.
+        // Lean has a `default` and a `min` of its own, a const of the file comes after the contract, and a natural number stops at 0.
         for (const [limit, line] of [
             ["default", /^UNFAITHFUL src\/pddtypo\.ts:3 {2}`up`'s ensures names `default`, /m],
-            ["LIMIT", /^UNFAITHFUL src\/pddtypo\.ts:3 {2}`up`'s ensures names `LIMIT`, .* or a const of the file, which comes after it/m],
+            ["min(x, 0)", /^UNFAITHFUL src\/pddtypo\.ts:3 {2}`up`'s ensures names `min`, /m],
+            ["LIMIT", /^UNFAITHFUL src\/pddtypo\.ts:3 {2}`up`'s ensures names `LIMIT`, .* a const of the file, which comes after it/m],
         ] as const) {
             await writeFile(join(cwd, "src", "pddtypo.ts"), `${typo(limit, "x", "x")}const LIMIT = 10;\n`);
             await writeFile(join(cwd, "src", "pddtypo.proof.lean"), `import «pddtypo.def»\n\n${terminates}prove_correct f by\n  velvet_vcgen [f] with (expose_names; try finish)\n  all_goals simp [Pure.f]\n`);

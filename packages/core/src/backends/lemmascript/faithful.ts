@@ -111,9 +111,12 @@ export async function faithfulClauseProblemsIn(file: string, root: string, extra
   });
 }
 
-/** Whether `source` itself writes the contract of the extern `name`: an `//@ extern` line names it, or it is a function the file declares, on whose text a line with no name sits. */
-const writesContract = (source: string, name: string): boolean =>
-  [...source.matchAll(/^[ \t]*\/\/@ extern[ \t]+(\S+)/gm)].some(match => match[1] === name) || [...source.matchAll(/\bfunction\s+([\p{L}_$][\p{L}\p{N}_$]*)/gu)].some(match => match[1] === name);
+/** Whether `source` itself writes the contract of the extern `name`: an `//@ extern` line names it, or the file's code declares a function of that name, on whose text a line with no name sits. */
+function writesContract(source: string, name: string): boolean {
+  if ([...source.matchAll(/\/\/@ extern[ \t]+(\S+)/g)].some(match => match[1] === name)) return true;
+  const code = source.replace(/\/\*[^]*?\*\/|\/\/.*/g, "");
+  return [...code.matchAll(/\bfunction\s*\*?\s*([\p{L}_$][\p{L}\p{N}_$]*)/gu)].some(match => match[1] === name);
+}
 
 /** The line of the first `//@ <clause>` in function `name`, or in the contract an `//@ extern <name>` line opens, that holds `read`, or the function's own line. */
 function clauseLine(lines: readonly string[], name: string, clause: string, read: string | undefined): number | undefined {
