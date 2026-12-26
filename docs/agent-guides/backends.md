@@ -104,7 +104,7 @@ Each backend is tried at most one time, so resolution always ends. The tests are
 
 ## Trust gates
 
-`trust-kit/` builds the one file that a project commits, `.github/pdd-kit/trust-gate.mjs`. `pdd-kit tool BACKEND trust-gate` writes it with the code of only the backends that the project uses. `trust-gate --check` compares the committed file with the file that this PDD Kit writes. The gate's code is generated into two committed files: `packages/core/src/backends/trust-kit/body.mjs`, and `packages/core/src/backends/verus/trust-gate-body.mjs` for the Verus account. The Verus account files are `account.ts`, `vir.ts`, `vir-rules.ts`, `trust.ts`, `ascii.ts`, `rusttext.ts`, `derives.ts`, `justify.ts`, and `expand.ts`, in `packages/core/src/backends/verus/`. After a change to `trust-kit/`, to an account file, or to a module that they import, run these commands from the repository root:
+`trust-kit/` builds the one file that a project commits, `.github/pdd-kit/trust-gate.mjs`. `pdd-kit tool BACKEND trust-gate` writes it with the code of only the backends that the project uses. `trust-gate --check` compares the committed file with the file that this PDD Kit writes. The gate's code is generated into two committed files: `packages/core/src/backends/trust-kit/body.mjs`, and `packages/core/src/backends/verus/trust-gate-body.mjs` for the Verus account. The Verus account files are `account.ts`, `vir.ts`, `vir-rules.ts`, `trust.ts`, `ascii.ts`, `rusttext.ts`, `derives.ts`, `impl-heads.ts`, `justify.ts`, and `expand.ts`, in `packages/core/src/backends/verus/`. After a change to `trust-kit/`, to an account file, or to a module that they import, run these commands from the repository root:
 
 ```bash
 node packages/core/scripts/trust-gate.ts
@@ -148,7 +148,35 @@ A new backend needs a `cells` entry in `scripts/install-matrix.ts` for its layou
 
 ### Verus trust account
 
-[`verus/account.ts`](../../packages/core/src/backends/verus/account.ts) reads Verus's VIR log after macros, and the build's macro expansion (`-Zunpretty=expanded`, with the Rust of Verus). [`verus/justify.ts`](../../packages/core/src/backends/verus/justify.ts) matches each assumption with its `// TRUSTED:` comment. It prints `justified`, `MISSING`, or `STRAY` lines. Without a trust list, the account ends with the trust ledger's verdict: `trust account: justified` only when the run of every library and binary target shows each crate it builds verified whole, and nothing is refused, unread or incomplete. Verus's `--output-json` results provide that evidence. The run must emit one whole-crate document per built crate of the target's package, succeeding with no error. Each proof-oriented test (a function whose doc comment opens `/// pdd_spot`) is an obligation too, with or without a trust list. When sources hold one, each test build must also verify every built crate whole. Its evidence is a test target's run that shows each crate it builds verified whole and whose log holds that function. Otherwise the account prints `UNPROVEN` for each missing target run and each unverified SPOT, such as one never compiled or outside `verus!`. It ends `trust account: <n> problem(s): read the lines above`. A `/// pdd_spot` line that no function follows is refused as `SPOT FORM`. Each refuted test (`#[cfg(pdd_refute = "<name>")]`) is an obligation of its file in either mode. Its evidence is Verus rejecting it inside the test with every run read whole. Without such a run, it prints `NOT REFUTED` and `UNPROVEN`. Compared with a trust list (`--expect`), each difference from the list (`NOT LISTED`, `LISTED BUT NOT FOUND`) is a refusal. The list also names each impl that the build compiles and Verus doesn't verify, as `unsafe_impl Send for app::Handle` or `trait_impl Eq for app::Kept`. A generic impl is named with its parameters, arguments and bounds. A safe impl needs no such line when the log reports its own methods, by the source line it is written on, or its type's drop. The account refuses a build that compiles an impl whose head it can't read. The account ends `trust account: matches <file>` only when the ledger holds, including the run of every library and binary target, and ends `trust account: DIFFERS from <file>` otherwise.
+[`verus/account.ts`](../../packages/core/src/backends/verus/account.ts) reads Verus's VIR log after macros, and the build's macro expansion (`-Zunpretty=expanded`, with the Rust of Verus). [`verus/justify.ts`](../../packages/core/src/backends/verus/justify.ts) matches each assumption with its `// TRUSTED:` comment. It prints `justified`, `MISSING`, or `STRAY` lines. Without a trust list, the account ends with the trust ledger's verdict: `trust account: justified` only when the run of every library and binary target shows each crate it builds verified whole, and nothing is refused, unread or incomplete. Verus's `--output-json` results provide that evidence. The run must emit one whole-crate document per built crate of the target's package, succeeding with no error. Each proof-oriented test (a function whose doc comment opens `/// pdd_spot`) is an obligation too, with or without a trust list. When sources hold one, each test build must also verify every built crate whole. Its evidence is a test target's run that shows each crate it builds verified whole and whose log holds that function. Otherwise the account prints `UNPROVEN` for each missing target run and each unverified SPOT, such as one never compiled or outside `verus!`. It ends `trust account: <n> problem(s): read the lines above`. A `/// pdd_spot` line that no function follows is refused as `SPOT FORM`. Each refuted test (`#[cfg(pdd_refute = "<name>")]`) is an obligation of its file in either mode. Its evidence is Verus rejecting it inside the test with every run read whole. Without such a run, it prints `NOT REFUTED` and `UNPROVEN`. Compared with a trust list (`--expect`), each difference from the list (`NOT LISTED`, `LISTED BUT NOT FOUND`) is a refusal. The list must also name every impl that the build compiles and Verus doesn't verify, and all trust that only the sources show. See [What a trust list names](#what-a-trust-list-names). The account refuses a build that compiles an impl whose head it can't read. The account ends `trust account: matches <file>` only when the ledger holds, including the run of every library and binary target, and ends `trust account: DIFFERS from <file>` otherwise.
+
+<a id="what-a-trust-list-names"></a>
+
+<details>
+<summary>What a trust list names</summary>
+
+The `NOT LISTED` line prints each name, ready to copy into the list:
+
+| Kind | Example line | What it names |
+| --- | --- | --- |
+| Each trusted item of Verus's log | `external_body app::io::read_input` | The item's path. For a method of an impl, that path only numbers the impl (`app::impl&%0::eq`), so the impl needs a line of its own too. |
+| `unsafe_impl`, `trait_impl` | `unsafe_impl core::marker::Send for app::Handle` | Every impl that the build compiles and Verus doesn't verify, whatever the log reports of its methods or its type's drop. |
+| `linking_attribute` | `linking_attribute no_mangle on ffi::malloc in src/ffi.rs` | The attribute with its arguments, its item and its file. |
+| `build_only_attribute`, `build_only_module` | `build_only_module glue in src/lib.rs` | What the build alone applies or compiles. It needs its `// TRUSTED:` comment too, which lets the two expansions differ there. |
+| `external_trait_specification` | `external_trait_specification core::iter::Iterator by ExIterator in src/verus_specs.rs` | The trait that the spec is of, and the trait that declares it. |
+| `build_script` | `build_script build.rs` | The script. |
+
+`sourceTrust` in `justify.ts` collects the last four kinds for both modes, so a kind added there is asked for with a list and without one. No line approves a hand-written `#[automatically_derived]`, or a build-only attribute that isn't one framework macro on an item.
+
+An impl is named by what `rustc` resolves its head to, not by how the code writes it. [`verus/impl-heads.ts`](../../packages/core/src/backends/verus/impl-heads.ts) reads that from the build's HIR (`-Zunpretty=hir-tree`). An import, an alias of one type's name, and a trait that a dependency re-exports under another name each become the full path of the item they mean. The mode without a list uses the same names to tell which trait an impl is of. No line approves an impl whose head names one of these, because its meaning can change while the head stays the same:
+
+- An alias of more than one type's name, such as `type Shared = Arc<State>`.
+- An alias that another crate declares.
+- An associated type of a type that isn't a parameter of the impl, such as `<u8 as Pick>::Out`.
+
+The fix is to write the type itself in the impl.
+
+</details>
 
 <details>
 <summary>Build-versus-Verus parity (<code>expand.ts</code>)</summary>

@@ -186,7 +186,7 @@ The following table shows what each line means, and the fix:
 | `HAND-WRITTEN #[automatically_derived]` | An impl carries the mark that only a derive may write. | Remove the attribute. |
 | `FORGED` or `UNREAD` | A derive is not the compiler's own, or its expansion cannot be read. | See [Derives that need no comment](#derives-that-need-no-comment-verus). |
 | `VERUS:` or `NOT SET UP` | Verus is missing or not the pinned release, or the crate is not configured for Verus. | Follow the fix that the line names, such as `pdd-kit tool verus scaffold --crate CRATE`. |
-| `trust account: DIFFERS from trusted.txt` | A project in the earlier layout has a `trusted.txt` list that does not match. | Move the project in place. See [Move an existing project in place](#move-an-existing-project-in-place). |
+| `trust account: DIFFERS from trusted.txt` | A project in the earlier layout has a `trusted.txt` list that does not match. | Move the project in place. See [Move an existing project in place](#move-an-existing-project-in-place). To keep the list for now, review each `NOT LISTED` line and add its name, and remove each `LISTED BUT NOT FOUND` one. |
 
 After you fix the code, run `trust` again until it ends with `trust account: justified`.
 
