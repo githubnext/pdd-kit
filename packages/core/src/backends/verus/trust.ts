@@ -1,5 +1,5 @@
 import { attributeItem, bodylessSpec, crateOf, datatypeAudited, externalAudited, functionAudited, itemKey, lineKey, piecesInOrder, trustFlagAssumes } from "./trust-list-rules.ts";
-import { friendlyName, parentPath, printNode, type ImplName, type RustName, type VirLog, type VirPathText } from "./vir.ts";
+import { friendlyName, parentPath, type ImplName, type RustName, type VirLog, type VirPathText } from "./vir.ts";
 import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 /** A piece of the verified crate that Verus's own log shows is taken on trust, or an assumption. */
@@ -77,11 +77,8 @@ export function trustItems(log: VirLog, scope: TrustScope = {}): TrustItem[] {
     for (const assumption of fn.assumptions) at("assume", true, "an assume, an admit or an assume_ in the function, however a macro wrote it, is an unproven assumption, never a trusted piece", assumption);
     for (const call of fn.undeclaredCalls.filter(entry => entry.callee === undefined || !functions.has(entry.callee))) at("assume_externals_available_without_declaration", false, `calls ${call.callee === undefined ? "a function" : friendlyName(call.callee)}, which Verus has no declaration for, through assume_externals_available_without_declaration`, call);
   }
-  // The types whose Drop impl Verus checks: each verified `drop`'s impl is for the type its trait arguments name.
-  const verifiedDrops = new Set(log.functions.filter(fn => fn.attributes.get("is_drop") === "true").flatMap(fn => {
-    const kind = fn.kind;
-    return (kind === undefined ? undefined : /:trait_typ_args \(\(Typ Datatype \(Dt Path (\S+?)\)/.exec(printNode(kind))?.[1] as VirPathText | undefined) ?? [];
-  }));
+  // The types whose Drop impl Verus checks.
+  const verifiedDrops = new Set(log.functions.flatMap(fn => fn.dropOf ?? []));
   for (const datatype of log.datatypes) {
     // Who wrote the spec decides, not the type it is about: vstd's specs of the standard library's types are the
     // toolchain's, and the project's own spec of one (an `external_type_specification` of `std::net::IpAddr`) is trust.

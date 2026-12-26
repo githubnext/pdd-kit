@@ -33253,6 +33253,14 @@ function spanAt(span, fallback) {
     const { file, line } = parseSpan(span);
     return { file, line };
 }
+/** The datatype `T` that the first of a function's `:params` takes as `&mut T`, or undefined when it takes something else. */
+function mutablyBorrowed(params) {
+    const spanned = isList(params) ? params.i[0] : undefined;
+    const param = isList(spanned) ? spanned.i[2] : undefined;
+    const borrow = isList(param) ? fieldsOf(param).get("typ") : undefined;
+    const type = isList(borrow) && isAtom(borrow.i[1], "MutRef") ? borrow.i[2] : undefined;
+    return isList(type) && isAtom(type.i[1], "Datatype") ? pathOf(type.i[2]) : undefined;
+}
 /** The function in a `(@ "span" (Function …))` form. */
 function functionOf(form, spanText) {
     const body = form.i[2];
@@ -33286,6 +33294,7 @@ function functionOf(form, spanText) {
     return {
         path, span: { file: declared.file, line: declared.line, column: declared.column }, owningModule: pathText(fields.get("owning_module")) ?? "", mode: atomText(fields.get("mode")) ?? "", itemKind: printNode(fields.get("item_kind")),
         proxy: proxy !== undefined && !isAtom(proxy, "None") ? printNode(proxy) : undefined, attributes, assumptions, resolutions, undeclaredCalls, kind: fields.get("kind"),
+        dropOf: attributes.get("is_drop") === "true" ? mutablyBorrowed(fields.get("params")) : undefined,
     };
 }
 /** The span and the `(> …)` form of an expression, `(@@ "span" (> …) type)`, or undefined for any other node. */
@@ -33985,7 +33994,7 @@ return { crateOf, isVstdPath, isToolchainCrate, functionAudited, datatypeAudited
 // trust.ts
 const module_backends_verus_trust = (() => {
 const { attributeItem, bodylessSpec, crateOf, datatypeAudited, externalAudited, functionAudited, itemKey, lineKey, piecesInOrder, trustFlagAssumes } = module_backends_verus_trust_list_rules;
-const { friendlyName, parentPath, printNode } = module_backends_verus_vir;
+const { friendlyName, parentPath } = module_backends_verus_vir;
 const { printedPath } = module_workflows_lib_printed_path;
 /** What each trust item a `FunctionAttrs` flag adds means, by the item's id ({@link trustFlagId}). */
 const trustDetails = {
@@ -34032,11 +34041,8 @@ function trustItems(log, scope = {}) {
         for (const call of fn.undeclaredCalls.filter(entry => entry.callee === undefined || !functions.has(entry.callee)))
             at("assume_externals_available_without_declaration", false, `calls ${call.callee === undefined ? "a function" : friendlyName(call.callee)}, which Verus has no declaration for, through assume_externals_available_without_declaration`, call);
     }
-    // The types whose Drop impl Verus checks: each verified `drop`'s impl is for the type its trait arguments name.
-    const verifiedDrops = new Set(log.functions.filter(fn => fn.attributes.get("is_drop") === "true").flatMap(fn => {
-        const kind = fn.kind;
-        return (kind === undefined ? undefined : /:trait_typ_args \(\(Typ Datatype \(Dt Path (\S+?)\)/.exec(printNode(kind))?.[1]) ?? [];
-    }));
+    // The types whose Drop impl Verus checks.
+    const verifiedDrops = new Set(log.functions.flatMap(fn => fn.dropOf ?? []));
     for (const datatype of log.datatypes) {
         // Who wrote the spec decides, not the type it is about: vstd's specs of the standard library's types are the
         // toolchain's, and the project's own spec of one (an `external_type_specification` of `std::net::IpAddr`) is trust.
@@ -39020,12 +39026,23 @@ async function cargoPackages(crate, run, graph) {
     const found = await cargoMetadata(crate, run, graph);
     return found.error !== undefined ? found : { packages: found.metadata.packages, ...found.metadata.workspace_root === undefined ? {} : { workspaceRoot: found.metadata.workspace_root } };
 }
-/** The facts `VirFacts` holds, read from the log of the crate `crate`: trait-impl methods of every mode, spec and proof ones among them. */
+/**
+ * The facts `VirFacts` holds, read from the log of the crate `crate`: trait-impl methods of every mode, spec and proof
+ * ones among them, and each `drop` Verus checks, which its log names no trait for but in the impl's own form.
+ */
 function virFacts(log, crate) {
     const methods = [];
     for (const fn of log.functions) {
         const kind = fn.kind;
-        if (fn.owningModule.split("::")[0] !== crate || kind === undefined || kind.t !== "list" || kind.i[1]?.t !== "atom" || kind.i[1].s !== "TraitMethodImpl")
+        if (fn.owningModule.split("::")[0] !== crate)
+            continue;
+        const at = { file: fn.span.file, line: fn.span.line, column: fn.span.column ?? 1, exec: fn.mode === "Exec" };
+        const dropped = fn.dropOf === undefined ? undefined : log.traitImpls.get(parentPath(fn.path));
+        if (fn.dropOf !== undefined && dropped !== undefined) {
+            methods.push({ ...at, impl: parentPath(fn.path), trait: dropped, self: fn.dropOf });
+            continue;
+        }
+        if (kind === undefined || kind.t !== "list" || kind.i[1]?.t !== "atom" || kind.i[1].s !== "TraitMethodImpl")
             continue;
         const fields = fieldsOf(kind);
         const impl = pathText(fields.get("impl_path"));
@@ -39033,7 +39050,7 @@ function virFacts(log, crate) {
         if (impl === undefined || trait === undefined)
             continue;
         const self = /^\(\(Typ Datatype \(Dt Path ([^\s()]+)\)/.exec(printNode(fields.get("trait_typ_args") ?? { t: "atom", s: "" }))?.[1];
-        methods.push({ file: fn.span.file, line: fn.span.line, column: fn.span.column ?? 1, exec: fn.mode === "Exec", impl, trait, ...self === undefined ? {} : { self } });
+        methods.push({ ...at, impl, trait, ...self === undefined ? {} : { self } });
     }
     return { traits: new Set([...log.traits, ...log.traitImpls.values()].map(trait => lastRustSegment(friendlyName(trait)))), types: new Set(log.datatypes.filter(entry => !entry.proxy).map(entry => friendlyName(entry.path))), methods };
 }

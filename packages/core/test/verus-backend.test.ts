@@ -1058,6 +1058,12 @@ test("the VIR reader and trust printer read logs Verus wrote: every function by 
     assert.throws(() => parseVir("(a \"b"), /never ends/);
 });
 
+test("a Drop impl Verus checks is no trusted item, on a generic type too, and one written outside verus! is", async () => {
+    const log = readVirLog(await readFile(join(fixtures, "vir", "verified-drop.vir"), "utf8"));
+    assert.deepEqual(log.functions.map(entry => [entry.path, entry.dropOf]), [["dropper::impl&%1::drop", "dropper::t%Checked"], ["dropper::impl&%2::drop", "dropper::t%Held"]]);
+    assert.deepEqual(trustItems(log, { crate: "dropper" }).filter(item => !item.ignored).map(item => [item.id, item.path, `${item.file}:${item.line}`]), [["drop", "dropper::t%Ignored", "src/lib.rs:25"]]);
+});
+
 test("the VIR reader keeps each path as Verus prints it, so no two items Verus keeps apart are one, and friendlyName gives its Rust name: each name without its namespace or disambiguator, a foreign block left out", async () => {
     const log = readVirLog(await readFile(join(fixtures, "vir", "paths.vir"), "utf8"));
     const ours = <Text extends string>(paths: Iterable<Text>) => [...paths].filter(path => path.startsWith("paths::"));

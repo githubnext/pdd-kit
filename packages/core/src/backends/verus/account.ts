@@ -139,18 +139,28 @@ type VirFacts = { traits: Set<RustName>; types: Set<RustName>; methods: VirMetho
  */
 type VirMethod = { file: string; line: number; column: number; exec: boolean; impl: VirPathText; trait: VirPathText; self?: VirPathText };
 
-/** The facts `VirFacts` holds, read from the log of the crate `crate`: trait-impl methods of every mode, spec and proof ones among them. */
+/**
+ * The facts `VirFacts` holds, read from the log of the crate `crate`: trait-impl methods of every mode, spec and proof
+ * ones among them, and each `drop` Verus checks, which its log names no trait for but in the impl's own form.
+ */
 function virFacts(log: VirLog, crate: string): VirFacts {
   const methods: VirMethod[] = [];
   for (const fn of log.functions) {
     const kind = fn.kind;
-    if (fn.owningModule.split("::")[0] !== crate || kind === undefined || kind.t !== "list" || kind.i[1]?.t !== "atom" || kind.i[1].s !== "TraitMethodImpl") continue;
+    if (fn.owningModule.split("::")[0] !== crate) continue;
+    const at = { file: fn.span.file, line: fn.span.line, column: fn.span.column ?? 1, exec: fn.mode === "Exec" };
+    const dropped = fn.dropOf === undefined ? undefined : log.traitImpls.get(parentPath(fn.path));
+    if (fn.dropOf !== undefined && dropped !== undefined) {
+      methods.push({ ...at, impl: parentPath(fn.path), trait: dropped, self: fn.dropOf });
+      continue;
+    }
+    if (kind === undefined || kind.t !== "list" || kind.i[1]?.t !== "atom" || kind.i[1].s !== "TraitMethodImpl") continue;
     const fields = fieldsOf(kind);
     const impl = pathText(fields.get("impl_path"));
     const trait = pathText(fields.get("trait_path"));
     if (impl === undefined || trait === undefined) continue;
     const self = /^\(\(Typ Datatype \(Dt Path ([^\s()]+)\)/.exec(printNode(fields.get("trait_typ_args") ?? { t: "atom", s: "" }))?.[1] as VirPathText | undefined;
-    methods.push({ file: fn.span.file, line: fn.span.line, column: fn.span.column ?? 1, exec: fn.mode === "Exec", impl, trait, ...self === undefined ? {} : { self } });
+    methods.push({ ...at, impl, trait, ...self === undefined ? {} : { self } });
   }
   return { traits: new Set([...log.traits, ...log.traitImpls.values()].map(trait => lastRustSegment(friendlyName(trait)))), types: new Set(log.datatypes.filter(entry => !entry.proxy).map(entry => friendlyName(entry.path))), methods };
 }
