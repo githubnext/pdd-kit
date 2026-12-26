@@ -6496,40 +6496,34 @@ function macroBodies(code) {
  * input, which may write any of it out as code, so its matchers aren't read as ones. `verus!` writes its items as they are.
  */
 function macroMatchers(code) {
-    const definitions = new Map([...code.matchAll(/\bmacro_rules\s*!\s*(?:r#)?[A-Za-z_][A-Za-z0-9_]*\s*[({[]/g)].map(match => [match.index, match.index + match[0].length - 1]));
-    const bodies = new Set(definitions.values());
+    const bodies = new Map(macroBodies(code).map(body => [body.open, body.close]));
     const handed = (open) => !bodies.has(open) && /!\s*(?:(?:r#)?[A-Za-z_][A-Za-z0-9_]*\s*)?$/.test(code.slice(Math.max(0, open - 128), open)) && !/(?<![A-Za-z0-9_:])verus\s*!\s*$/.test(code.slice(Math.max(0, open - 32), open));
     const matchers = [];
-    // The open brackets around each definition, with how many of them hand what they hold to a macro.
+    // Whether each open bracket hands what it holds to a macro, and how many do.
     const around = [];
     let handedAround = 0;
     for (let at = 0; at < code.length; at++) {
-        const body = definitions.get(at);
-        if (body !== undefined && handedAround === 0) {
-            const close = closingBracket(code, body) - 1;
-            let start = body + 1;
-            for (let read = start; read < close;) {
-                if ("([{".includes(code[read]))
-                    read = closingBracket(code, read);
-                else if (code.startsWith("=>", read)) {
-                    matchers.push({ start, end: read });
-                    read += 2;
-                    while (read < close && /\s/.test(code[read]))
-                        read++;
-                    read = "([{".includes(code[read]) ? closingBracket(code, read) : read;
-                    start = read;
-                }
-                else
-                    read++;
+        if (")]}".includes(code[at]) && around.pop())
+            handedAround--;
+        if (!"([{".includes(code[at]))
+            continue;
+        const close = handedAround === 0 ? bodies.get(at) : undefined;
+        around.push(handed(at));
+        if (around.at(-1))
+            handedAround++;
+        // Each rule is its matcher, a `=>`, and its transcriber, which one pair of brackets holds.
+        let depth = 0;
+        let start = at + 1;
+        for (let read = at + 1; close !== undefined && read < close - 1; read++) {
+            if ("([{".includes(code[read]))
+                depth++;
+            else if (")]}".includes(code[read]) && --depth === 0)
+                start ??= read + 1;
+            else if (depth === 0 && start !== undefined && code.startsWith("=>", read)) {
+                matchers.push({ start, end: read });
+                start = undefined;
             }
         }
-        if ("([{".includes(code[at])) {
-            around.push(handed(at));
-            if (around.at(-1))
-                handedAround++;
-        }
-        else if (")]}".includes(code[at]) && around.pop())
-            handedAround--;
     }
     return matchers;
 }
@@ -6777,14 +6771,14 @@ function placeInList(source, at, file) {
  * installs an item by other means than its name, each module only the build compiles, each attribute the build alone
  * applies and each build script. `refused` holds a line for each form no reason makes trusted: a hand-written
  * `#[automatically_derived]`, a build-only attribute that is no framework's macro on an item, and a build script that
- * can't be read. Each path is printed from `crate`.
+ * can't be read. `show` names a file by its path from the crate.
  */
-function sourceTrust(sources, crate, buildScripts = []) {
+function sourceTrust(sources, show, buildScripts = []) {
     const sites = [];
     const refused = [];
-    const fromCrate = (path) => relative(crate, path).split(sep).join("/");
     for (const source of sources) {
-        const file = fromCrate(source.path);
+        const file = show(source.path);
+        const lineAt = lineStarts(source.code);
         const where = (line) => `${printedPath(file)}:${line}`;
         const { literals } = maskRust(source.text);
         /** The attribute at `at` as the list writes it: whole, its arguments included, without its brackets. */
@@ -6794,13 +6788,13 @@ function sourceTrust(sources, crate, buildScripts = []) {
         };
         for (const attribute of attributes(source.code)) {
             if (/(?<![A-Za-z0-9_])automatically_derived(?![A-Za-z0-9_])/.test(plainAttribute(attribute.inner))) {
-                refused.push(`HAND-WRITTEN #[automatically_derived]  ${where(lineOf(source.code, attribute.start))}  (Verus reads an impl marked so as a derive's own and checks it differently, so only a derive may write it)`);
+                refused.push(`HAND-WRITTEN #[automatically_derived]  ${where(lineAt(attribute.start))}  (Verus reads an impl marked so as a derive's own and checks it differently, so only a derive may write it)`);
             }
             if (!/\bexternal_trait_specification\b/.test(attribute.inner))
                 continue;
             const start = pastAttributes(source.code, attribute.end);
             const after = /^(?:pub(?:\s*\([^)]*\))?\s+)?trait\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(source.code.slice(start));
-            const line = lineOf(source.code, after ? start + after[0].length - after[1].length : attribute.end);
+            const line = lineAt(after ? start + after[0].length - after[1].length : attribute.end);
             // The trait it is of is named inside: `type ExternalTraitSpecificationFor: core::iter::Iterator;`.
             const open = source.code.indexOf("{", start);
             const of = after === null || open < 0 ? undefined : /\bExternalTraitSpecificationFor\s*:([^;]*);/.exec(source.code.slice(open, closingBracket(source.code, open)))?.[1];
@@ -6819,7 +6813,7 @@ function sourceTrust(sources, crate, buildScripts = []) {
     }
     for (const script of buildScripts) {
         const source = sources.find(entry => entry.path === script);
-        const file = fromCrate(script);
+        const file = show(script);
         if (source === undefined)
             refused.push(`MISSING    build script ${printedPath(file)}  (it can't be read, so its TRUSTED comment can't be checked)`);
         else
@@ -6879,7 +6873,7 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
         }
         add({ label: `${item.id} ${friendlyName(item.path)}`, source, line: item.line, item: item.path });
     }
-    const written = sourceTrust(sources, crate, buildScripts);
+    const written = sourceTrust(sources, path => relative(crate, path).split(sep).join("/"), buildScripts);
     for (const site of written.sites)
         add(site);
     for (const site of resolved?.sites ?? [])
@@ -10945,7 +10939,10 @@ function buildFolders(crate, metadata, project = projectRootOf(crate)) {
     }, split[0].length));
     return { base: common.join(sep) || sep, folders, packages };
 }
-/** A copy of `build`'s folders in a new temporary folder, each at its place under `base`, build output and version control left out. */
+/**
+ * A copy of `build`'s folders in a new temporary folder, each at its place under `base`, build output and version control
+ * left out.
+ */
 async function copyBuild(build) {
     const root = realPath(await mkdtemp(join(tmpdir(), "pdd-kit-verus-copy-")));
     const at = (path) => {
@@ -10956,8 +10953,15 @@ async function copyBuild(build) {
     };
     const copy = { at, original: text => text.split(root).join(build.base), remove: () => rm(root, { recursive: true, force: true }) };
     try {
-        for (const folder of build.folders)
-            await cp(folder, at(folder), { recursive: true, filter: source => !/(^|[\\/])(target|\.git|node_modules|\.lake)$/.test(source) });
+        for (const folder of build.folders) {
+            await cp(folder, at(folder), { recursive: true, filter: source => {
+                    if (/(^|[\\/])(target|\.git|node_modules|\.lake)$/.test(source))
+                        return false;
+                    if (/[\r\n]/.test(relative(folder, source)))
+                        copy.broken ??= source;
+                    return true;
+                } });
+        }
     }
     catch (error) {
         await copy.remove();
@@ -11632,11 +11636,8 @@ async function compiledImpls(crate, packageName, crateName, flags, edition, run,
     const copy = await copyBuild(build);
     try {
         // rustc prints each file's name as it is among the lines of its records, so a name with a line break could write some.
-        for (const folder of build.folders)
-            for (const name of await readdir(copy.at(folder), { recursive: true })) {
-                if (/[\r\n]/.test(name))
-                    return { error: `a file's name holds a line break, ${printedPath(name)}, so rustc's records of the build can't be read: rename it` };
-            }
+        if (copy.broken !== undefined)
+            return { error: `a file's name holds a line break, ${printedPath(copy.broken)}, so rustc's records of the build can't be read: rename it` };
         // Each source as the copy holds it: its text there, and the marks put in it, by where in the source each goes.
         const copied = new Map();
         for (const source of new Set(sites.map(site => site.source))) {
@@ -13681,7 +13682,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
             // A binary's log reports its library's items again: the same item at the same place is one to list.
             const places = new Map(all.filter(item => !compilersItems.has(item)).map(item => [itemPlace(item), item]));
             // What only the sources show is held to the list too, as the account without one holds it to its TRUSTED comment.
-            const written = sourceTrust(sources, resolve(crate), buildScripts);
+            const written = sourceTrust(sources, path => pathFrom(crate, path), buildScripts);
             const beside = written.sites.map(({ listed, source, line, at }) => ({ ...listed, identity: `${source.path}:${at}`, file: pathFrom(crate, source.path), line }));
             const compared = compareTrust([...places.values()], expected, expectFile, [...listedImpls, ...beside]);
             lines.push(compared.header, ...[...compared.differences, ...written.refused, ...unfound].map(difference => ledger.refusal(difference)));

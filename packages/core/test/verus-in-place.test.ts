@@ -642,7 +642,7 @@ test("a trust list names what only the sources show by its attribute, its item a
         "impl Clone for Two { fn clone(&self) -> Two { Two } }",
         "",
     ].join("\n"));
-    const { sites, refused } = sourceTrust([await readSource(lib), await readSource(build)], dir, [build, join(dir, "gone.rs")]);
+    const { sites, refused } = sourceTrust([await readSource(lib), await readSource(build)], path => relative(dir, path).split(sep).join("/"), [build, join(dir, "gone.rs")]);
     const file = "src/lib\\u{20}\\u{23}1.rs";
     assert.deepEqual(sites.map(site => `${site.listed.id} ${site.listed.name}`), [
         `external_trait_specification core::iter::Iterator by ExIterator in ${file}`,

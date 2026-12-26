@@ -3,7 +3,7 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, delimiter, dirname, join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -192,6 +192,7 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
         "if (args[0] === 'metadata') console.log(JSON.stringify({ packages: packages.map(p => ({ id: 'path+file:///x#' + p.name + '@0.1.0', name: p.name, ...'metadata' in p ? { metadata: p.metadata } : {}, targets: p.targets.map(t => ({ kind: t.crateTypes ?? [t.kind], name: t.name, ...t.src ? { src_path: require('node:path').join(process.cwd(), t.src) } : {} })) })) }));",
         "else if (args[0] === 'clean') {}",
         "else if (args[0] === 'config') console.log(args.includes('json') ? '{}' : '');",
+        `else if (args.includes('-Zunpretty=hir-tree')) require('node:fs').writeFileSync(args[args.indexOf('-o') + 1], require(${JSON.stringify(join(fixtures, "fake-hir.cjs"))}).fakeHir(readFileSync(require('node:path').join(process.cwd(), 'src', 'lib.rs'), 'utf8'), args[args.indexOf('-p') + 1]));`,
         "else if (args.includes('-Zunpretty=expanded')) {",
         "  const extra = require('node:path').join(process.cwd(), 'verifier-extra.rs');",
         "  const pass = '#![feature(prelude_import)]\\n' + readFileSync(require('node:path').join(process.cwd(), 'src', 'lib.rs'), 'utf8') + (args[0] === 'verus' && args.includes('--bin') && require('node:fs').existsSync(extra) ? readFileSync(extra, 'utf8') : '');",
@@ -290,7 +291,7 @@ const notJustified = /^trust account: \d+ problem\(s\): read the lines above$/;
 
 test("differential, on logs Verus wrote: the committed gate prints exactly what `pdd-kit tool verus trust --expect` prints, and exits 0 only when the tool's last line says the account matches", async t => {
     const lemmas = "external_body increment::io::lemmas::read_input\nexternal_body increment::io::read_input\n";
-    const items = ["assume_specification core::time::impl&%0::as_secs", "external increment::ExtStruct", "external increment::OutsideStruct", "external increment::ext_inside", "external increment::impl&%1::m", "external increment::outside_plain", "external_body increment::Hidden", "external_body increment::impl&%0::trusted"].join("\n");
+    const items = ["assume_specification core::time::impl&%0::as_secs", "external increment::ExtStruct", "external increment::OutsideStruct", "external increment::ext_inside", "external increment::impl&%1::m", "external increment::outside_plain", "external_body increment::Hidden", "external_body increment::impl&%0::trusted", "trait_impl increment::Tr for increment::Opaque1"].join("\n");
     const partial = join(temporary("pdd-kit-partial-"), "partial.vir");
     t.after(() => rm(dirname(partial), { recursive: true, force: true }));
     await writeFile(partial, (await readFile(vir("lemmas-and-io.vir"), "utf8")).replace(/\(arch_word_bits[^\n]*\n?$/, ""));
@@ -323,6 +324,8 @@ test("differential, on logs Verus wrote: the committed gate prints exactly what 
     // One project for every case, each giving the stand-in its packages and the project its list: the account's folders,
     // made and checked the first time, are there for the rest (on Windows making each costs icacls and PowerShell).
     const { crate, env, list: packages } = await fakeProject(t, cases[0]!.packages);
+    // The impl of its own trait that items.vir says Verus ignores; the other logs know no such trait.
+    await appendFile(join(crate, "src", "lib.rs"), "impl Tr for Opaque1 { fn m(&self) -> u64 { self.a } }\n");
     await commitGate(crate);
     const project = dirname(dirname(crate));
     const list = join(crate, "trusted.txt");

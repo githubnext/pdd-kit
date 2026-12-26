@@ -334,33 +334,29 @@ function macroBodies(code: string): { open: number; close: number }[] {
  * input, which may write any of it out as code, so its matchers aren't read as ones. `verus!` writes its items as they are.
  */
 function macroMatchers(code: string): { start: number; end: number }[] {
-  const definitions = new Map([...code.matchAll(/\bmacro_rules\s*!\s*(?:r#)?[A-Za-z_][A-Za-z0-9_]*\s*[({[]/g)].map(match => [match.index!, match.index! + match[0].length - 1]));
-  const bodies = new Set(definitions.values());
+  const bodies = new Map(macroBodies(code).map(body => [body.open, body.close]));
   const handed = (open: number) => !bodies.has(open) && /!\s*(?:(?:r#)?[A-Za-z_][A-Za-z0-9_]*\s*)?$/.test(code.slice(Math.max(0, open - 128), open)) && !/(?<![A-Za-z0-9_:])verus\s*!\s*$/.test(code.slice(Math.max(0, open - 32), open));
   const matchers: { start: number; end: number }[] = [];
-  // The open brackets around each definition, with how many of them hand what they hold to a macro.
+  // Whether each open bracket hands what it holds to a macro, and how many do.
   const around: boolean[] = [];
   let handedAround = 0;
   for (let at = 0; at < code.length; at++) {
-    const body = definitions.get(at);
-    if (body !== undefined && handedAround === 0) {
-      const close = closingBracket(code, body) - 1;
-      let start = body + 1;
-      for (let read = start; read < close;) {
-        if ("([{".includes(code[read]!)) read = closingBracket(code, read);
-        else if (code.startsWith("=>", read)) {
-          matchers.push({ start, end: read });
-          read += 2;
-          while (read < close && /\s/.test(code[read]!)) read++;
-          read = "([{".includes(code[read]!) ? closingBracket(code, read) : read;
-          start = read;
-        } else read++;
+    if (")]}".includes(code[at]!) && around.pop()) handedAround--;
+    if (!"([{".includes(code[at]!)) continue;
+    const close = handedAround === 0 ? bodies.get(at) : undefined;
+    around.push(handed(at));
+    if (around.at(-1)) handedAround++;
+    // Each rule is its matcher, a `=>`, and its transcriber, which one pair of brackets holds.
+    let depth = 0;
+    let start: number | undefined = at + 1;
+    for (let read = at + 1; close !== undefined && read < close - 1; read++) {
+      if ("([{".includes(code[read]!)) depth++;
+      else if (")]}".includes(code[read]!) && --depth === 0) start ??= read + 1;
+      else if (depth === 0 && start !== undefined && code.startsWith("=>", read)) {
+        matchers.push({ start, end: read });
+        start = undefined;
       }
     }
-    if ("([{".includes(code[at]!)) {
-      around.push(handed(at));
-      if (around.at(-1)) handedAround++;
-    } else if (")]}".includes(code[at]!) && around.pop()) handedAround--;
   }
   return matchers;
 }
@@ -604,14 +600,14 @@ export type SourceSite = Omit<Site, "top"> & { listed: { id: string; name: strin
  * installs an item by other means than its name, each module only the build compiles, each attribute the build alone
  * applies and each build script. `refused` holds a line for each form no reason makes trusted: a hand-written
  * `#[automatically_derived]`, a build-only attribute that is no framework's macro on an item, and a build script that
- * can't be read. Each path is printed from `crate`.
+ * can't be read. `show` names a file by its path from the crate.
  */
-export function sourceTrust(sources: readonly Source[], crate: string, buildScripts: readonly string[] = []): { sites: SourceSite[]; refused: string[] } {
+export function sourceTrust(sources: readonly Source[], show: (path: string) => string, buildScripts: readonly string[] = []): { sites: SourceSite[]; refused: string[] } {
   const sites: SourceSite[] = [];
   const refused: string[] = [];
-  const fromCrate = (path: string) => relative(crate, path).split(sep).join("/");
   for (const source of sources) {
-    const file = fromCrate(source.path);
+    const file = show(source.path);
+    const lineAt = lineStarts(source.code);
     const where = (line: number) => `${printedPath(file)}:${line}`;
     const { literals } = maskRust(source.text);
     /** The attribute at `at` as the list writes it: whole, its arguments included, without its brackets. */
@@ -621,12 +617,12 @@ export function sourceTrust(sources: readonly Source[], crate: string, buildScri
     };
     for (const attribute of attributes(source.code)) {
       if (/(?<![A-Za-z0-9_])automatically_derived(?![A-Za-z0-9_])/.test(plainAttribute(attribute.inner))) {
-        refused.push(`HAND-WRITTEN #[automatically_derived]  ${where(lineOf(source.code, attribute.start))}  (Verus reads an impl marked so as a derive's own and checks it differently, so only a derive may write it)`);
+        refused.push(`HAND-WRITTEN #[automatically_derived]  ${where(lineAt(attribute.start))}  (Verus reads an impl marked so as a derive's own and checks it differently, so only a derive may write it)`);
       }
       if (!/\bexternal_trait_specification\b/.test(attribute.inner)) continue;
       const start = pastAttributes(source.code, attribute.end);
       const after = /^(?:pub(?:\s*\([^)]*\))?\s+)?trait\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(source.code.slice(start));
-      const line = lineOf(source.code, after ? start + after[0].length - after[1]!.length : attribute.end);
+      const line = lineAt(after ? start + after[0].length - after[1]!.length : attribute.end);
       // The trait it is of is named inside: `type ExternalTraitSpecificationFor: core::iter::Iterator;`.
       const open = source.code.indexOf("{", start);
       const of = after === null || open < 0 ? undefined : /\bExternalTraitSpecificationFor\s*:([^;]*);/.exec(source.code.slice(open, closingBracket(source.code, open)))?.[1];
@@ -641,7 +637,7 @@ export function sourceTrust(sources: readonly Source[], crate: string, buildScri
   }
   for (const script of buildScripts) {
     const source = sources.find(entry => entry.path === script);
-    const file = fromCrate(script);
+    const file = show(script);
     if (source === undefined) refused.push(`MISSING    build script ${printedPath(file)}  (it can't be read, so its TRUSTED comment can't be checked)`);
     else sites.push({ label: `build script ${printedPath(file)}, which runs before every build and can change what it compiles`, source, line: firstCodeLine(source), item: script, always: true, at: 0, listed: { id: "build_script", name: listWord(file) } });
   }
@@ -723,7 +719,7 @@ export function justify(items: readonly TrustItem[], sources: readonly Source[],
     }
     add({ label: `${item.id} ${friendlyName(item.path)}`, source, line: item.line, item: item.path });
   }
-  const written = sourceTrust(sources, crate, buildScripts);
+  const written = sourceTrust(sources, path => relative(crate, path).split(sep).join("/"), buildScripts);
   for (const site of written.sites) add(site);
   for (const site of resolved?.sites ?? []) add({ label: site.label, source: site.source, line: site.line, item: site.item, tags: site.tags });
   for (const line of [...written.refused, ...resolved?.missing ?? []]) {

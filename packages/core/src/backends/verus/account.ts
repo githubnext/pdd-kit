@@ -1026,11 +1026,15 @@ function buildFolders(crate: string, metadata: CargoMetadata, project = projectR
  * A copy of a build's folders (see copyBuild). `at(path)` is the one way to a place in it: where `path`, a file or a
  * folder under the build's `base`, is in the copy, named with its links followed, as cargo names it, wherever it was
  * opened from (a linked folder, a temporary folder under one); a path outside `base` fails. `original(text)` names the
- * copy's paths in `text` as the build's own, and `remove()` deletes the copy.
+ * copy's paths in `text` as the build's own, and `remove()` deletes the copy. `broken` is a file whose name holds a line
+ * break, when there is one.
  */
-type BuildCopy = { at: (path: string) => string; original: (text: string) => string; remove: () => Promise<void> };
+type BuildCopy = { at: (path: string) => string; original: (text: string) => string; remove: () => Promise<void>; broken?: string };
 
-/** A copy of `build`'s folders in a new temporary folder, each at its place under `base`, build output and version control left out. */
+/**
+ * A copy of `build`'s folders in a new temporary folder, each at its place under `base`, build output and version control
+ * left out.
+ */
 async function copyBuild(build: BuildFolders): Promise<BuildCopy> {
   const root = realPath(await mkdtemp(join(tmpdir(), "pdd-kit-verus-copy-")));
   const at = (path: string) => {
@@ -1040,7 +1044,13 @@ async function copyBuild(build: BuildFolders): Promise<BuildCopy> {
   };
   const copy: BuildCopy = { at, original: text => text.split(root).join(build.base), remove: () => rm(root, { recursive: true, force: true }) };
   try {
-    for (const folder of build.folders) await cp(folder, at(folder), { recursive: true, filter: source => !/(^|[\\/])(target|\.git|node_modules|\.lake)$/.test(source) });
+    for (const folder of build.folders) {
+      await cp(folder, at(folder), { recursive: true, filter: source => {
+        if (/(^|[\\/])(target|\.git|node_modules|\.lake)$/.test(source)) return false;
+        if (/[\r\n]/.test(relative(folder, source))) copy.broken ??= source;
+        return true;
+      } });
+    }
   } catch (error) {
     await copy.remove();
     throw error;
@@ -1715,9 +1725,7 @@ async function compiledImpls(crate: string, packageName: string, crateName: stri
   const copy = await copyBuild(build);
   try {
     // rustc prints each file's name as it is among the lines of its records, so a name with a line break could write some.
-    for (const folder of build.folders) for (const name of await readdir(copy.at(folder), { recursive: true })) {
-      if (/[\r\n]/.test(name)) return { error: `a file's name holds a line break, ${printedPath(name)}, so rustc's records of the build can't be read: rename it` };
-    }
+    if (copy.broken !== undefined) return { error: `a file's name holds a line break, ${printedPath(copy.broken)}, so rustc's records of the build can't be read: rename it` };
     // Each source as the copy holds it: its text there, and the marks put in it, by where in the source each goes.
     const copied = new Map<string, { source: Source; text: string; marks: { at: number; length: number }[] }>();
     for (const source of new Set(sites.map(site => site.source))) {
@@ -3614,7 +3622,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
       // A binary's log reports its library's items again: the same item at the same place is one to list.
       const places = new Map(all.filter(item => !compilersItems.has(item)).map(item => [itemPlace(item), item]));
       // What only the sources show is held to the list too, as the account without one holds it to its TRUSTED comment.
-      const written = sourceTrust(sources, resolve(crate), buildScripts);
+      const written = sourceTrust(sources, path => pathFrom(crate, path), buildScripts);
       const beside = written.sites.map(({ listed, source, line, at }) => ({ ...listed, identity: `${source.path}:${at}`, file: pathFrom(crate, source.path), line }));
       const compared = compareTrust([...places.values()], expected, expectFile, [...listedImpls, ...beside]);
       lines.push(compared.header, ...[...compared.differences, ...written.refused, ...unfound].map(difference => ledger.refusal(difference)));

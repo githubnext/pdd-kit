@@ -23,7 +23,6 @@
   {"rule": "LF-3", "file": "packages/core/src/backends/verus/justify.ts", "symbol": "buildOnlyAttributes", "count": 1, "reason": "pastAttributes' result, an offset in the source, plus a match's lengths, or the attribute's end, an offset attributes() read"},
   {"rule": "LF-3", "file": "packages/core/src/backends/verus/justify.ts", "symbol": "buildOnlyModules", "count": 1, "reason": "pastAttributes' result, an offset in the source, plus a position in the match"},
   {"rule": "LF-3", "file": "packages/core/src/backends/verus/justify.ts", "symbol": "externalRegions", "count": 1, "reason": "end is an offset in the source: pastAttributes' result, steps, and closingBracket's result"},
-  {"rule": "LF-3", "file": "packages/core/src/backends/verus/justify.ts", "symbol": "justify", "count": 2, "reason": "attribute.start and attribute.end are offsets attributes() read from the source, and the other is pastAttributes' result plus a match's lengths"},
   {"rule": "LF-3", "file": "packages/core/src/backends/verus/justify.ts", "symbol": "linkingAttributes", "count": 1, "reason": "attribute.start is an offset attributes() read from the source"},
   {"rule": "LF-3", "file": "packages/core/src/backends/verus/justify.ts", "symbol": "pastAttributes", "count": 1, "reason": "at is an offset its callers take from attributes() or an item, moved by steps and closingBracket's result"},
   {"rule": "LF-3", "file": "packages/core/src/backends/verus/justify.ts", "symbol": "unmatchedLinking", "count": 2, "reason": "place.at is an offset linkingPlaces read from the source"},
