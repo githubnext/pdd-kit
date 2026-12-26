@@ -534,7 +534,9 @@ test("real TLC: pdd-kit tool tla tlc exits 0 only on a pass, and 1 on a violated
     const main = join(await realpath(dir), "\u00e9", "Main.tla");
     const run = await tlaTools.tlc.run([main], signal());
     assert.equal(run.exitCode, 0, run.text);
-    assert.deepEqual([...new Set(await run.read!(dir, signal()))].sort(), ["Base.tla", "Main.cfg", "Main.tla"].map(name => join(dirname(main), name)));
+    const { read, sought } = await run.read!(dir, signal());
+    assert.deepEqual([...new Set(read)].sort(), ["Base.tla", "Main.cfg", "Main.tla"].map(name => join(dirname(main), name)));
+    assert.ok(sought.includes(join(dirname(main), "Naturals.tla")), "TLC reads a standard module from beside the spec when one is there");
     const violated = await tlc("violated.cfg");
     assert.equal(violated.code, 1, violated.text);
     assert.match(violated.text, /^COUNTEREXAMPLE: invariant Small is violated/);
@@ -574,7 +576,7 @@ test("real TLC: --config takes a configuration in any folder, names with spaces 
         const run = await exits(...file);
         assert.match(run.text, /^PASS: /, file.join("/"));
         assert.equal(run.exitCode, 0);
-        assert.deepEqual([...new Set(await run.read!(dir, signal()))].sort(), [join(dir, ...file), spec].sort());
+        assert.deepEqual([...new Set((await run.read!(dir, signal())).read)].sort(), [join(dir, ...file), spec].sort());
     }
     assert.match((await exits("other place", "Fails.cfg")).text, /^COUNTEREXAMPLE: invariant Small is violated/);
 });

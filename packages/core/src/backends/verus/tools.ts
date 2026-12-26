@@ -187,7 +187,8 @@ const trust: BackendGate = {
       read: async root => {
         const found = await cargoMetadata(crate, runIn(signal), true);
         if (found.error !== undefined) throw new Error(found.error);
-        return [...await verusReads(builds, crate, found.metadata, root), ...expect === undefined ? [] : [resolve(expect)]];
+        const { read, sought } = await verusReads(builds, crate, found.metadata, root);
+        return { read: [...read, ...expect === undefined ? [] : [resolve(expect)]], sought };
       },
     };
   },

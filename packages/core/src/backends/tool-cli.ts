@@ -18,7 +18,7 @@ import { repositoryRoot } from "../plans/plan-tests.ts";
 import { environmentShells, formatSessionEnvironment, sessionEnvironment, type EnvironmentShell } from "../session.ts";
 import { runProgress, progressSummary } from "../progress/progress-cli.ts";
 import { isPlanKey, keepsProgress, progressRoot } from "../progress/progress-record.ts";
-import { crateBoundary, fingerprintListing, issueReceipt, receiptTools, unboundFilesIn, unboundReason, worktreeState, type ReceiptTarget } from "../progress/receipts.ts";
+import { crateBoundary, fingerprintListing, gitFoldersOf, issueReceipt, receiptTools, unboundFilesIn, unboundReason, worktreeState, type ReceiptTarget } from "../progress/receipts.ts";
 import { backendGate, covers } from "../progress/step-rules.ts";
 import { trustGateFolderOf } from "./trust-kit/file.ts";
 import { recordGateSteps, type GateRun } from "../progress/record-steps.ts";
@@ -273,19 +273,20 @@ async function leaveReceipt(root: string, backend: string, tool: string, exitCod
     const unboundOf = unboundFilesIn(root, signal, listed);
     const own = [...await unboundOf(backend, targets), ...outside];
     // A gate that can't tell its files because one of its own is a link, say, has that file as the reason.
-    const found = await check.read(root, signal).then(files => filesToBind(root, files), (error: unknown) => {
+    const gitFolders = await gitFoldersOf(root, signal);
+    const found = await check.read(root, signal).then(given => filesToBind(root, given, gitFolders), (error: unknown) => {
       if (own.length === 0) throw error;
-      return { files: own, outside: [] };
+      return { files: own, absent: [], outside: [] };
     });
     // A file the build writes is usually ignored, and what it comes from is tracked, so git needn't read it.
     const reads = await listed();
-    const generated = check.generated.map(file => filesToBind(root, [file])).filter(({ files, outside }) => outside.length === 0 && files.every(reads));
-    const read = [...new Set([...found.files, ...generated.flatMap(({ files }) => files), ...found.outside])];
-    const unbound = [...new Set([...await unboundOf(backend, targets, read), ...outside])];
-    if (unbound.length === 0) return await issueReceipt(root, backend, tool, exitCode, targets, signal, check.before, read);
+    const generated = check.generated.map(file => filesToBind(root, { read: [file], sought: [] }, gitFolders)).filter(({ files, outside }) => outside.length === 0 && files.every(reads));
+    const files = { read: [...new Set([...found.files, ...generated.flatMap(({ files }) => files), ...found.outside])], absent: found.absent };
+    const unbound = [...new Set([...await unboundOf(backend, targets, files), ...outside])];
+    if (unbound.length === 0) return await issueReceipt(root, backend, tool, exitCode, targets, signal, check.before, files);
     refuse(unboundReason(unbound));
     // What it read still goes in the receipt, which shows nothing proven, for `proved` to name the reason again.
-    await issueReceipt(root, backend, tool, exitCode, targets, signal, "", read);
+    await issueReceipt(root, backend, tool, exitCode, targets, signal, "", files);
     return false;
   } catch (error) {
     io.err(`pdd-kit couldn't record this run for the progress record: ${error instanceof Error ? error.message : String(error)}\n`);

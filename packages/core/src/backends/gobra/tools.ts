@@ -90,6 +90,6 @@ export const gobraTools = {
     },
   },
   // Gobra and Go run on a copy of the packages' files that goInputs lists, and the gate refuses an import in any of them.
-  trust: trustTool("gobra", trustHelp, async (args, root) => [...(await goInputs(fileWords(args, ["--root"]).map(file => resolve(file)), root)).dependencies]),
+  trust: trustTool("gobra", trustHelp, async (args, root) => ({ read: [...(await goInputs(fileWords(args, ["--root"]).map(file => resolve(file)), root)).dependencies], sought: [] })),
   "trust-gate": trustGateTool("gobra"),
 } as const satisfies Readonly<Record<string, BackendTool | BackendGate>>;

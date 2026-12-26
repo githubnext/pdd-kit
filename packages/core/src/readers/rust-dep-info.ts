@@ -1,13 +1,13 @@
 import { printedText } from "../workflows/lib/printed-path.ts";
 import { whole } from "./whole.ts";
 
-/** Splits a rule's prerequisites at each blank no backslash escapes, and undoes the escapes, the only ones rustc and Cargo write. */
-const names = (text: string) => (text.match(/(?:\\ |\S)+/g) ?? []).map(unescaped);
+/** Splits a rule's prerequisites at each space no backslash escapes, and undoes the escapes, the only ones rustc and Cargo write: any other blank is part of a name. */
+const names = (text: string) => (text.match(/(?:\\ |[^ ])+/g) ?? []).map(unescaped);
 const unescaped = (name: string) => name.replaceAll("\\ ", " ");
 
 /**
  * The files a compile read, from the dependency file rustc or Cargo wrote of it: every prerequisite of its rules, as
- * written. Both write `target: file file…`, a blank in a name as `\ `; rustc then
+ * written. Both write `target: file file…`, a space in a name as `\ `; rustc then
  * writes a rule with no prerequisite for each file, and comments that name the environment it read. When those rules
  * are there, they must name the same files. It throws on a line that isn't one of theirs, on rules that disagree, and on a
  * text with no rule, so no file is dropped.

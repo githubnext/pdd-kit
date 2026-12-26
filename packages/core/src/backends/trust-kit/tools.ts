@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 
 import { leanAuditProgram } from "../lean-kit/audit.ts";
 import { UsageError, type ToolHelp } from "../tool-help.ts";
-import type { BackendGate } from "../types.ts";
+import type { BackendGate, FilesRead } from "../types.ts";
 import { lscLockName } from "../lemmascript/lsc-lock.ts";
 import { auditProgramFile, trustGateFile, trustGateFolder, trustGateFolderOf, writeTrustGate, type GateBackend } from "./file.ts";
 import { trustGate } from "./main.ts";
@@ -13,7 +13,7 @@ import { trustGate } from "./main.ts";
  * told in this command's own usage, not the committed script's. `reads` tells the files a run given `args` read, for its
  * receipt, adding to those the gate itself hands back.
  */
-export const trustTool = (backend: Exclude<GateBackend, "verus">, help: ToolHelp, reads: (args: readonly string[], root: string, signal: AbortSignal) => Promise<readonly string[]>): BackendGate => ({
+export const trustTool = (backend: Exclude<GateBackend, "verus">, help: ToolHelp, reads: (args: readonly string[], root: string, signal: AbortSignal) => Promise<FilesRead>): BackendGate => ({
   describe: help.summary,
   help,
   run: async (args, signal) => {
@@ -22,7 +22,10 @@ export const trustTool = (backend: Exclude<GateBackend, "verus">, help: ToolHelp
     for (const note of result.notes ?? []) process.stderr.write(`${note}\n`);
     // The gate's own reason, said as this command's, then this command's usage.
     if (result.exitCode === 2) throw new UsageError(`${result.text.split("\n")[0]!.replace(/^trust-gate \S+/, `pdd-kit tool ${backend} trust`)} Usage: ${[help.usage].flat().join(" ")}`);
-    return { ...result, read: async (root, signal) => [...result.read ?? [], ...await reads(args, root, signal)] };
+    return { ...result, read: async (root, signal) => {
+      const { read, sought } = await reads(args, root, signal);
+      return { read: [...result.read ?? [], ...read], sought };
+    } };
   },
 });
 

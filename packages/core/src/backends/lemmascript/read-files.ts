@@ -11,94 +11,103 @@ import { leanPlacesProgram, readLakeModules, readLeanPlaces } from "../../reader
 import { printedPath, printedTail } from "../../workflows/lib/printed-path.ts";
 import { containedFolder, type ContainedWrites } from "../contained-writes.ts";
 import { pinnedLeanEnvironment } from "../lean-kit/elan.ts";
+import { nearestPlaces } from "../sought.ts";
+import type { FilesRead } from "../types.ts";
 import { leanBase, leanFile, leanModule } from "./lean-modules.ts";
 import { lakePackage, lscTypeScript, moduleSpecifiers } from "./trust.ts";
 import { unitInputs } from "./unit.ts";
 
 /** What this reads with of the compiler lsc carries, beside what the trust gate does. */
 type SourceFile = { fileName: string; statements: readonly { kind: number; name?: { kind: number; text?: string } }[] };
-type Compiler = Omit<NonNullable<ReturnType<typeof lscTypeScript>>, "createProgram"> & {
+/** Where TypeScript found a module or a type package, the link it went through when that is another path, and each path it tried and found nothing at. */
+type Found = { resolvedFileName?: string; originalPath?: string };
+type Lookups = { failedLookupLocations?: readonly string[]; affectingLocations?: readonly string[] };
+type Compiler = Omit<NonNullable<ReturnType<typeof lscTypeScript>>, "createProgram" | "resolveModuleName"> & {
+  resolveModuleName(name: string, from: string, options: Record<string, unknown>, host: object): Lookups & { resolvedModule?: Found };
   createProgram(options: { rootNames: string[]; options: Record<string, unknown> }): { getSourceFiles(): readonly SourceFile[] };
   isExternalModule(file: SourceFile): boolean;
   preProcessFile(text: string, readImports: boolean, detectJavaScript: boolean): Record<"referencedFiles" | "importedFiles" | "typeReferenceDirectives", { fileName: string }[]>;
-  resolveTypeReferenceDirective(name: string, from: string, options: Record<string, unknown>, host: object): { resolvedTypeReferenceDirective?: { resolvedFileName?: string } };
+  resolveTypeReferenceDirective(name: string, from: string, options: Record<string, unknown>, host: object): Lookups & { resolvedTypeReferenceDirective?: Found };
 };
 
-/** The nearest file named `name` at or above `folder`, as lsc and TypeScript look for their settings. */
-function nearest(name: string, folder: string): string | undefined {
-  for (let dir = folder; ; dir = dirname(dir)) {
-    if (existsSync(join(dir, name))) return join(dir, name);
-    if (dirname(dir) === dir) return undefined;
-  }
-}
+/** lsc's program for one tsconfig.json: the files it holds, its options, and those its imports were followed from, which another program's options can resolve elsewhere. */
+type Project = { rootNames: Set<string>; options: Record<string, unknown>; followed: Set<string> };
 
 /**
  * The TypeScript `files` are read with: each file they import, reference or re-export, however deep, each file of the
  * program lsc reads them in that declares names for every other (a script, or a module that augments another), and the
- * settings that say what that program is. A package's file is listed but not followed, since its lockfile pins it whole.
+ * settings that say what that program is; and where TypeScript and lsc looked for a nearer file first, but in packages. A
+ * package's file is listed but not followed, since its lockfile pins it whole.
  */
-function typeScriptRead(files: readonly string[]): string[] {
+function typeScriptRead(files: readonly string[], root: string): FilesRead {
   const lsc = lscTypeScript();
   if (lsc === undefined) throw new Error("TypeScript's compiler, which the pinned lsc carries, can't be loaded, so the files the unit imports can't be told");
   const ts = lsc as unknown as Compiler;
   const read = new Set<string>();
+  const sought = new Set<string>();
   const settings = { ...ts.sys, readFile: (path: string) => { read.add(resolve(path)); return ts.sys.readFile(path); } };
   /** lsc's program for each tsconfig.json, by its path, with the files it holds; `""` for files with none. */
-  const projects = new Map<string, { rootNames: Set<string>; options: Record<string, unknown> }>();
+  const projects = new Map<string, Project>();
   const projectOf = (file: string) => {
     const config = ts.findConfigFile(dirname(file), path => ts.sys.fileExists(path)) ?? "";
     let project = projects.get(config);
     if (project === undefined) {
       const parsed = config === "" ? undefined : ts.parseJsonConfigFileContent(ts.readConfigFile(config, settings.readFile).config, settings, dirname(config));
-      project = { rootNames: new Set((parsed?.fileNames ?? []).map(name => resolve(name))), options: { ...parsed?.options, allowJs: true } };
+      project = { rootNames: new Set((parsed?.fileNames ?? []).map(name => resolve(name))), options: { ...parsed?.options, allowJs: true }, followed: new Set() };
       projects.set(config, project);
     }
     return project;
   };
-  const followed = new Set<string>();
-  const follow = (first: string, options: Record<string, unknown>) => {
+  const isPackaged = (path: string) => /[\\/]node_modules[\\/]/.test(path);
+  /** The file a lookup found, if any, with the link it went through read too, and each place it tried first sought. */
+  const found = (lookup: Lookups, at: Found | undefined): string[] => {
+    for (const path of [...lookup.failedLookupLocations ?? [], ...lookup.affectingLocations ?? []]) if (!isPackaged(path)) sought.add(resolve(path));
+    if (at?.originalPath !== undefined) read.add(resolve(at.originalPath));
+    return at?.resolvedFileName === undefined ? [] : [resolve(at.resolvedFileName)];
+  };
+  const follow = (first: string, { options, followed }: Project) => {
     const queue = [first];
     while (queue.length > 0) {
       const file = queue.pop()!;
       if (followed.has(file)) continue;
       followed.add(file);
       read.add(file);
-      if (/[\\/]node_modules[\\/]/.test(file)) continue;
+      if (isPackaged(file)) continue;
       // As TypeScript itself reads it: what it imports, wherever that is, is what the unit was read with.
       const text = ts.sys.readFile(file);
       if (text === undefined) throw new Error(`${printedPath(file)}, which the unit imports, can't be read, so what it imports can't be told`);
-      const found = ts.preProcessFile(text, true, true);
-      for (const { fileName } of found.referencedFiles) queue.push(resolve(dirname(file), fileName));
-      for (const specifier of new Set([...found.importedFiles.map(entry => entry.fileName), ...moduleSpecifiers(lsc, file, text)])) {
-        const target = ts.resolveModuleName(specifier, file, options, ts.sys).resolvedModule?.resolvedFileName;
-        if (target !== undefined) queue.push(resolve(target));
+      const names = ts.preProcessFile(text, true, true);
+      for (const { fileName } of names.referencedFiles) queue.push(resolve(dirname(file), fileName));
+      for (const specifier of new Set([...names.importedFiles.map(entry => entry.fileName), ...moduleSpecifiers(lsc, file, text)])) {
+        const lookup = ts.resolveModuleName(specifier, file, options, ts.sys);
+        queue.push(...found(lookup, lookup.resolvedModule));
       }
-      for (const { fileName } of found.typeReferenceDirectives) {
-        const target = ts.resolveTypeReferenceDirective(fileName, file, options, ts.sys).resolvedTypeReferenceDirective?.resolvedFileName;
-        if (target !== undefined) queue.push(resolve(target));
+      for (const { fileName } of names.typeReferenceDirectives) {
+        const lookup = ts.resolveTypeReferenceDirective(fileName, file, options, ts.sys);
+        queue.push(...found(lookup, lookup.resolvedTypeReferenceDirective));
       }
     }
   };
   for (const file of files) {
     const project = projectOf(file);
     project.rootNames.add(file);
-    follow(file, project.options);
-    const config = nearest("lemmascript.json", dirname(file));
-    if (config !== undefined) read.add(config);
+    follow(file, project);
+    for (const name of ["tsconfig.json", "lemmascript.json"]) for (const place of nearestPlaces([name], dirname(file), root)) sought.add(place);
   }
-  for (const { rootNames, options } of projects.values()) {
-    for (const source of ts.createProgram({ rootNames: [...rootNames], options }).getSourceFiles()) {
+  for (const project of projects.values()) {
+    for (const source of ts.createProgram({ rootNames: [...project.rootNames], options: project.options }).getSourceFiles()) {
       const augments = ({ kind, name }: SourceFile["statements"][number]) => kind === ts.SyntaxKind.ModuleDeclaration && (name?.kind === ts.SyntaxKind.StringLiteral || name?.text === "global");
       const everywhere = (!ts.isExternalModule(source) && !source.fileName.endsWith(".json")) || source.statements.some(augments);
-      if (everywhere) follow(resolve(source.fileName), options);
+      if (everywhere) follow(resolve(source.fileName), project);
     }
   }
-  return [...read];
+  return { read: [...read], sought: [...sought] };
 }
 
 /** The Lean source of each module the proofs of `files` import, however deep, and what tells Lake where each is. */
-async function leanRead(files: readonly string[], root: string, project: ContainedWrites): Promise<string[]> {
+async function leanRead(files: readonly string[], root: string, project: ContainedWrites): Promise<FilesRead> {
   const read = new Set<string>();
+  const sought = new Set<string>();
   const packages = new Map<string, Set<string>>();
   for (const file of files) {
     const base = leanBase(file, (await project.read(file))?.text ?? "");
@@ -108,6 +117,7 @@ async function leanRead(files: readonly string[], root: string, project: Contain
       if (pkg === undefined) throw new Error(`${printedPath(file)} has no Lake package, so the Lean modules its proof imports can't be told`);
       packages.set(pkg, (packages.get(pkg) ?? new Set()).add(leanModule(base, part)));
       read.add(leanFile(base, part));
+      for (const place of nearestPlaces(["package.json"], dirname(file), root)) sought.add(place);
     }
   }
   for (const [pkg, modules] of packages) {
@@ -131,18 +141,19 @@ async function leanRead(files: readonly string[], root: string, project: Contain
     const pinned = (await project.read(manifest))?.text;
     const required = pinned === undefined ? [] : (JSON.parse(pinned) as { packages?: { type?: unknown; dir?: unknown }[] }).packages ?? [];
     for (const folder of [pkg, ...required.flatMap(entry => entry.type === "path" && typeof entry.dir === "string" ? [resolve(pkg, entry.dir)] : [])]) {
-      for (const name of ["lakefile.lean", "lakefile.toml", "lake-manifest.json", "lean-toolchain"]) if (existsSync(join(folder, name))) read.add(join(folder, name));
+      for (const name of ["lakefile.lean", "lakefile.toml", "lake-manifest.json", "lean-toolchain"]) sought.add(join(folder, name));
     }
   }
-  return [...read];
+  return { read: [...read], sought: [...sought] };
 }
 
-/** The files the trust gate and its tools read for `files`, absolute, in the project at `root` (see typeScriptRead and leanRead). */
-export async function lemmascriptReads(files: readonly string[], root: string): Promise<string[]> {
+/** The files the trust gate and its tools read, and where they looked for others, for `files`, absolute, in the project at `root` (see typeScriptRead and leanRead). */
+export async function lemmascriptReads(files: readonly string[], root: string): Promise<FilesRead> {
   const project = await containedFolder(root);
   try {
     const unit = (await unitInputs(files, async file => (await project.read(file))?.text)).filter(file => !file.endsWith(".lean") && existsSync(file));
-    return [...new Set([...typeScriptRead(unit), ...await leanRead(unit, root, project)])];
+    const [code, proofs] = [typeScriptRead(unit, root), await leanRead(unit, root, project)];
+    return { read: [...code.read, ...proofs.read], sought: [...code.sought, ...proofs.sought] };
   } finally {
     project.close();
   }

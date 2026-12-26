@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { constants, existsSync, lstatSync } from "node:fs";
+import { constants, existsSync, lstatSync, statSync } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import { dirname, join, posix } from "node:path";
 
@@ -13,6 +13,7 @@ import { pipeline } from "node:stream/promises";
 
 import { notOnPath, resolveProgram, spawnProgram } from "../program-launch.ts";
 import { readIndexEntries } from "../readers/git-index.ts";
+import { readGitRoot } from "../readers/git-root.ts";
 import { completeGitList, readNulList } from "../readers/git-list.ts";
 import { keepsProgress, readProjectFile, stateFolder, writeState } from "./progress-record.ts";
 import { openBelow } from "./project-files.ts";
@@ -25,11 +26,17 @@ import { currentProof, recordedWorktree } from "./step-rules.ts";
 export interface ReceiptTarget { path: string; folder: boolean }
 
 /**
- * What one run of a gate tool found about the project's files as they were then, and what it was given to check. `read`
- * are the project's files it and its tools read, the links to them and the lockfiles that pin the rest, by their paths
- * from the project's top; without it, as in a receipt of an earlier pdd-kit, a passing run shows nothing proven.
+ * What a gate's run rested on, by paths from the project's top: `read`, the project's files it and its tools read, the
+ * links to them and the lockfiles that pin the rest; and `absent`, the places they looked for a file that decides which
+ * they read, and found nothing, so that a file put there later would be read.
  */
-export interface ReceiptRun { exitCode: number; worktree: string | undefined; targets: ReceiptTarget[]; at: string; read?: string[] }
+export interface RunFiles { read: readonly string[]; absent: readonly string[] }
+
+/**
+ * What one run of a gate tool found about the project's files as they were then, and what it was given to check. Without
+ * `files`, as in a receipt of an earlier pdd-kit, a passing run shows nothing proven.
+ */
+export interface ReceiptRun { exitCode: number; worktree: string | undefined; targets: ReceiptTarget[]; at: string; files?: RunFiles }
 
 /** A backend's tool's runs in the project: the last run of each set of targets it was given, newest first. */
 export interface Receipt { backend: string; tool: string; runs: ReceiptRun[] }
@@ -88,6 +95,13 @@ function gitOutput(root: string, args: readonly string[], signal?: AbortSignal):
   });
 }
 
+/** The folders git keeps of the repository at `root`: its own, and the one a worktree shares, wherever each is; none when git names none. */
+export async function gitFoldersOf(root: string, signal?: AbortSignal): Promise<string[]> {
+  const folders = await Promise.all(["--git-dir", "--git-common-dir"].map(which => gitOutput(root, ["rev-parse", "--path-format=absolute", which], signal)
+    .then(output => realPathAsStored(readGitRoot(output.toString("utf8"))!), () => undefined)));
+  return folders.filter(folder => folder !== undefined);
+}
+
 const smallFile = 1 << 20;
 const hashingAtOnce = 8;
 
@@ -133,7 +147,8 @@ async function eachAtMost<T, R>(items: readonly T[], limit: number, work: (item:
 }
 
 const outsideState = [".", ":(exclude).pdd-kit"];
-const isPlanDocument = (path: string) => path.startsWith("plans/") && path.endsWith(".md");
+/** Whether `path`, from the project's top, is a plan, which no fingerprint reads, so that updating one makes no proof stale. */
+export const isPlanDocument = (path: string) => path.startsWith("plans/") && path.endsWith(".md");
 
 /**
  * One SHA-256 over every file of the project git doesn't ignore, by mode and content, leaving out .pdd-kit and Markdown
@@ -335,20 +350,24 @@ async function lemmascriptFiles(project: ContainedWrites, root: string, named: r
 /**
  * Gives the files a `backend`'s run on `targets` read that the files' fingerprint doesn't (see fingerprintListing), so that
  * they could change with no receipt going stale: a passing run is recorded, and shows a file proven, only when there are
- * none. They are of two kinds. `read` are those the run's gate said it read (see ReceiptRun), each of which git must
- * list: what is at one was settled when the run was recorded, so a link among them is bound by its own text. The rest are
- * the unit's own as they are now, so that one added since counts too: the targets themselves, a LemmaScript unit's Lean
+ * none. They are of two kinds. `ran` are those the run's gate said it rested on (see RunFiles). Git must list each file it
+ * read: what is at one was settled when the run was recorded, so a link among them is bound by its own text. And git must
+ * list what is now at a place that held nothing, since the next run would read it. The rest are the unit's own as they are now, so that one added since counts too: the targets themselves, a LemmaScript unit's Lean
  * files, a Go package's files, and every Rust file of a Verus crate, whichever of them `--files` named. The function
  * rejects when they can't be told. Git lists the project once and each crate is walked once, however many runs are asked
  * about.
  */
-export function unboundFilesIn(root: string, signal?: AbortSignal, listed = fingerprintListing(root, signal)): (backend: string, targets: readonly ReceiptTarget[], read?: readonly string[]) => Promise<string[]> {
+export function unboundFilesIn(root: string, signal?: AbortSignal, listed = fingerprintListing(root, signal)): (backend: string, targets: readonly ReceiptTarget[], ran?: RunFiles) => Promise<string[]> {
   const crates = new Map<string, Promise<string[]>>();
-  return async (backend, targets, read = []) => {
+  const judged = new Map<RunFiles, string[]>();
+  const isFile = (path: string) => (statSync(join(root, path), { throwIfNoEntry: false }) ?? lstatSync(join(root, path), { throwIfNoEntry: false }))?.isDirectory() === false;
+  return async (backend, targets, ran) => {
     const reads = await listed();
     const named = targets.filter(target => !target.folder).map(target => target.path);
     const files = new Set(named);
-    const unread = new Set(read.filter(path => !reads(path)));
+    // Runs that rested on the same files share one list (see parseReceipt), judged once.
+    if (ran !== undefined && !judged.has(ran)) judged.set(ran, [...ran.read.filter(path => !reads(path)), ...ran.absent.filter(path => isFile(path) && !reads(path))]);
+    const unread = new Set(ran === undefined ? [] : judged.get(ran));
     if (backend === "gobra") for (const file of (await goInputs(named, root)).dependencies) files.add(pathFrom(root, file));
     if (backend === "lemmascript" || backend === "verus") {
       const project = await containedFolder(root);
@@ -383,10 +402,10 @@ export function unboundReason(files: readonly string[]): { why: string; fix: str
  * Records that `backend`'s `tool` exited with `exitCode` on the project's files as they are now, given `targets` to
  * check, when the project keeps a progress record: the run replaces the last one given the same targets, and the runs
  * of other targets stay. For a proof, `before` is the fingerprint when the tool started ("" if unreadable). Only a
- * stable run can show a current proof, and only with `read`, the files filesToBind gives of those the run read. Returns
- * whether the receipt was written and, when given, the fingerprint held.
+ * stable run can show a current proof, and only with `files`, what filesToBind gives of what the run read. Returns whether
+ * the receipt was written and, when given, the fingerprint held.
  */
-export async function issueReceipt(root: string, backend: string, tool: string, exitCode: number, targets: readonly ReceiptTarget[] = [], signal?: AbortSignal, before?: string, read?: readonly string[]): Promise<boolean> {
+export async function issueReceipt(root: string, backend: string, tool: string, exitCode: number, targets: readonly ReceiptTarget[] = [], signal?: AbortSignal, before?: string, files?: RunFiles): Promise<boolean> {
   // An exit status is a whole number, as the proved rules below read it: anything else is no run to record.
   const at = new Date().toISOString();
   if (!Number.isSafeInteger(exitCode) || !await keepsProgress(root)) return false;
@@ -397,25 +416,42 @@ export async function issueReceipt(root: string, backend: string, tool: string, 
   const stable = before === undefined || currentProof(exitCode, before, now);
   const worktree = recordedWorktree(exitCode, stable ? now : "") || undefined;
   const run: ReceiptRun = { exitCode, worktree, targets: [...targets], at };
-  if (read !== undefined && exitCode === 0) run.read = [...read];
+  if (files !== undefined && exitCode === 0) run.files = { read: files.read, absent: files.absent };
   const key = targetsKey(run.targets);
   const written = await writeState(root, receiptName(backend, tool), text => {
     const earlier = parseReceipt(text, backend, tool)?.runs ?? [];
     if (exitCode === 0 && earlier.some(other => other.exitCode !== 0 && other.at > at && targetsKey(other.targets) === key)) return undefined;
     const runs = [run, ...earlier.filter(other => targetsKey(other.targets) !== key)].slice(0, keptRuns);
     const receipt: Receipt = { backend, tool, runs };
-    return `${JSON.stringify({ version: 3, ...receipt }, null, 2)}\n`;
+    return `${receiptText(receipt)}\n`;
   });
   return written && stable;
 }
 
+/** `receipt` as its file holds it: what runs rested on, which many share, is written once for each that differs, and named by its place. */
+function receiptText({ backend, tool, runs }: Receipt): string {
+  const files: { value: RunFiles; text: string }[] = [];
+  const placeOf = (value: RunFiles) => {
+    const same = files.findIndex(entry => entry.value === value);
+    if (same >= 0) return same;
+    const text = JSON.stringify(value);
+    const equal = files.findIndex(entry => entry.text === text);
+    return equal >= 0 ? equal : files.push({ value, text }) - 1;
+  };
+  const written = runs.map(run => run.files === undefined ? run : { ...run, files: placeOf(run.files) });
+  return JSON.stringify({ version: 3, backend, tool, runs: written, files: files.map(entry => entry.value) }, null, 2);
+}
+
 const isPaths = (value: unknown): value is string[] => Array.isArray(value) && value.every(entry => typeof entry === "string");
+
+const isRunFiles = (value: unknown): value is RunFiles =>
+  typeof value === "object" && value !== null && isPaths((value as Record<string, unknown>).read) && isPaths((value as Record<string, unknown>).absent);
 
 const isTarget = (value: unknown): value is ReceiptTarget =>
   typeof value === "object" && value !== null && typeof (value as ReceiptTarget).path === "string" && typeof (value as ReceiptTarget).folder === "boolean";
 
-/** `value` as a run of a receipt, or undefined when it isn't one. A run from before runs named their targets checked none. */
-function runOf(value: unknown): ReceiptRun | undefined {
+/** `value` as a run of a receipt whose runs rested on one of `files`, or undefined when it isn't one. A run from before runs named their targets checked none. */
+function runOf(value: unknown, files: readonly RunFiles[] = []): ReceiptRun | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const run = value as Record<string, unknown>;
   // An exit status is a whole number, as the proved rules read it.
@@ -423,8 +459,9 @@ function runOf(value: unknown): ReceiptRun | undefined {
   if (run.worktree !== undefined && run.worktree !== null && typeof run.worktree !== "string") return undefined;
   const targets = run.targets ?? [];
   if (!Array.isArray(targets) || !targets.every(isTarget)) return undefined;
-  if (run.read !== undefined && !isPaths(run.read)) return undefined;
-  return { exitCode: run.exitCode, worktree: typeof run.worktree === "string" ? run.worktree : undefined, targets: targets.map(({ path, folder }) => ({ path, folder })), at: run.at, ...run.read === undefined ? {} : { read: run.read } };
+  const rested = typeof run.files === "number" ? files[run.files] : undefined;
+  if (run.files !== undefined && rested === undefined) return undefined;
+  return { exitCode: run.exitCode, worktree: typeof run.worktree === "string" ? run.worktree : undefined, targets: targets.map(({ path, folder }) => ({ path, folder })), at: run.at, ...rested === undefined ? {} : { files: rested } };
 }
 
 /**
@@ -450,7 +487,9 @@ function parseReceipt(text: string | undefined, backend: string, tool: string): 
     if (receipt.backend !== backend || receipt.tool !== tool) return undefined;
     if (receipt.version === 3 || (tool === "ready" && receipt.version === 2)) {
       if (!Array.isArray(receipt.runs)) return undefined;
-      const runs = receipt.runs.map(runOf);
+      const files = receipt.files ?? [];
+      if (!Array.isArray(files) || !files.every(isRunFiles)) return undefined;
+      const runs = receipt.runs.map(run => runOf(run, files));
       return runs.every(run => run !== undefined) ? { backend, tool, runs: runs as ReceiptRun[] } : undefined;
     }
     if (tool !== "ready" || receipt.version !== undefined) return undefined;

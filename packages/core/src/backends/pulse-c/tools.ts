@@ -1,14 +1,16 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdtemp, readdir, readFile, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join, resolve, sep } from "node:path";
+import { basename, delimiter, dirname, join, resolve, sep } from "node:path";
 
 import { runProcess, shellQuote, tail } from "../../workflows/lib/processes.ts";
 import { describeFStarOutput, fstarEnvironmentNotes, pulseLibraries, scanFStarSource } from "../fstar-kit/index.ts";
 import { UsageError, type ToolHelp } from "../tool-help.ts";
 import type { BackendGate, BackendTool } from "../types.ts";
 import { justifiedLine } from "../../trust/ledger.ts";
-import { trustGateTool, trustTool } from "../trust-kit/tools.ts";
+import { nearestPlaces } from "../sought.ts";
+import { fileWords, trustGateTool, trustTool } from "../trust-kit/tools.ts";
 import { cMarkers } from "./markers.ts";
 import { releaseBin, releaseChecksums } from "./archives.ts";
 import { requireBuilt, requireStarted } from "../programs.ts";
@@ -207,7 +209,11 @@ const trustHelp: ToolHelp = {
 };
 
 /** The gate itself hands back every file PAL's and the build's preprocessors opened, the C files and spec headers among them. */
-const trust = trustTool("pulse-c", trustHelp, async () => []);
+const trust = trustTool("pulse-c", trustHelp, async (args, root) => {
+  // PAL and the gate take a file's flags from the nearest folder that holds either, a compile_commands.json first.
+  const places = fileWords(args, ["--root", "--run", "--spec", "--spec-out"]).flatMap(file => nearestPlaces(["compile_commands.json", "compile_flags.txt"], dirname(resolve(file)), root));
+  return { read: [], sought: places.filter(path => basename(path) === "compile_flags.txt" && !existsSync(join(dirname(path), "compile_commands.json"))) };
+});
 
 /** Optional commands for the pulse-c backend: each prints what it finds, never a verdict, except trust and trust-gate, the prove command's gate and the writer of CI's. */
 export const pulseCTools = { survey: surveyTool, report, toolchain, trust, "trust-gate": trustGateTool("pulse-c") } satisfies Record<string, BackendTool | BackendGate>;

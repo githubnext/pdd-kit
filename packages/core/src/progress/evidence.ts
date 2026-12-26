@@ -122,10 +122,10 @@ async function provedRefusal(root: string, plan: PlanProgress | undefined, signa
     const covered = await coveredBy(root, backend, passed, files);
     const judged = await Promise.all(passed.map(async (run, at) => ({
       covers: covered[at]!,
-      current: run.worktree !== undefined && run.read !== undefined,
-      listed: run.read !== undefined,
+      current: run.worktree !== undefined && run.files !== undefined,
+      listed: run.files !== undefined,
       // Undefined when they can't be told, so the run shows nothing.
-      unread: await unboundOf(backend, run.targets, run.read).catch((error: unknown) => {
+      unread: await unboundOf(backend, run.targets, run.files).catch((error: unknown) => {
         if (signal?.aborted) throw error;
         return undefined;
       }),

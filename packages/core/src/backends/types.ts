@@ -168,6 +168,13 @@ export interface BackendGate {
 }
 
 /**
+ * The files a gate and its tools read (`read`), and each place they looked for a file that decides which ones they read
+ * (`sought`), whether or not one is there, all by their full paths: a file put at a place that held none, such as a
+ * nearer `tsconfig.json`, would be read by the next run.
+ */
+export interface FilesRead { read: readonly string[]; sought: readonly string[] }
+
+/**
  * What a gate judged: its text and exit code; `read`, how to tell the files it and its tools read, by their full paths,
  * those of its toolchain among them, for the receipt of a run that passed in the project at `root`: it rejects when they
  * can't be told, and a proof gate that has none leaves no receipt that shows a proof; `generated`, files it read that the
@@ -178,7 +185,7 @@ export interface BackendGate {
 export interface GateResult {
   text: string;
   exitCode: number;
-  read?: (root: string, signal: AbortSignal) => Promise<readonly string[]>;
+  read?: (root: string, signal: AbortSignal) => Promise<FilesRead>;
   generated?: readonly string[];
   after?: (signal: AbortSignal) => Promise<string>;
 }

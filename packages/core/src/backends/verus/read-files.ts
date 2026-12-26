@@ -4,13 +4,16 @@
  * it ends (watchBuilds), and told apart once the account has passed (verusReads).
  */
 import { existsSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { leavesFolder } from "../../leaves-folder.ts";
 import { readRustDepInfo } from "../../readers/rust-dep-info.ts";
 import { printedPath } from "../../workflows/lib/printed-path.ts";
-import { realPathAsStored } from "../../workflows/lib/repository-paths.ts";
+import { pathFrom, realPathAsStored } from "../../workflows/lib/repository-paths.ts";
+import { isPlanDocument } from "../../progress/receipts.ts";
 import { containedFolder, type ContainedWrites } from "../contained-writes.ts";
+import { foldersUp, nearestPlaces } from "../sought.ts";
+import type { FilesRead } from "../types.ts";
 import { buildFolders, type CargoMetadata, type RunCommand } from "./account.ts";
 
 /** A dependency file a build left or used: the files it names, as written, when it was written, whether by rustc, and whether by this build. */
@@ -112,21 +115,84 @@ function pathPackages(crate: string, metadata: CargoMetadata) {
   return metadata.packages.filter(entry => entry.source == null && reached.has(entry.id));
 }
 
+/** Files a system puts in a folder when a person looks at it, which are no part of what a build script watches there. */
+const isClutter = (name: string) => [".DS_Store", "Thumbs.db", "ehthumbs.db", "desktop.ini"].includes(name) || name.startsWith("._");
+
+/**
+ * Every file of the project at `root` in `folder`, which a build script watches: each link too, and what a link to
+ * another folder of the project leads to. Git's own folder, dependency folders, a build's output, PDD Kit's state and
+ * plans, which no receipt binds, and what the system leaves in a folder aren't what it watches.
+ */
+async function watchedFiles(folder: string, root: string): Promise<string[]> {
+  const found: string[] = [];
+  const seen = new Set<string>();
+  const visit = async (held: ContainedWrites, dir: string): Promise<void> => {
+    if (seen.has(dir)) return;
+    seen.add(dir);
+    const entries = await held.list(dir) ?? [];
+    if (entries.some(entry => entry.name === "CACHEDIR.TAG")) return;
+    for (const { name, kind } of entries) {
+      const path = join(dir, name);
+      if ([".git", ".lake", ".pdd-kit", "node_modules"].includes(name) || isClutter(name) || isPlanDocument(pathFrom(root, path))) continue;
+      if (kind === "folder") await visit(held, path);
+      else found.push(path);
+      if (kind !== "link" || !statSync(path, { throwIfNoEntry: false })?.isDirectory()) continue;
+      const real = realPathAsStored(path);
+      if (inside(real, root)) await visit(held, real);
+    }
+  };
+  await holding(folder, held => visit(held, folder));
+  return found;
+}
+
+/**
+ * Where Cargo and rustup look for what decides how the crate at `crate` builds, in the project at `root`: their settings,
+ * with each file one includes; each manifest above a package that is a folder, one of which may be the workspace it
+ * inherits from; and a build script no package has yet.
+ */
+async function settingsSought(crate: string, manifests: readonly string[], root: string): Promise<string[]> {
+  const project = await containedFolder(root);
+  const text = async (path: string) => inside(path, root) ? (await project.read(path).catch(() => undefined))?.text ?? "" : "";
+  try {
+    const configs = foldersUp(crate, root).flatMap(dir => ["config.toml", "config"].map(name => join(dir, ".cargo", name)));
+    // An included file is named by a string that ends in .toml, from the folder of the file that names it.
+    for (const config of configs) {
+      for (const [, name] of (await text(config)).matchAll(/["']([^"'\n]+\.toml)["']/g)) {
+        const included = resolve(dirname(config), name!);
+        if (!configs.includes(included)) configs.push(included);
+      }
+    }
+    const workspaces: string[] = [];
+    for (const manifest of manifests) {
+      const folder = dirname(manifest);
+      workspaces.push(join(folder, "build.rs"), ...foldersUp(folder, root).map(dir => join(dir, "Cargo.toml")));
+      const named = /^\s*workspace\s*=\s*["']([^"'\n]+)["']/m.exec(await text(manifest))?.[1];
+      if (named !== undefined) workspaces.push(resolve(folder, named, "Cargo.toml"));
+    }
+    return [...configs, ...nearestPlaces(["rust-toolchain.toml", "rust-toolchain"], crate, root), ...workspaces];
+  } finally {
+    project.close();
+  }
+}
+
 /**
  * The files the account's `builds` of the crate at `opened` read: each that rustc names, a file read in a copy of the
  * build by its place in the project; what a build script told Cargo it depends on; the manifest of each package that is
  * a folder, as `metadata`, cargo's metadata of the build graph, lists them; and the lockfile and settings Cargo and
- * rustup read in the project at `root`. The target folder also holds what earlier builds left, of this checkout's other
- * crates too, so a dependency file no build here wrote counts only when it is of a package of the graph as it is now, and
- * as Cargo would use it: Cargo compiles a crate again when a file of it is gone or newer than its last build.
+ * rustup look for in the project at `root` (settingsSought). The target folder also holds what earlier builds left, of
+ * this checkout's other crates too, so a dependency file no build here wrote counts only when it is of a package of the
+ * graph as it is now, and as Cargo would use it: Cargo compiles a crate again when a file of it is gone or newer than its
+ * last build.
  */
-export async function verusReads(builds: readonly Build[], opened: string, metadata: CargoMetadata, root: string): Promise<string[]> {
+export async function verusReads(builds: readonly Build[], opened: string, metadata: CargoMetadata, root: string): Promise<FilesRead> {
   const crate = realPathAsStored(opened);
+  const top = realPathAsStored(root);
   const workspace = metadata.workspace_root ?? crate;
   const { base } = buildFolders(crate, metadata);
   const packages = pathPackages(crate, metadata);
   const roots = new Set(packages.flatMap(entry => entry.targets ?? []).flatMap(entry => entry.src_path ?? []));
-  const read = new Set<string>();
+  const compiled = new Set<string>();
+  const watched = new Set<string>();
   for (const { verified, cwd, target, left, problem } of builds) {
     const copy = copyRoot(cwd);
     // A crate of the account's own, such as one that asks which vstd a new crate gets.
@@ -139,20 +205,19 @@ export async function verusReads(builds: readonly Build[], opened: string, metad
       const paths = files.map(placed);
       const used = () => copy === undefined && rustc && paths.some(path => roots.has(path))
         && paths.every(path => (statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? Infinity) <= written);
-      if (fresh || used()) for (const path of paths) if (!inside(path, target)) read.add(path);
+      if (fresh || used()) for (const path of paths) if (!inside(path, target)) (rustc ? compiled : watched).add(path);
     }
   }
-  if (read.size === 0) throw new Error("rustc left no dependency file, so the files the crate is compiled from can't be told");
-  const files: string[] = [];
-  for (const path of read) {
-    // A build script may watch a folder, which stands for every file in it.
-    if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) files.push(path);
-    else files.push(...await holding(path, held => filesUnder(held, path, name => [".git", "target", "node_modules"].includes(name))));
+  if (compiled.size === 0) throw new Error("rustc left no dependency file, so the files the crate is compiled from can't be told");
+  const read = [...compiled];
+  const manifests = packages.flatMap(entry => entry.manifest_path ?? []);
+  const sought = [join(workspace, "Cargo.toml"), join(workspace, "Cargo.lock"), ...manifests, ...await settingsSought(crate, manifests, top)];
+  // What only Cargo names, a build script may watch: a folder stands for every file in it, and a file needn't be there.
+  for (const path of watched) {
+    if (compiled.has(path)) continue;
+    const folder = statSync(path, { throwIfNoEntry: false })?.isDirectory() === true ? realPathAsStored(path) : undefined;
+    if (folder === undefined) sought.push(path);
+    else read.push(...inside(folder, top) ? [path, ...await watchedFiles(folder, top)] : [folder]);
   }
-  const settings = [join(workspace, "Cargo.toml"), join(workspace, "Cargo.lock"), ...packages.flatMap(entry => entry.manifest_path ?? [])];
-  for (let dir: string = crate; inside(dir, realPathAsStored(root)); dir = dirname(dir)) {
-    settings.push(...["config.toml", "config"].map(name => join(dir, ".cargo", name)), ...["rust-toolchain.toml", "rust-toolchain"].map(name => join(dir, name)));
-    if (dirname(dir) === dir) break;
-  }
-  return [...files, ...settings.filter(path => existsSync(path))];
+  return { read, sought };
 }
