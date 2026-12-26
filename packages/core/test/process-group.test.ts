@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { emittedTrustGateBody } from "../scripts/trust-gate.ts";
+import { emittedVerusGateBody } from "../scripts/verus-trust-gate.ts";
 import {
   currentProcessGroupId,
   isSafeProcessGroupId,
@@ -287,32 +288,42 @@ test("the shell scan flags tested negative-pid and literal 0/1 shell kill forms,
   );
 });
 
-const generatedGates = [".github/pdd-kit/trust-gate.mjs", "packages/core/src/backends/trust-kit/body.mjs"];
+/** The bundles a generated gate holds, each with one process-group.ts module of its own: the shared body, Verus's, or in the committed gate both. */
+const generatedGates = new Map<string, readonly ("shared" | "verus")[]>([
+  [".github/pdd-kit/trust-gate.mjs", ["shared", "verus"]], ["packages/core/src/backends/trust-kit/body.mjs", ["shared"]], ["packages/core/src/backends/verus/trust-gate-body.mjs", ["verus"]],
+]);
 
-let freshBody: Promise<string> | undefined;
-async function emittedProcessGroup(): Promise<string> {
-  const body = await (freshBody ??= emittedTrustGateBody());
-  const module = /^\/\/ process-group\.ts\nconst module_process_group = \(\(\) => \{\n.*?^\}\)\(\);\n/ms.exec(body);
-  assert.ok(module, "the freshly compiled trust gate bundles process-group.ts");
-  return module[0];
-}
+let freshModules: Promise<Record<"shared" | "verus", string>> | undefined;
+const emittedProcessGroups = () => freshModules ??= Promise.all([emittedTrustGateBody(), emittedVerusGateBody()]).then(bodies => {
+  const [shared, verus] = bodies.map(body => {
+    const module = /^\/\/ process-group\.ts\nconst module_process_group = \(\(\) => \{\n.*?^\}\)\(\);\n/ms.exec(body);
+    assert.ok(module, "the freshly compiled trust gate bundles process-group.ts");
+    return module[0];
+  });
+  return { shared: shared!, verus: verus! };
+});
 
-function trackedProcessGroupKills(file: string, text: string, emitted: string): string[] {
-  if (generatedGates.includes(file)) text = text.replaceAll("\r\n", "\n").replace(emitted, ";" + emitted.replace(/[^\n]/g, ""));
+function trackedProcessGroupKills(file: string, text: string, emitted: Record<"shared" | "verus", string>): string[] {
+  for (const bundle of generatedGates.get(file) ?? []) text = text.replaceAll("\r\n", "\n").replace(emitted[bundle], ";" + emitted[bundle].replace(/[^\n]/g, ""));
   return rawProcessGroupKills(file, text);
 }
 
 test("only the exact compiler-emitted process-group.ts module in each generated gate passes the scan", async () => {
-  const emitted = await emittedProcessGroup();
-  assert.ok(trackedProcessGroupKills("other.mjs", emitted, emitted).length > 0);
-  for (const file of generatedGates) {
-    const scan = (text: string) => trackedProcessGroupKills(file, text, emitted);
+  const modules = await emittedProcessGroups();
+  for (const emitted of Object.values(modules)) assert.ok(trackedProcessGroupKills("other.mjs", emitted, modules).length > 0);
+  for (const [file, bundles] of generatedGates) {
+    const scan = (text: string) => trackedProcessGroupKills(file, text, modules);
+    // Each module in a scope of its own, as a gate holds them.
+    const scoped = (texts: readonly string[]) => texts.map(text => `{\n${text}}\n`).join("");
+    const emitted = scoped(bundles.map(bundle => modules[bundle]));
     assert.deepEqual(scan(emitted), []);
     const call = "process.kill(-pid, signal);";
     const after = scan(emitted.replaceAll("\n", "\r\n") + call);
-    assert.equal(after.length, 1, "a call after the module is still caught");
+    assert.equal(after.length, 1, "a call after the modules is still caught");
     assert.ok(after[0]!.startsWith(`${file}:${emitted.split("\n").length}:`), "the reported line survives CRLF checkout");
-    assert.equal(scan(`${emitted}{\n${emitted}}`).length, 1, "a second copy in another scope is still caught");
+    for (const bundle of bundles) assert.equal(scan(emitted + scoped([modules[bundle]])).length, 1, "a second copy in another scope is still caught");
+    const other = (["shared", "verus"] as const).find(bundle => !bundles.includes(bundle));
+    if (other !== undefined) assert.equal(scan(emitted + scoped([modules[other]])).length, 1, "another bundle's module is caught where it doesn't belong");
     assert.equal(scan(emitted.replace(call, `${call} ${call}`)).length, 2, "an edited module is scanned in full");
   }
 });
@@ -322,7 +333,7 @@ test("packages/core/src/process-group.ts is the sole source of raw group or unsa
   const jsFiles = tracked.filter(file => /\.(ts|mts|mjs|js)$/.test(file));
   assert.ok(jsFiles.length > 100 && jsFiles.includes("packages/core/src/process-group.ts"), "scans tracked JS/TS files in the repo");
 
-  const emitted = await emittedProcessGroup();
+  const emitted = await emittedProcessGroups();
   const jsViolations = jsFiles
     .filter(file => file !== "packages/core/src/process-group.ts")
     .flatMap(file => trackedProcessGroupKills(file, readFileSync(join(root, file), "utf8"), emitted));

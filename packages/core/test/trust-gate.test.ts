@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 import { bundleEmitted, emittedTrustGateBody } from "../scripts/trust-gate.ts";
+import { pathFrom } from "../src/workflows/lib/repository-paths.ts";
 import { lscPackage } from "../src/backends/lemmascript/lsc-package.ts";
 import { lscTypeScript, lemmascriptTrust, refuteCopy, refuteSpots, type Run } from "../src/backends/lemmascript/trust.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
@@ -248,6 +249,16 @@ test("pulse-c: PAL's own target facts and globals pass; an outside function's co
   assert.equal(passed.ok, true, passed.text);
   assert.match(passed.text, /^justified {2}the outside function ext_double, whose contract PAL assumes {2}lib\/pal_specs\.h:5 {2}\/\/ TRUSTED: the platform's doubling is audited$/m, "where PAL's run on the spec header places the contract, not the bare redeclaration PAL's main run names");
   assert.equal(lastLine(passed.text), "trust account: justified");
+  // For a receipt, the files the preprocessors opened, and apart from them the database the build generates.
+  const headers = ["lib/pal.h", "lib/quad.c"];
+  const own = (result: { read: string[] }) => result.read.map(file => pathFrom(root, file)).filter(file => !isAbsolute(file)).sort();
+  assert.deepEqual([own(passed), passed.generated], [headers, []]);
+  const quad = join(root, "lib/quad.c");
+  await writeFile(join(root, "compile_commands.json"), JSON.stringify([{ directory: root, file: quad, arguments: ["cc", "-c", quad] }]));
+  const generated = await run();
+  assert.equal(generated.ok, true, generated.text);
+  assert.deepEqual([own(generated), generated.generated], [headers, [join(root, "compile_commands.json")]]);
+  await rm(join(root, "compile_commands.json"));
 
   const alone = await run(false);
   assert.match(alone.text, /^MISSING {4}the outside function ext_double, whose contract PAL assumes {2}lib\/quad\.c:3 {2}\(PAL reads its contract at this declaration, which doesn't state it/m, "without the header's own run, the declaration PAL names must state the contract");
@@ -1748,6 +1759,16 @@ test("LemmaScript: every function has the theorem prove_correct states, an //@ e
   const gate = (files: string[], audit = answers.audit) => lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", run: fakeRun({ ...answers, audit }), typescript: typescript! });
   const passed = await gate(["src/price.ts", "src/bump.ts"]);
   assert.equal(passed.ok, true, passed.text);
+  // An axiom's type as Lean's audit prints it: its own parameters are explicit, and a name nothing defines is one more
+  // variable Lean binds first. That holds for an import's contract too.
+  const stating = (type: string, axiom = "roundUp_spec") => gate(["src/price.ts", "src/bump.ts"], { ...answers.audit, price: answers.audit.price.map(line => line.includes(`"name":"${axiom}"`) ? record(axiom, "«price.types»", "axiom", { axioms: [axiom], type }) : line) });
+  const own = await stating("∀ (x : Int), @GE.ge.{0} Int Int.instLEInt (roundUp x) x");
+  assert.equal(own.ok, true, own.text);
+  for (const [axiom, qualified] of [["roundUp_spec", "roundUp"], ["bump_spec", "bump"]] as const) {
+    const free = await stating("∀ {limt other : Int} (x : Int), @LE.le.{0} Int Int.instLEInt (up x) (limt + other)", axiom);
+    assert.equal(free.ok, false, free.text);
+    assert.match(free.text, new RegExp(`^CONTRACT   src/price\\.ts  the contract of ${qualified} names limt, other, which nothing defines where lsc writes the contract, so Lean's axiom ${axiom} states it of every value of those names`, "m"));
+  }
   assert.match(passed.text, /^justified {2}\/\/@ extern roundUp \(lsc's opaque roundUp, whose contract is the axiom roundUp_spec; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/price\.ts:7 {2}\/\/ TRUSTED: the package's rounding/m);
   assert.match(passed.text, /^proven {5}bump {2}imported from src\/bump\.ts, which this gate checks too$/m);
 

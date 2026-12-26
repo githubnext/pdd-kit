@@ -104,3 +104,30 @@ export function parseLeanAudit(stdout: string, requested: readonly string[]): { 
   }
   return { modules, constants, problems, states };
 }
+
+/**
+ * The implicit binders a constant's `type`, as the audit prints it, starts with, before its first explicit one: each
+ * name with its type. Lean binds a name that nothing defines this way itself (auto-bound implicits), so a declaration
+ * that misspells a constant holds for every value of it. Undefined when a binder can't be read.
+ */
+export function leadingImplicits(type: string): { name: string; type: string }[] | undefined {
+  const found: { name: string; type: string }[] = [];
+  const closing: Record<string, string> = { "{": "}", "⦃": "⦄", "[": "]" };
+  let at = type.startsWith("∀ ") ? 2 : 0;
+  for (;;) {
+    while (type[at] === " ") at++;
+    const open = type[at] ?? "";
+    const close = closing[open];
+    if (close === undefined) return found;
+    let depth = 0;
+    let end = at;
+    for (; end < type.length; end++) {
+      if (type[end] === open) depth++;
+      else if (type[end] === close && --depth === 0) break;
+    }
+    const colon = type.indexOf(" : ", at);
+    if (end === type.length || colon < 0 || colon > end) return undefined;
+    for (const name of type.slice(at + 1, colon).match(/«[^»]*»|\S+/g) ?? []) found.push({ name, type: type.slice(colon + 3, end) });
+    at = end + 1;
+  }
+}

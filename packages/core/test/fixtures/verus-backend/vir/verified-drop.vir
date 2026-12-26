@@ -1,0 +1,122 @@
+(@ "src/lib.rs:5:1: 5:34 (#0)" (Datatype :name (Dt Path dropper::t%Checked) :proxy None :owning_module dropper:: :visibility
+  (Visibility :restricted_to None) :transparency (DatatypeTransparency WhenVisible (Visibility :restricted_to None)) :typ_params
+  () :typ_bounds () :variants (
+   (Variant :name "Checked" :fields ((-> x (tuple (Typ Int (IntRange U 64)) Exec (Visibility :restricted_to None)))) :ctor_style
+    (CtorPrintStyle Braces))
+  ) :mode Exec :ext_equal false :user_defined_invariant_fn None :sized_constraint None :destructor true))
+
+(@ "src/lib.rs:15:1: 15:32 (#0)" (Datatype :name (Dt Path dropper::t%Held) :proxy None :owning_module dropper:: :visibility
+  (Visibility :restricted_to None) :transparency (DatatypeTransparency WhenVisible (Visibility :restricted_to None)) :typ_params
+  (
+   (tuple "T" (AcceptRecursiveType RejectInGround))
+  ) :typ_bounds (
+   (GenericBound Trait (TraitId Sizedness (Sizedness Sized)) ((Typ TypParam "T")))
+  ) :variants (
+   (Variant :name "Held" :fields ((-> x (tuple (Typ TypParam "T") Exec (Visibility :restricted_to None)))) :ctor_style (CtorPrintStyle
+     Braces))
+  ) :mode Exec :ext_equal false :user_defined_invariant_fn None :sized_constraint None :destructor true))
+
+(@ "src/lib.rs:25:1: 25:34 (#0)" (Datatype :name (Dt Path dropper::t%Ignored) :proxy None :owning_module dropper:: :visibility
+  (Visibility :restricted_to None) :transparency (DatatypeTransparency WhenVisible (Visibility :restricted_to None)) :typ_params
+  () :typ_bounds () :variants (
+   (Variant :name "Ignored" :fields ((-> x (tuple (Typ Int (IntRange U 64)) Exec (Visibility :restricted_to None)))) :ctor_style
+    (CtorPrintStyle Braces))
+  ) :mode Exec :ext_equal false :user_defined_invariant_fn None :sized_constraint None :destructor true))
+
+(@ "src/lib.rs:8:5: 8:23 (#0)" (Function
+  :name (Fun :path dropper::impl&%1::drop) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to None)
+  :body_visibility (BodyVisibility Visibility (Visibility :restricted_to dropper::)) :opaqueness (Opaqueness Opaque) :owning_module
+  dropper:: :mode Exec :typ_params () :typ_bounds () :params (
+   (@ "src/lib.rs:8:13: 8:22 (#0)" (Param :name (VarIdent "self" (VarIdentDisambiguate RustcId 2)) :typ (Typ MutRef (Typ Datatype
+       (Dt Path dropper::t%Checked) () ())
+     ) :mode Exec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/lib.rs:8:23: 8:23 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ Datatype
+     (Dt Tuple 0) () ()
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/lib.rs:8:23: 8:23 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ Datatype
+     (Dt Tuple 0) () ()
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :require () :ensure (
+   tuple
+   ()
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec (MaskSpec InvariantOpens
+   "src/lib.rs:9:26: 9:30 (#0)" ()
+  ) :atomic_update None :unwind_spec (UnwindSpec NoUnwind) :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false
+   :broadcast_forall false :broadcast_forall_only false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by
+    true :ensures true :invariant true
+   ) :autospec None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear
+   false :spinoff_prover false :memoize false :rlimit None :print_zero_args false :print_as_method true :prophecy_dependent
+   false :size_of_broadcast_proof false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe
+   false :impls_cannot_extend_spec false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause
+   false :tracked_swap false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop true :has_trivial_clone
+   false
+  ) :body (@@ "src/lib.rs:11:5: 12:6 (#0)" (> Block (
+     (@ "src/lib.rs:11:5: 12:6 (#0)" (Stmt Expr (@@ "src/lib.rs:11:5: 12:6 (#0)" (> AssertAssume :is_assume true :expr (@@ "src/lib.rs:11:5: 12:6 (#0)"
+          (> UnaryOpr (UnaryOpr HasResolved (Typ MutRef (Typ Datatype (Dt Path dropper::t%Checked) () ()))) (@@ "src/lib.rs:11:5: 12:6 (#0)"
+            (> ReadPlace (@@ "src/lib.rs:11:5: 12:6 (#0)" (Place Local (VarIdent "self" (VarIdentDisambiguate RustcId 2))) (Typ MutRef (
+                Typ Datatype (Dt Path dropper::t%Checked) () ()))
+             ) (UnfinalizedReadKind :preliminary_kind (ReadKind Spec) :id 18446744073709551615)
+            ) (Typ MutRef (Typ Datatype (Dt Path dropper::t%Checked) () ())))
+          ) (Typ Bool)
+         ) :msg None
+        ) (Typ Datatype (Dt Tuple 0) () ()))))
+    ) (@@ "src/lib.rs:11:5: 12:6 (#0)" (> Block () None) (Typ Datatype (Dt Tuple 0) () ()))
+   ) (Typ Datatype (Dt Tuple 0) () ())
+  ) :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(@ "src/lib.rs:18:5: 18:23 (#0)" (Function
+  :name (Fun :path dropper::impl&%2::drop) :proxy None :kind (FunctionKind Static) :visibility (Visibility :restricted_to None)
+  :body_visibility (BodyVisibility Visibility (Visibility :restricted_to dropper::)) :opaqueness (Opaqueness Opaque) :owning_module
+  dropper:: :mode Exec :typ_params (
+   "T"
+  ) :typ_bounds (
+   (GenericBound Trait (TraitId Sizedness (Sizedness Sized)) ((Typ TypParam "T")))
+  ) :params (
+   (@ "src/lib.rs:18:13: 18:22 (#0)" (Param :name (VarIdent "self" (VarIdentDisambiguate RustcId 2)) :typ (Typ MutRef (Typ Datatype
+       (Dt Path dropper::t%Held) ((Typ TypParam "T")) ())
+     ) :mode Exec :user_mut false :unwrapped_info None))
+  ) :outer_ret (@ "src/lib.rs:18:23: 18:23 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ Datatype
+     (Dt Tuple 0) () ()
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :inner_ret (@ "src/lib.rs:18:23: 18:23 (#0)" (Param :name (VarIdent "return%" (VarIdentDisambiguate AirLocal)) :typ (Typ Datatype
+     (Dt Tuple 0) () ()
+    ) :mode Exec :user_mut false :unwrapped_info None)
+  ) :require () :ensure (
+   tuple
+   ()
+   ()
+  ) :returns None :decrease () :decrease_when None :decrease_by None :fndef_axioms None :mask_spec (MaskSpec InvariantOpens
+   "src/lib.rs:19:26: 19:30 (#0)" ()
+  ) :atomic_update None :unwind_spec (UnwindSpec NoUnwind) :item_kind (ItemKind Function) :attrs (FunctionAttrs :inline false
+   :broadcast_forall false :broadcast_forall_only false :no_auto_trigger false :auto_ext_equal (AutoExtEqual :assert true :assert_by
+    true :ensures true :invariant true
+   ) :autospec None :bit_vector false :atomic false :integer_ring false :is_decrease_by false :check_recommends false :nonlinear
+   false :spinoff_prover false :memoize false :rlimit None :print_zero_args false :print_as_method true :prophecy_dependent
+   false :size_of_broadcast_proof false :is_type_invariant_fn false :is_external_body false :no_cheating_trusted false :is_unsafe
+   false :impls_cannot_extend_spec false :exec_assume_termination false :assume_compatibility_with_trait_spec false :exec_allows_no_decreases_clause
+   false :tracked_swap false :tracked_take_option false :create_open_invariant_credit false :is_async false :is_drop true :has_trivial_clone
+   false
+  ) :body (@@ "src/lib.rs:21:5: 22:6 (#0)" (> Block (
+     (@ "src/lib.rs:21:5: 22:6 (#0)" (Stmt Expr (@@ "src/lib.rs:21:5: 22:6 (#0)" (> AssertAssume :is_assume true :expr (@@ "src/lib.rs:21:5: 22:6 (#0)"
+          (> UnaryOpr (UnaryOpr HasResolved (Typ MutRef (Typ Datatype (Dt Path dropper::t%Held) ((Typ TypParam "T")) ()))) (@@ "src/lib.rs:21:5: 22:6 (#0)"
+            (> ReadPlace (@@ "src/lib.rs:21:5: 22:6 (#0)" (Place Local (VarIdent "self" (VarIdentDisambiguate RustcId 2))) (Typ MutRef (
+                Typ Datatype (Dt Path dropper::t%Held) ((Typ TypParam "T")) ()))
+             ) (UnfinalizedReadKind :preliminary_kind (ReadKind Spec) :id 18446744073709551615)
+            ) (Typ MutRef (Typ Datatype (Dt Path dropper::t%Held) ((Typ TypParam "T")) ())))
+          ) (Typ Bool)
+         ) :msg None
+        ) (Typ Datatype (Dt Tuple 0) () ()))))
+    ) (@@ "src/lib.rs:21:5: 22:6 (#0)" (> Block () None) (Typ Datatype (Dt Tuple 0) () ()))
+   ) (Typ Datatype (Dt Tuple 0) () ())
+  ) :return_opaque_type_eqs () :extra_dependencies () :hidden ()))
+
+(trait_impl dropper::impl&%1 core::t%ops::t%drop::t%Drop)
+
+(trait_impl dropper::impl&%2 core::t%ops::t%drop::t%Drop)
+
+(module_id dropper::)
+
+(external_fn (Fun :path dropper::impl&%0::drop))
+
+(arch_word_bits (ArchWordBits Either32Or64))

@@ -8,7 +8,7 @@ import { describeFStarOutput, fstarEnvironmentNotes, pulseLibraries, scanFStarSo
 import { UsageError, type ToolHelp } from "../tool-help.ts";
 import type { BackendGate, BackendTool } from "../types.ts";
 import { justifiedLine } from "../../trust/ledger.ts";
-import { trustGateTool, trustTool } from "../trust-kit/tools.ts";
+import { fileWords, trustGateTool, trustTool } from "../trust-kit/tools.ts";
 import { dotnetSdk } from "./dotnet.ts";
 import { ilCallees, palDefinedIn } from "./il.ts";
 import { csharpMarkers } from "./markers.ts";
@@ -139,7 +139,11 @@ const trustHelp: ToolHelp = {
   expectedOutput: `assumptions: 0\n${justifiedLine}`,
 };
 
-const trust = trustTool("pulse-csharp", trustHelp);
+const trust = trustTool("pulse-csharp", trustHelp, async (args, root) => {
+  const at = args.indexOf("--project");
+  const files = fileWords(args, ["--root", "--out", "--palcs", "--project"]).map(file => resolve(file));
+  return (await import("./read-files.ts")).palcsReads(files, root, at < 0 ? undefined : resolve(args[at + 1]!));
+});
 
 /** Optional commands for the pulse-csharp backend: each prints what it finds, never a verdict, except trust and trust-gate, the prove command's gate and the writer of CI's. */
 export const pulseCsharpTools = { report, il, trust, "trust-gate": trustGateTool("pulse-csharp") } satisfies Record<string, BackendTool | BackendGate>;

@@ -10,7 +10,7 @@ import { pathToFileURL } from "node:url";
 
 import { absolutePathFolders, absolutePathLines, programOnPath } from "../src/backends/path-program.ts";
 import { posixPathText, readPosixFrom, readWindowsFrom, trimmed, windowsPathFolders, windowsPathText } from "../src/backends/path-folders.ts";
-import { qualified } from "../src/backends/path-program.ts";
+import { qualified } from "../src/backends/path-folders.ts";
 import { shProgram } from "../src/backends/sh.ts";
 import { childEnv, commandProgram, launchArgs, programAt, programEnvironment, spawnProgramSync } from "../src/program-launch.ts";
 import { writeStandIn } from "./support/stand-in.ts";

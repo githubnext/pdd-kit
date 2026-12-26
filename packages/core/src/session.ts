@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 
 import { lscPackage } from "./backends/lemmascript/lsc-package.ts";
 import { lscPin } from "./backends/lemmascript/pins.ts";
-import { absolutePathFolders, programOnPath, qualified } from "./backends/path-program.ts";
+import { qualified } from "./backends/path-folders.ts";
+import { absolutePathFolders, programOnPath } from "./backends/path-program.ts";
 import { archivedRust } from "./backends/verus/account.ts";
 import { userPinnedVerus, verusToolchain } from "./backends/verus/bundle.ts";
 import { verusRust } from "./backends/verus/release.ts";

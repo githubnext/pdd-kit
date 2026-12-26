@@ -1,9 +1,7 @@
 import { accessSync, constants, statSync } from "node:fs";
 import { posix, win32 } from "node:path";
-import { posixAbsoluteFolders, qualified, windowsAbsoluteFolders, windowsPathFolders } from "./path-folders.ts";
+import { posixAbsoluteFolders, windowsAbsoluteFolders } from "./path-folders.ts";
 import { pathIndex } from "../program-environment-rules.ts";
-
-export { qualified, windowsPathFolders };
 
 /**
  * The one of `env`'s spellings of PATH a program started with it gets, and the one a program is looked up in: on

@@ -50,6 +50,14 @@ Treat release tags and published assets as immutable. Run these commands in the 
 
    The release workflow refuses a tag on a commit without a passing run of each. If a job failed for a short-lived reason, re-run the failed jobs. When commits land close together, CI tests only the newest, so a commit can have a canceled run or none. In that case, release a later commit that passed.
 
+1. Check the newest nightly run of the [install matrix](backends.md#the-install-matrix):
+
+   ```bash
+   gh run list -R githubnext/pdd-kit --workflow install-matrix.yml --limit 1
+   ```
+
+   It runs the real proof tools, which the `test` workflow mostly doesn't, and nothing else reports its failures. If it failed, find out why before you tag. When the cause is a bug that the release would ship, fix it first, then run the matrix on `main` with `gh workflow run install-matrix.yml --ref main`.
+
 1. Check that the version is unused in `githubnext/pdd-kit`:
 
    ```bash

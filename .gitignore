@@ -23,4 +23,6 @@ apps/*/skills/
 
 # LemmaScript's Lean builds, and the LemmaScript and Velvet checkouts its lakefiles require
 .lake/
+# `pdd-kit tool lemmascript install` writes one in each Lake package of a checkout; the smoke test copies the package without it
+/scripts/tools/lean/smoke/lake-manifest.json
 /.pdd-kit/vendor

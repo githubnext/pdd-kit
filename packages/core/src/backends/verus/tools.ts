@@ -9,7 +9,7 @@ import { verusRelease, verusSource } from "./release.ts";
 import { bundledVerus, installedPinnedVerus, installVerus, isPinnedVerusSync, resolveVerus, verusProgram, verusTool } from "./bundle.ts";
 import { onPath, toolsHome } from "../install.ts";
 import { scaffoldCrate } from "./scaffold.ts";
-import { buildEnvironment, cargoPackages, configEntries, filesWithExpect, missingVerus, noFiles, trustAccount, type RunCommand } from "./account.ts";
+import { buildEnvironment, cargoMetadata, cargoPackages, configEntries, filesWithExpect, missingVerus, noFiles, trustAccount, type RunCommand } from "./account.ts";
 import { trustGateAdvice, trustGateFolderOf, trustGateState } from "../trust-kit/file.ts";
 import { justifiedLine } from "../../trust/ledger.ts";
 import { trustGateTool } from "../trust-kit/tools.ts";
@@ -175,11 +175,22 @@ const trust: BackendGate = {
     if (limited && !files.length) throw new UsageError(`${noFiles}.`);
     if (limited && expect !== undefined) throw new UsageError(`${filesWithExpect}.`);
     const install = await useTrustedVerus(crate, signal);
-    const account = await trustAccount(crate, expect, runIn(signal), verusRelease, limited ? files : undefined);
+    // What each of the account's builds read, which tells the receipt of a passing run the files it rests on.
+    const { verusReads, watchBuilds } = await import("./read-files.ts");
+    const { run, builds } = watchBuilds(runIn(signal));
+    const account = await trustAccount(crate, expect, run, verusRelease, limited ? files : undefined);
     const folder = trustGateFolderOf(crate);
     const gate = await trustGateState(folder, "verus");
     const text = [...install === undefined ? [] : [install], ...gate.state === "current" ? [] : [`note: ${trustGateAdvice(folder, "verus", gate)}`], ...account.lines].join("\n");
-    return { text, exitCode: account.matches ? 0 : account.refused ? 125 : 1 };
+    return {
+      text, exitCode: account.matches ? 0 : account.refused ? 125 : 1,
+      read: async root => {
+        const found = await cargoMetadata(crate, runIn(signal), true);
+        if (found.error !== undefined) throw new Error(found.error);
+        const { read, sought } = await verusReads(builds, crate, found.metadata, root);
+        return { read: [...read, ...expect === undefined ? [] : [resolve(expect)]], sought };
+      },
+    };
   },
 };
 

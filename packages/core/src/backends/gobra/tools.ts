@@ -1,10 +1,12 @@
+import { resolve } from "node:path";
+
 import { justifiedLine } from "../../trust/ledger.ts";
 import { printedText } from "../../workflows/lib/printed-path.ts";
 import { UsageError, type ToolHelp } from "../tool-help.ts";
-import { trustGateTool, trustTool } from "../trust-kit/tools.ts";
+import { fileWords, trustGateTool, trustTool } from "../trust-kit/tools.ts";
 import type { BackendGate, BackendTool } from "../types.ts";
 import { gobraCheck, gobraReport } from "./report.ts";
-import { isGoFile } from "./unit.ts";
+import { goInputs, isGoFile } from "./unit.ts";
 
 const inputs = [{ term: "<file.go>…", description: "One or more .go or .gobra files. Each package includes sibling sources, specs and *_spots_test.go files." }];
 
@@ -87,6 +89,7 @@ export const gobraTools = {
       }
     },
   },
-  trust: trustTool("gobra", trustHelp),
+  // Gobra and Go run on a copy of the packages' files that goInputs lists, and the gate refuses an import in any of them.
+  trust: trustTool("gobra", trustHelp, async (args, root) => ({ read: [...(await goInputs(fileWords(args, ["--root"]).map(file => resolve(file)), root)).dependencies], sought: [] })),
   "trust-gate": trustGateTool("gobra"),
 } as const satisfies Readonly<Record<string, BackendTool | BackendGate>>;

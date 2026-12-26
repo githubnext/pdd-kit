@@ -1,4 +1,5 @@
 import "./support/setup.ts";
+import { leadingImplicits } from "../src/backends/lean-kit/audit-records.ts";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
@@ -78,4 +79,15 @@ test("runLeanAudits audits a package's files in one run, each as runLeanAudit wo
   await writeFile(runs, "");
   assert.deepEqual(await runLeanAudits(dir, { ...options, requests: [["Probe"], ["Probe"]], env: { ...env, BATCH_EXIT: "3" } }), [alone, alone]);
   assert.deepEqual((await readFile(runs, "utf8")).trim().split("\n"), ["--request", "Probe", "Probe"], "the run exited 3, so each audit ran alone");
+});
+
+test("the implicit binders a printed type starts with are read before its first explicit one, whatever brackets their types hold", () => {
+  const read = (type: string) => leadingImplicits(type);
+  assert.deepEqual(read("∀ (x : Int), @LE.le.{0} Int Int.instLEInt (up x) limt"), []);
+  assert.deepEqual(read("@Eq.{1} Nat three (nat_lit 3)"), []);
+  assert.deepEqual(read("∀ {limt other : Int} (x : Int), P"), [{ name: "limt", type: "Int" }, { name: "other", type: "Int" }]);
+  assert.deepEqual(read("∀ {T : Type} (xs : Array.{0} T), P"), [{ name: "T", type: "Type" }]);
+  assert.deepEqual(read("∀ {f : {n : Nat} → Fin n} {«a b» : Int}, P"), [{ name: "f", type: "{n : Nat} → Fin n" }, { name: "«a b»", type: "Int" }]);
+  assert.deepEqual(read("∀ (x : Int) {y : Int}, P"), [], "only what comes before the parameters is Lean's own");
+  assert.equal(read("∀ {limt"), undefined);
 });

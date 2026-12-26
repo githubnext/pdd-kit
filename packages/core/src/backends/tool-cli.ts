@@ -3,7 +3,7 @@ import { registry } from "./registry.ts";
 import { installNativeLean, nativeLeanHelp } from "./lean-kit/native.ts";
 import { planCall, toolStep } from "./dispatch-rules.ts";
 import { formatEntries, formatToolHelp, readOptions, UsageError, type ToolHelp } from "./tool-help.ts";
-import type { BackendGate, BackendTool, ProofBackend } from "./types.ts";
+import type { BackendGate, BackendTool, GateResult, ProofBackend } from "./types.ts";
 import { whichBackend, whichHelp, whichSummary } from "./which-backend.ts";
 import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, posix, relative, resolve, sep } from "node:path";
@@ -11,13 +11,14 @@ import { checkPlan, planCheckMessage, questionsMessage } from "../plans/plan-che
 import { planVerdict } from "../plans/plan-verdict-rules.ts";
 import { fromRelative } from "../path-rules.ts";
 import { repositoryPath } from "../workflows/lib/repository-paths.ts";
+import { printedPath } from "../workflows/lib/printed-path.ts";
 import { posixSh, shProgram } from "./sh.ts";
 import { configFileOf, optionValue, specIndex } from "./tla/tla-backend-rules.ts";
 import { repositoryRoot } from "../plans/plan-tests.ts";
 import { environmentShells, formatSessionEnvironment, sessionEnvironment, type EnvironmentShell } from "../session.ts";
 import { runProgress, progressSummary } from "../progress/progress-cli.ts";
 import { isPlanKey, keepsProgress, progressRoot } from "../progress/progress-record.ts";
-import { crateBoundary, issueReceipt, receiptTools, unboundFilesIn, unboundReason, worktreeState, type ReceiptTarget } from "../progress/receipts.ts";
+import { crateBoundary, fingerprintListing, gitFoldersOf, issueReceipt, receiptTools, unboundFilesIn, unboundReason, worktreeState, type ReceiptTarget } from "../progress/receipts.ts";
 import { backendGate, covers } from "../progress/step-rules.ts";
 import { trustGateFolderOf } from "./trust-kit/file.ts";
 import { recordGateSteps, type GateRun } from "../progress/record-steps.ts";
@@ -179,22 +180,46 @@ function sourceWords(backend: string, args: readonly string[], help: ToolHelp): 
   return [...operands(args, help), ...backend === "pulse-c" ? args.filter((_, index) => args[index - 1] === "--spec") : []];
 }
 
-/** The source files a run was given that aren't in the project at `root`, which none of its receipt's targets names. */
+/** The files a run was given that aren't in the project at `root`, which none of its receipt's targets names. */
 function filesOutside(backend: string, tool: string, args: readonly string[], help: ToolHelp, cwd: string, root: string): string[] {
-  if (tool === "tlc" || backend === "verus") return [];
+  if (backend === "verus") return [];
   const fromTop = projectPaths(root, cwd);
-  return sourceWords(backend, args, help).filter(word => fromTop(word) === undefined);
+  const words = tool === "tlc" ? tlcWords(args) : undefined;
+  return (tool === "tlc" ? words === undefined ? [] : [words.spec, words.config] : sourceWords(backend, args, help)).filter(word => fromTop(word) === undefined);
 }
 
-/** The exact spec and configuration read by tla tlc, from the project top, or no unambiguous pair in the project. */
-function tlcReads(args: readonly string[], fromTop: (word: string) => string | undefined): { spec: string; config: string } | undefined {
+/**
+ * Why a run that passed names nothing its receipt could, and the fix, when no file of the call's is the reason (see
+ * filesOutside): what Verus was given isn't one crate of the project's by its own folder, with files of its own.
+ */
+function unnamedReason(backend: string, args: readonly string[], cwd: string, root: string): { why: string; fix: string } {
+  if (backend !== "verus") return { why: "the call names no file of the project that a receipt could", fix: "Name each file the check is of" };
+  const at = args.indexOf("--crate");
+  if (at !== args.lastIndexOf("--crate")) return { why: "--crate is given more than once", fix: "Name one crate" };
+  const word = at < 0 ? "." : args[at + 1] ?? "";
+  const crate = resolve(cwd, word);
+  const real = repositoryPath(root, crate);
+  if (real === undefined) return { why: `the crate ${printedPath(word)} is outside the project, so a later change to it couldn't be seen`, fix: "Run the check from the project the crate is in" };
+  if (projectPaths(root, cwd)(crate) !== real) return { why: `the crate ${printedPath(word)} is reached through a link, which could lead to another crate later`, fix: `Name the crate by its own folder, ${printedPath(real)} from the project's top` };
+  return { why: `--files names something other than a Rust file or a folder of the crate ${printedPath(word)}, by its own path`, fix: "Name the crate's own files" };
+}
+
+/** The spec and the configuration tla tlc reads, as the call names them, or nothing when it names no unambiguous pair. */
+function tlcWords(args: readonly string[]): { spec: string; config: string } | undefined {
   // TLC's own -config, which tla tlc refuses, would name another configuration than --config: then nothing is bound.
   if (args.some(word => word === "-config" || word.startsWith("-config=")) || args.indexOf("--config") !== args.lastIndexOf("--config")) return undefined;
   const at = specIndex([...args], "--config");
   if (at < 0) return undefined;
   const config = optionValue([...args], "--config");
-  const spec = fromTop(args[at]!);
-  const configPath = fromTop(config.given ? config.value : configFileOf(args[at]!));
+  return { spec: args[at]!, config: config.given ? config.value : configFileOf(args[at]!) };
+}
+
+/** The exact spec and configuration read by tla tlc, from the project top, or no unambiguous pair in the project. */
+function tlcReads(args: readonly string[], fromTop: (word: string) => string | undefined): { spec: string; config: string } | undefined {
+  const words = tlcWords(args);
+  if (words === undefined) return undefined;
+  const spec = fromTop(words.spec);
+  const configPath = fromTop(words.config);
   if (!spec?.endsWith(".tla") || !configPath?.endsWith(".cfg")) return undefined;
   return { spec, config: configPath };
 }
@@ -225,26 +250,44 @@ export async function receiptTargets(backend: string, tool: string, args: readon
 /**
  * Leaves a receipt of a gate tool's run, given `args` to check, in the project's progress record, warning when it can't:
  * the run stands, but the record can't count it. A passing run is recorded only when the files' fingerprint reads every
- * file of its unit ({@link unboundFilesIn}), so the receipt goes stale whenever what was checked changes; without that, its receipt
- * holds no fingerprint and shows nothing proven. A failed run
- * replaces an earlier pass whatever git reads. When the project is on a Windows drive under WSL, that is the
- * likely cause, unless `onDriveWarned` says the run's own warning already explained it.
+ * file of its unit ({@link unboundFilesIn}) and every file of the project's that the gate says it read (`read`), so the
+ * receipt goes stale whenever what was checked changes; without that, its receipt holds no fingerprint and shows nothing
+ * proven. A failed run replaces an earlier pass whatever git reads. When the project is on a Windows drive under WSL,
+ * that is the likely cause, unless `onDriveWarned` says the run's own warning already explained it.
  */
-async function leaveReceipt(root: string, backend: string, tool: string, exitCode: number, io: Io, signal: AbortSignal, check?: { args: readonly string[]; help: ToolHelp; before: string }, onDriveWarned = false): Promise<boolean> {
+async function leaveReceipt(root: string, backend: string, tool: string, exitCode: number, io: Io, signal: AbortSignal, check?: { args: readonly string[]; help: ToolHelp; before: string; read: GateResult["read"]; generated: readonly string[] }, onDriveWarned = false): Promise<boolean> {
+  const refuse = ({ why, fix }: { why: string; fix: string }) => {
+    io.err(`pdd-kit didn't record this run for the progress record: ${why}.\n${backend} ${tool} ran, and its output and exit code stand, but the run can't count toward proved. ${fix}.\n`);
+    return false;
+  };
   try {
-    const targets = check === undefined ? [] : await receiptTargets(backend, tool, check.args, check.help, process.cwd(), root);
-    const outside = check === undefined || exitCode !== 0 ? [] : filesOutside(backend, tool, check.args, check.help, process.cwd(), root);
-    if (check !== undefined && targets.length === 0 && outside.length === 0) return false;
+    if (check === undefined) return await issueReceipt(root, backend, tool, exitCode, [], signal);
+    const targets = await receiptTargets(backend, tool, check.args, check.help, process.cwd(), root);
     // With no fingerprint to read the unit's files, as outside a git repository, the receipt shows nothing proven anyway.
-    const unbound = check === undefined || check.before === "" || exitCode !== 0 ? []
-      : [...targets.length === 0 ? [] : await unboundFilesIn(root, signal)(backend, targets), ...outside];
-    if (unbound.length > 0) {
-      const { why, fix } = unboundReason(unbound);
-      io.err(`pdd-kit didn't record this run for the progress record: ${why}.\n${backend} ${tool} ran, and its output and exit code stand, but the run can't count toward proved. ${fix}.\n`);
-      if (targets.length > 0) await issueReceipt(root, backend, tool, exitCode, targets, signal, "");
-      return false;
-    }
-    return await issueReceipt(root, backend, tool, exitCode, targets, signal, check?.before);
+    if (exitCode !== 0 || check.before === "") return targets.length > 0 && await issueReceipt(root, backend, tool, exitCode, targets, signal, check.before);
+    const outside = filesOutside(backend, tool, check.args, check.help, process.cwd(), root);
+    if (targets.length === 0) return refuse(outside.length > 0 ? unboundReason(outside) : unnamedReason(backend, check.args, process.cwd(), root));
+    if (check.read === undefined) throw new Error(`${backend} ${tool} doesn't say which files it read`);
+    const { filesToBind } = await import("../progress/read-files.ts");
+    const listed = fingerprintListing(root, signal);
+    const unboundOf = unboundFilesIn(root, signal, listed);
+    const own = [...await unboundOf(backend, targets), ...outside];
+    // A gate that can't tell its files because one of its own is a link, say, has that file as the reason.
+    const gitFolders = await gitFoldersOf(root, signal);
+    const found = await check.read(root, signal).then(given => filesToBind(root, given, gitFolders), (error: unknown) => {
+      if (own.length === 0) throw error;
+      return { files: own, absent: [], outside: [] };
+    });
+    // A file the build writes is usually ignored, and what it comes from is tracked, so git needn't read it.
+    const reads = await listed();
+    const generated = check.generated.map(file => filesToBind(root, { read: [file], sought: [] }, gitFolders)).filter(({ files, outside }) => outside.length === 0 && files.every(reads));
+    const files = { read: [...new Set([...found.files, ...generated.flatMap(({ files }) => files), ...found.outside])], absent: found.absent };
+    const unbound = [...new Set([...await unboundOf(backend, targets, files), ...outside])];
+    if (unbound.length === 0) return await issueReceipt(root, backend, tool, exitCode, targets, signal, check.before, files);
+    refuse(unboundReason(unbound));
+    // What it read still goes in the receipt, which shows nothing proven, for `proved` to name the reason again.
+    await issueReceipt(root, backend, tool, exitCode, targets, signal, "", files);
+    return false;
   } catch (error) {
     io.err(`pdd-kit couldn't record this run for the progress record: ${error instanceof Error ? error.message : String(error)}\n`);
     io.err(`${backend} ${tool} ran, and its output and exit code stand, but no receipt of this run was written, so the progress record can't count it${tool === "ready" ? "" : " toward proved"}.\n`);
@@ -562,7 +605,7 @@ async function runBackendTool(backend: ProofBackend, name: string, args: readonl
     const exitCode = typeof result === "string" ? 0 : result.exitCode;
     if (progress !== undefined && Number.isSafeInteger(exitCode)) {
       const { root, local, before } = progress;
-      const recorded = before !== undefined && await leaveReceipt(root, backend.id, name, exitCode, io, signal, { args: read.args, help, before });
+      const recorded = before !== undefined && await leaveReceipt(root, backend.id, name, exitCode, io, signal, { args: read.args, help, before, read: typeof result === "string" ? undefined : result.read, generated: typeof result === "string" ? [] : result.generated ?? [] });
       const gate = backendGate(name, read.args, exitCode, local, recorded);
       if (gate === "trust-gate") await recordGateRun(root, { gate, backend: backend.id }, io, signal);
     }

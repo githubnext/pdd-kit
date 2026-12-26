@@ -168,12 +168,26 @@ export interface BackendGate {
 }
 
 /**
- * What a gate judged: its text and exit code, and `after`, what to print once its run is recorded (its receipt left), such
- * as a report of what it read, which never changes its verdict, its exit code or what it recorded.
+ * The files a gate and its tools read (`read`), and each place they looked for a file that decides which ones they read
+ * (`sought`), whether or not one is there, all by their full paths: a file put at a place that held none, such as a
+ * nearer `tsconfig.json`, would be read by the next run. `tools` are folders that hold nothing but the tools that ran, as
+ * they say themselves, for one a person can install anywhere, such as the .NET SDK.
+ */
+export interface FilesRead { read: readonly string[]; sought: readonly string[]; tools?: readonly string[] }
+
+/**
+ * What a gate judged: its text and exit code; `read`, how to tell the files it and its tools read, by their full paths,
+ * those of its toolchain among them, for the receipt of a run that passed in the project at `root`: it rejects when they
+ * can't be told, and a proof gate that has none leaves no receipt that shows a proof; `generated`, files it read that the
+ * project's build writes, by their full paths, which the receipt binds only where git reads them; and `after`, what to print once its
+ * run is recorded (its receipt left), such as a report of what it read. Neither ever changes its verdict or its exit code,
+ * and `after` never what it recorded.
  */
 export interface GateResult {
   text: string;
   exitCode: number;
+  read?: (root: string, signal: AbortSignal) => Promise<FilesRead>;
+  generated?: readonly string[];
   after?: (signal: AbortSignal) => Promise<string>;
 }
 

@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 
 import { leanAuditProgram } from "../lean-kit/audit.ts";
 import { UsageError, type ToolHelp } from "../tool-help.ts";
-import type { BackendGate } from "../types.ts";
+import type { BackendGate, FilesRead } from "../types.ts";
 import { lscLockName } from "../lemmascript/lsc-lock.ts";
 import { auditProgramFile, trustGateFile, trustGateFolder, trustGateFolderOf, writeTrustGate, type GateBackend } from "./file.ts";
 import { trustGate } from "./main.ts";
@@ -10,9 +10,10 @@ import { trustGate } from "./main.ts";
 
 /**
  * `pdd-kit tool <backend> trust`: the backend's trust gate, as its prove command runs it. A call the gate can't read is
- * told in this command's own usage, not the committed script's.
+ * told in this command's own usage, not the committed script's. `reads` tells the files a run given `args` read, for its
+ * receipt, adding to those the gate itself hands back.
  */
-export const trustTool = (backend: Exclude<GateBackend, "verus">, help: ToolHelp): BackendGate => ({
+export const trustTool = (backend: Exclude<GateBackend, "verus">, help: ToolHelp, reads: (args: readonly string[], root: string, signal: AbortSignal) => Promise<FilesRead>): BackendGate => ({
   describe: help.summary,
   help,
   run: async (args, signal) => {
@@ -21,9 +22,15 @@ export const trustTool = (backend: Exclude<GateBackend, "verus">, help: ToolHelp
     for (const note of result.notes ?? []) process.stderr.write(`${note}\n`);
     // The gate's own reason, said as this command's, then this command's usage.
     if (result.exitCode === 2) throw new UsageError(`${result.text.split("\n")[0]!.replace(/^trust-gate \S+/, `pdd-kit tool ${backend} trust`)} Usage: ${[help.usage].flat().join(" ")}`);
-    return result;
+    return { ...result, read: async (root, signal) => {
+      const own = await reads(args, root, signal);
+      return { ...own, read: [...result.read ?? [], ...own.read] };
+    } };
   },
 });
+
+/** The words of a gate's call that are neither an option nor the value of one of `valued`: the files it was given. */
+export const fileWords = (args: readonly string[], valued: readonly string[]): string[] => args.filter((word, at) => !word.startsWith("--") && !valued.includes(args[at - 1] ?? ""));
 
 /** `pdd-kit tool <backend> trust-gate`: writes the trust gate the backend's CI step runs into the project. */
 export const trustGateTool = (backend: GateBackend): BackendGate => {

@@ -220,6 +220,11 @@ export type VirFunction = {
   undeclaredCalls: { callee: VirPathText | undefined; file: string; line: number }[];
   /** The function's `:kind` field: `(FunctionKind TraitMethodImpl …)` for a trait impl's method. The rest of its form isn't kept. */
   kind: VirNode | undefined;
+  /**
+   * For the `drop` of a `Drop` impl Verus checks, the type it is for: its `self` is `&mut` that type. Verus logs it as a
+   * function of its own, `(FunctionKind Static)`, never as a trait impl's method, so no other field names the type.
+   */
+  dropOf: VirPathText | undefined;
 };
 
 /** A datatype of the log; `destructor` is whether rustc finds a `Drop` impl for it, wherever and however it is written. */
@@ -275,6 +280,15 @@ function spanAt(span: string | undefined, fallback: { file: string; line: number
   return { file, line };
 }
 
+/** The datatype `T` that the first of a function's `:params` takes as `&mut T`, or undefined when it takes something else. */
+function mutablyBorrowed(params: VirNode | undefined): VirPathText | undefined {
+  const spanned = isList(params) ? params.i[0] : undefined;
+  const param = isList(spanned) ? spanned.i[2] : undefined;
+  const borrow = isList(param) ? fieldsOf(param).get("typ") : undefined;
+  const type = isList(borrow) && isAtom(borrow.i[1], "MutRef") ? borrow.i[2] : undefined;
+  return isList(type) && isAtom(type.i[1], "Datatype") ? pathOf(type.i[2]) : undefined;
+}
+
 /** The function in a `(@ "span" (Function …))` form. */
 function functionOf(form: Extract<VirNode, { t: "list" }>, spanText: string): VirFunction {
   const body = form.i[2];
@@ -302,6 +316,7 @@ function functionOf(form: Extract<VirNode, { t: "list" }>, spanText: string): Vi
   return {
     path, span: { file: declared.file, line: declared.line, column: declared.column }, owningModule: pathText(fields.get("owning_module")) ?? "" as VirPathText, mode: atomText(fields.get("mode")) ?? "", itemKind: printNode(fields.get("item_kind")!),
     proxy: proxy !== undefined && !isAtom(proxy, "None") ? printNode(proxy) : undefined, attributes, assumptions, resolutions, undeclaredCalls, kind: fields.get("kind"),
+    dropOf: attributes.get("is_drop") === "true" ? mutablyBorrowed(fields.get("params")) : undefined,
   };
 }
 
@@ -408,7 +423,7 @@ export function readVirLog(text: string): VirLog {
 }
 
 /** A trait impl as `--log impl-names` lists it: the trait, the type it is for, and where rustc says the impl is (a derive's or a macro's own place for an impl one wrote). */
-export type ImplName = { trait: RustName; self: RustName; file: string; line: number; macro: boolean };
+export type ImplName = { trait: RustName; self: RustName; file: string; line: number; column: number; macro: boolean };
 
 /**
  * The trait impls of `crate.impl_names`, the file `--log impl-names` writes, by their path in `log`, the VIR log of the
@@ -442,7 +457,7 @@ export function readImplNames(text: string, log: VirLog): Map<VirPathText, ImplN
       else if (types[at] === "," && depth === 0) { end = at; break; }
     }
     const where = parseSpan(span.trim());
-    impls.set(path, { trait: rustName(trait.trim()), self: rustName(types.slice(0, end).trim()), file: where.file, line: where.line, macro: where.macro });
+    impls.set(path, { trait: rustName(trait.trim()), self: rustName(types.slice(0, end).trim()), file: where.file, line: where.line, column: where.column, macro: where.macro });
   }
   return impls;
 }

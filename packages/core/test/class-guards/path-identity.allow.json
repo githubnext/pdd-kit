@@ -303,7 +303,7 @@
   {
     "rule": "PI-3",
     "file": "packages/core/src/backends/verus/account.ts",
-    "symbol": "trustAccount",
+    "symbol": "verifiedAmong",
     "count": 1,
     "reason": "A map keyed by Rust impl paths (crate::module::Type), not by file paths."
   },
@@ -549,7 +549,7 @@
     "rule": "PI-4",
     "file": "packages/core/src/backends/verus/justify.ts",
     "symbol": "justify",
-    "count": 2,
+    "count": 1,
     "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
   },
   {
