@@ -27,6 +27,7 @@ import { hasProveCorrect } from "./prove-correct-rules.ts";
 import { tsMarkers } from "./markers.ts";
 import { lakePackage, type GateAudit } from "./trust.ts";
 import { gateReportAudit, gateReportShown } from "./gate-report-rules.ts";
+import { unitInputs } from "./unit.ts";
 import { fromRelative } from "../../path-rules.ts";
 import { inFingerprint, worktreeState } from "../../progress/receipts.ts";
 import { printedPath, printedTail } from "../../workflows/lib/printed-path.ts";
@@ -311,23 +312,6 @@ function fileWords(words: readonly string[]): string[] {
 }
 
 /**
- * The files of the unit `files` make that the report reads and Lean's audit reads the build of, whether or not each is
- * there: each file, the code file beside a SPOT file, as the report adds it, and the `.types`, `.def`, `.spec` and
- * `.proof` Lean files of each, named as lsc names them.
- */
-async function unitInputs(files: readonly string[]): Promise<string[]> {
-  const sources = [...new Set(files.flatMap(file => {
-    const code = file.replace(/\.test(\.[cm]?[jt]sx?)$/, "$1");
-    return code === file ? [file] : [file, code];
-  }))];
-  const lean = await Promise.all(sources.map(async file => {
-    const base = leanBase(file, await read(file) ?? "");
-    return (["types", "def", "spec", "proof"] as const).map(part => leanFile(base, part));
-  }));
-  return [...new Set([...sources, ...lean.flat()])];
-}
-
-/**
  * The project at `root` as the report must find it unchanged, with the unit `files` make: the files' fingerprint
  * (worktreeState, as receipts read it), which tells their content, then each of the unit's files (unitInputs, read from
  * the files as they are now, so a `//@ lean-module` that names other Lean files names other ones here) with its device,
@@ -336,7 +320,7 @@ async function unitInputs(files: readonly string[]): Promise<string[]> {
  */
 async function snapshot(root: string, files: readonly string[], signal: AbortSignal): Promise<{ text: string; inputs: string[] }> {
   const tree = await worktreeState(root, signal);
-  const inputs = await unitInputs(files);
+  const inputs = await unitInputs(files, read);
   if (tree === undefined) return { text: "", inputs };
   const stats = await Promise.all(inputs.map(path => lstat(path, { bigint: true }).then(stat => `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`, () => "not there")));
   return { text: [tree, ...inputs.map((path, at) => `${path}\0${stats[at]}`)].join("\n"), inputs };

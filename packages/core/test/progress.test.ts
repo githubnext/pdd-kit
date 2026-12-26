@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { closeSync, existsSync, openSync } from "node:fs";
 import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
-import { chmod, mkdir, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, realpath, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -18,7 +18,7 @@ import { checkedTargets, receiptTargets, runTool } from "../src/backends/tool-cl
 import type { ToolHelp } from "../src/backends/tool-help.ts";
 import type { BackendGate, ProofBackend } from "../src/backends/types.ts";
 import { changeProgress, declarePlans, keepsProgress, parseRecord, progressFile, RecordBusy, writeState, readProgress, RecordUnreadable, type ProgressRecord } from "../src/progress/progress-record.ts";
-import { issueReceipt, readReceipt, worktreeState } from "../src/progress/receipts.ts";
+import { issueReceipt, readReceipt, unboundFilesIn, worktreeState } from "../src/progress/receipts.ts";
 import { readIndexEntries } from "../src/readers/git-index.ts";
 import { progressDisplay, progressPanel } from "../src/progress/view.ts";
 import { eventually } from "./support/eventually.ts";
@@ -423,11 +423,12 @@ test("a Gobra receipt credits the named file only when the fingerprint covers it
   await mkdir(pkg);
   const dependencies = ["go.mod", "fees/other.go", "fees/spec.gobra", "fees/fees_spots_test.go", "fees/fees_refute_wrong.go"];
   for (const path of ["fees/fees.go", ...dependencies]) await writeFile(join(root, path), "");
-  const targets = () => receiptTargets("gobra", "trust", ["fees.go"], helpOf("gobra", "trust"), pkg, root);
-  assert.deepEqual(await targets(), [{ path: "fees/fees.go", folder: false }]);
+  const targets = await receiptTargets("gobra", "trust", ["fees.go"], helpOf("gobra", "trust"), pkg, root);
+  assert.deepEqual(targets, [{ path: "fees/fees.go", folder: false }]);
+  assert.deepEqual(await unboundFilesIn(root)("gobra", targets), []);
   for (const path of dependencies) {
     await writeFile(join(root, ".gitignore"), path + "\n");
-    assert.deepEqual(await targets(), [], path);
+    assert.deepEqual(await unboundFilesIn(root)("gobra", targets), [path]);
   }
 });
 
@@ -442,8 +443,9 @@ test("a receipt binds targets through a link above the project, never through on
   await writeFile(join(model, "Main.cfg"), "INIT Init\n");
   assert.deepEqual(await receiptTargets("tla", "tlc", ["Main.tla"], helpOf("tla", "tlc"), model, root), [{ path: "model/Main.tla", folder: false }, { path: "model/Main.cfg", folder: false }]);
   await symlink(model, join(linked, "alias"), "junction");
-  const files = [join(linked, "lib.rs"), "alias/Main.tla", "../lib.rs"];
-  assert.deepEqual(await receiptTargets("lemmascript", "trust", files, helpOf("lemmascript", "trust"), linked, root), [{ path: "lib.rs", folder: false }]);
+  const bound = async (...files: string[]) => unboundFilesIn(root)("pulse-c", await receiptTargets("pulse-c", "trust", files, helpOf("pulse-c", "trust"), linked, root));
+  assert.deepEqual(await bound(join(linked, "lib.rs")), []);
+  assert.deepEqual(await bound(join(linked, "lib.rs"), "alias/Main.tla"), ["alias/Main.tla"]);
 });
 
 test("a run's targets bind only files the fingerprint reads: a TLC run's spec and configuration, and a file given to check, that git reads as files", { skip: needsNativeAddon || process.platform === "win32" }, async t => {
@@ -452,20 +454,22 @@ test("a run's targets bind only files the fingerprint reads: a TLC run's spec an
   await mkdir(model, { recursive: true });
   await writeFile(join(model, "MCH.tla"), "---- MODULE MCH ----\n====\n");
   await writeFile(join(model, "MCH.cfg"), "INIT Init\n");
-  const tlc = () => receiptTargets("tla", "tlc", ["models/tla/H/MCH.tla"], helpOf("tla", "tlc"), root, root);
-  assert.deepEqual(await tlc(), [{ path: "models/tla/H/MCH.tla", folder: false }, { path: "models/tla/H/MCH.cfg", folder: false }], "both files git reads");
+  const targets = await receiptTargets("tla", "tlc", ["models/tla/H/MCH.tla"], helpOf("tla", "tlc"), root, root);
+  assert.deepEqual(targets, [{ path: "models/tla/H/MCH.tla", folder: false }, { path: "models/tla/H/MCH.cfg", folder: false }]);
+  const unbound = () => unboundFilesIn(root)("tla", targets);
+  assert.deepEqual(await unbound(), [], "both files git reads");
   assert.deepEqual(await receiptTargets("tla", "tlc", ["models/tla/H/MCH.tla", "-config", "models/tla/H/MCH.cfg"], helpOf("tla", "tlc"), root, root), [], "TLC's own -config, which tla tlc refuses, binds nothing");
   await writeFile(join(root, ".gitignore"), "*.cfg\n");
-  assert.deepEqual(await tlc(), [], "a configuration git ignores binds nothing");
+  assert.deepEqual(await unbound(), ["models/tla/H/MCH.cfg"], "a configuration git ignores isn't bound");
   await writeFile(join(root, ".gitignore"), "");
   await writeFile(join(root, "real.cfg"), "INIT Init\n");
   await rm(join(model, "MCH.cfg"));
   await symlink(join(root, "real.cfg"), join(model, "MCH.cfg"));
-  assert.deepEqual(await tlc(), [], "nor a configuration that is a link, whose target the fingerprint doesn't read");
+  assert.deepEqual(await unbound(), ["models/tla/H/MCH.cfg"], "nor a configuration that is a link, whose target the fingerprint doesn't read");
   await writeFile(join(root, "kept.ts"), "export const a = 1;\n");
   await writeFile(join(root, "ignored.ts"), "export const b = 1;\n");
   await writeFile(join(root, ".gitignore"), "ignored.ts\n");
-  assert.deepEqual(await receiptTargets("lemmascript", "trust", ["kept.ts", "ignored.ts"], helpOf("lemmascript", "trust"), root, root), [{ path: "kept.ts", folder: false }], "a file git ignores binds nothing");
+  assert.deepEqual(await unboundFilesIn(root)("lemmascript", [{ path: "kept.ts", folder: false }, { path: "ignored.ts", folder: false }]), ["ignored.ts"], "nor a file git ignores");
 });
 
 test("a file reached through a folder that is a link binds nothing, though git still lists it", { skip: needsNativeAddon || process.platform === "win32" }, async t => {
@@ -475,8 +479,8 @@ test("a file reached through a folder that is a link binds nothing, though git s
   await writeFile(join(model, "Main.tla"), "---- MODULE Main ----\n====\n");
   await writeFile(join(model, "Main.cfg"), "INIT Init\n");
   execFileSync("git", ["-C", root, "add", "models"]);
-  const tlc = () => receiptTargets("tla", "tlc", ["models/tla/H/Main.tla"], helpOf("tla", "tlc"), root, root);
-  assert.deepEqual(await tlc(), [{ path: "models/tla/H/Main.tla", folder: false }, { path: "models/tla/H/Main.cfg", folder: false }]);
+  const targets = await receiptTargets("tla", "tlc", ["models/tla/H/Main.tla"], helpOf("tla", "tlc"), root, root);
+  assert.deepEqual(await unboundFilesIn(root)("tla", targets), []);
   // The tracked folder becomes a link to a folder outside the project: git's index still lists its files, but the
   // fingerprint reads only the link's text, so what TLC reads there could change unseen.
   const outside = temporary("pdd-kit-outside-model-");
@@ -485,7 +489,192 @@ test("a file reached through a folder that is a link binds nothing, though git s
   await writeFile(join(outside, "Main.cfg"), "INIT Init\n");
   await rm(model, { recursive: true });
   await symlink(outside, model, "dir");
-  assert.deepEqual(await tlc(), [], "a folder that is a link binds nothing");
+  assert.deepEqual(await unboundFilesIn(root)("tla", targets), ["models/tla/H/Main.cfg", "models/tla/H/Main.tla"], "a folder that is a link binds nothing");
+});
+
+test("a passing run leaves no receipt when git ignores a file of its unit, and says which file and what to do", native, async t => {
+  const cases: { backend: string; files: Record<string, string>; ignored: string; args: string[] }[] = [
+    { backend: "lemmascript", files: { "src/fees.ts": "export const a = 1;\n", "src/fees.proof.lean": "" }, ignored: "src/fees.proof.lean", args: ["src/fees.ts"] },
+    { backend: "lemmascript", files: { "src/fees.ts": "//@ lean-module Named\n", "src/Named.spec.lean": "" }, ignored: "src/Named.spec.lean", args: ["src/fees.ts"] },
+    { backend: "lemmascript", files: { "src/fees.ts": "", "src/fees.test.ts": "" }, ignored: "src/fees.ts", args: ["src/fees.test.ts"] },
+    { backend: "lemmascript", files: { "src/fees.ts": "", "src/tax.ts": "" }, ignored: "src/tax.ts", args: ["src/fees.ts", "src/tax.ts"] },
+    { backend: "verus", files: { "k/Cargo.toml": "", "k/src/lib.rs": "mod made;\n", "k/src/made.rs": "" }, ignored: "k/src/made.rs", args: ["--crate", "k"] },
+    { backend: "verus", files: { "k/Cargo.toml": "", "k/src/lib.rs": "mod made;\n", "k/src/made.rs": "" }, ignored: "k/src/made.rs", args: ["--crate", "k", "--files", "src/lib.rs"] },
+  ];
+  for (const { backend, files, ignored, args } of cases) {
+    const root = await project(t, true);
+    await seed(root, atAttack("refunds", [backend]));
+    for (const [file, text] of Object.entries({ ...files, "k/target/debug/out.rs": "", ".gitignore": "target/\n" })) {
+      await mkdir(dirname(join(root, file)), { recursive: true });
+      await writeFile(join(root, file), text);
+    }
+    const passing = [withFakeGates(backend, { trust: 0, ready: 0 })];
+    const kept = await tool(root, passing, backend, "trust", ...args);
+    assert.equal(kept.err, "", `${ignored}: with every file read by git, the run is recorded and nothing is said`);
+    const receipt = await readReceipt(root, backend, "trust");
+    assert.equal(receipt?.runs.length, 1, ignored);
+    await writeFile(join(root, ".gitignore"), `target/\n${ignored}\n`);
+    const passed = await tool(root, passing, backend, "trust", ...args);
+    assert.deepEqual({ code: passed.code, out: passed.out }, { code: kept.code, out: kept.out }, "the gate's output and exit code are its own");
+    assert.equal(passed.err, `pdd-kit didn't record this run for the progress record: git doesn't read ${ignored}, a file of the unit, as a file of the project (git ignores it, or it is a link or outside the project), so a later change to it couldn't be seen.\n${backend} trust ran, and its output and exit code stand, but the run can't count toward proved. Let git track the file, or take it out of the unit, then run the check again.\n`);
+    const unbound = (await readReceipt(root, backend, "trust"))!.runs;
+    assert.deepEqual(unbound.map(run => [run.exitCode, run.worktree, run.targets]), [[0, undefined, receipt!.runs[0]!.targets]], "a receipt with no fingerprint, which shows nothing proven");
+    const failed = await tool(root, [withFakeGates(backend, { trust: 1, ready: 0 })], backend, "trust", ...args);
+    assert.equal(failed.err, "", "a failed run needs no fingerprint");
+    const runs = (await readReceipt(root, backend, "trust"))!.runs;
+    assert.deepEqual(runs.map(run => run.exitCode), [1], "and replaces the earlier pass on the same files");
+  }
+});
+
+test("a Verus crate's receipt needs git to read every Rust file of the crate as a file, not those of a package inside it", { skip: noLinks }, async t => {
+  const root = await project(t, true);
+  for (const file of ["k/Cargo.toml", "k/src/lib.rs", "k/fuzz/Cargo.toml", "k/fuzz/made.rs", "real.rs"]) {
+    await mkdir(dirname(join(root, file)), { recursive: true });
+    await writeFile(join(root, file), "");
+  }
+  await writeFile(join(root, ".gitignore"), "k/fuzz/made.rs\n");
+  const crate = [{ path: "k", folder: true }];
+  assert.deepEqual(await unboundFilesIn(root)("verus", crate), []);
+  assert.deepEqual(await unboundFilesIn(root)("verus", [{ path: "k/fuzz", folder: true }]), ["k/fuzz/made.rs"]);
+  await symlink(join(root, "real.rs"), join(root, "k", "src", "linked.rs"));
+  assert.deepEqual(await unboundFilesIn(root)("verus", crate), ["k/src/linked.rs"]);
+  execFileSync("git", ["-C", root, "add", "k/src/linked.rs"]);
+  assert.deepEqual(await unboundFilesIn(root)("verus", crate), ["k/src/linked.rs"]);
+  await rm(join(root, "k", "src", "linked.rs"));
+  await writeFile(join(root, ".gitignore"), "k/src/made.rs\n");
+  await writeFile(join(root, "k", "src", "made.rs"), "");
+  for (const target of [{ path: "k/src", folder: true }, { path: "k/src/lib.rs", folder: false }]) {
+    assert.deepEqual(await unboundFilesIn(root)("verus", [target]), ["k/src/made.rs"], "a target below the crate's top is of the whole crate");
+  }
+});
+
+test("a folder in a Verus crate counts by where its Rust files are: linked from outside the project, in a repository of its own, in the project, or built by Cargo", { skip: noLinks }, async t => {
+  const root = await project(t, true);
+  const outside = await project(t);
+  const write = async (file: string) => {
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, "");
+  };
+  for (const file of ["k/Cargo.toml", "k/src/lib.rs", "shared/used.rs"]) await write(join(root, file));
+  await write(join(outside, "code", "deep", "made.rs"));
+  await write(join(outside, "notes", "read.md"));
+  const unbound = async () => await unboundFilesIn(root)("verus", [{ path: "k", folder: true }]);
+  await symlink(join(root, "shared"), join(root, "k", "src", "shared"), "junction");
+  await symlink(join(outside, "notes"), join(root, "k", "notes"), "junction");
+  assert.deepEqual(await unbound(), [], "a link to a folder git reads, and one to a folder with no Rust file");
+  await symlink(join(outside, "code"), join(root, "k", "src", "made"), "junction");
+  assert.deepEqual(await unbound(), ["k/src/made"]);
+  await rm(join(root, "k", "src", "made"));
+  execFileSync("git", ["init", "-q", join(root, "k", "src", "nested")]);
+  await write(join(root, "k", "src", "nested", "mod.rs"));
+  assert.deepEqual(await unbound(), ["k/src/nested/mod.rs"]);
+  await rm(join(root, "k", "src", "nested"), { recursive: true });
+  await writeFile(join(root, ".gitignore"), "/k/build\n");
+  await write(join(root, "k", "build", "debug", "out", "private.rs"));
+  assert.deepEqual(await unbound(), ["k/build/debug/out/private.rs"]);
+  await write(join(root, "k", "build", ".rustc_info.json"));
+  assert.deepEqual(await unbound(), [], "the build folder a project's Cargo settings name holds no source");
+  await symlink(join(root, "k", "Cargo.toml"), join(root, "shared", "Cargo.toml"));
+  assert.deepEqual(await unbound(), [], "a linked manifest elsewhere is no part of this crate");
+});
+
+test("a crate's file counts as read under any spelling that opens it, and a hidden folder, or one that can't be entered, holds none of its modules", { skip: noLinks }, async t => {
+  const root = await project(t, true);
+  const outside = await project(t);
+  await writeFile(join(outside, "made.rs"), "");
+  await writeFile(join(root, "caf\u00e9.rs"), "");
+  execFileSync("git", ["-C", root, "add", "."]);
+  const unbound = async () => await unboundFilesIn(root)("verus", [{ path: "", folder: true }]);
+  await rename(join(root, "lib.rs"), join(root, "Lib.rs"));
+  await rename(join(root, "caf\u00e9.rs"), join(root, "cafe\u0301.rs"));
+  const oneName = existsSync(join(root, "lib.rs"));
+  if (oneName) assert.deepEqual(await unbound(), []);
+  await writeFile(join(root, ".gitignore"), "/data\n/.direnv\n");
+  await mkdir(join(root, ".direnv"));
+  await symlink(outside, join(root, ".direnv", "inputs"), "junction");
+  await mkdir(join(root, "data"));
+  await writeFile(join(root, "data", "row.rs"), "");
+  assert.deepEqual(await unbound(), ["data/row.rs"]);
+  if (process.platform === "win32" || process.getuid?.() === 0) return;
+  try {
+    await chmod(join(root, "data"), 0o000);
+    assert.deepEqual(await unbound(), []);
+    await chmod(join(root, "data"), 0o100);
+    assert.deepEqual(await unbound(), ["data"], "a build can open a module by name in a folder it can enter");
+  } finally {
+    await chmod(join(root, "data"), 0o700);
+  }
+});
+
+test("a LemmaScript file that isn't text can't tell which Lean files it names, so its run isn't recorded as proven", native, async t => {
+  const root = await project(t, true);
+  await seed(root, atAttack("fees", ["lemmascript"]));
+  await writeFile(join(root, "fees.ts"), Buffer.from("//@ lean-module Named\n// caf\xe9\n", "latin1"));
+  await writeFile(join(root, "Named.proof.lean"), "");
+  await writeFile(join(root, ".gitignore"), "Named.proof.lean\n");
+  const passed = await tool(root, [withFakeGates("lemmascript", { trust: 0, ready: 0 })], "lemmascript", "trust", "fees.ts");
+  assert.equal(passed.code, 0);
+  assert.match(passed.err, /^pdd-kit couldn't record this run for the progress record: fees\.ts can't be read as text, so which Lean files it names can't be told\n/);
+  assert.equal(await readReceipt(root, "lemmascript", "trust"), undefined);
+});
+
+test("proved reads the project once however many runs its receipt keeps, and names the file after a failed run and an unrecorded pass", native, async t => {
+  const root = await project(t, true);
+  await planLinking(root, "fees", ["lib.rs"]);
+  let starts = 0;
+  const count = () => { starts++; };
+  subscribe("child_process", count);
+  t.after(() => { unsubscribe("child_process", count); });
+  const startsToProve = async (files: number) => {
+    await seed(root, atAttack("fees"));
+    for (let at = 0; at < files; at++) {
+      await writeFile(join(root, `m${at}.rs`), "");
+      await writeFile(join(root, `made${at}.rs`), "");
+    }
+    await writeFile(join(root, ".gitignore"), "");
+    for (let at = 0; at < files; at++) assert.ok(await issueReceipt(root, "verus", "trust", 0, [{ path: `m${at}.rs`, folder: false }]));
+    assert.ok(await issueReceipt(root, "verus", "trust", 0, [{ path: "", folder: true }]));
+    starts = 0;
+    await recordStep(root, "fees", "proved");
+    return starts;
+  };
+  const one = await startsToProve(1);
+  assert.equal(await startsToProve(30), one, "no git process for each run or file, since the record's lock is held meanwhile");
+  await seed(root, atAttack("fees"));
+  await rm(join(root, ".pdd-kit", "state", "receipts"), { recursive: true });
+  await tool(root, [withFakeGates("verus", { trust: 1, ready: 0 })], "verus", "trust");
+  await writeFile(join(root, ".gitignore"), "m7.rs\n");
+  await tool(root, [withFakeGates("verus", { trust: 0, ready: 0 })], "verus", "trust");
+  await expectRefusal(root, "fees", "proved", /pdd-kit tool verus trust passed, but git doesn't read m7\.rs, a file of the unit/);
+});
+
+test("a passing run given a file outside the project leaves no receipt that leaves the file out", native, async t => {
+  const root = await project(t, true);
+  const outside = await project(t, true);
+  await seed(root, atAttack("fees", ["lemmascript"]));
+  await writeFile(join(root, "fees.ts"), "");
+  const passed = await tool(root, [withFakeGates("lemmascript", { trust: 0, ready: 0 })], "lemmascript", "trust", "fees.ts", join(outside, "tax.ts"));
+  assert.equal(passed.code, 0);
+  assert.match(passed.err, /^pdd-kit didn't record this run for the progress record: git doesn't read \S*tax\.ts, a file of the unit, /);
+  assert.equal((await readReceipt(root, "lemmascript", "trust"))?.runs[0]?.worktree, undefined);
+  const only = await tool(root, [withFakeGates("lemmascript", { trust: 0, ready: 0 })], "lemmascript", "trust", join(outside, "tax.ts"));
+  assert.match(only.err, /^pdd-kit didn't record this run/);
+});
+
+test("proved refuses a receipt that doesn't bind a file of its unit, and takes it once git reads the file", native, async t => {
+  const root = await project(t, true);
+  await writeFile(join(root, ".gitignore"), "*.proof.lean\n");
+  await writeFile(join(root, "fees.ts"), "export const a = 1;\n");
+  await writeFile(join(root, "fees.proof.lean"), "");
+  await planLinking(root, "fees", ["fees.ts"]);
+  await seed(root, atAttack("fees", ["lemmascript"]));
+  // As an earlier pdd-kit left it: the receipt names fees.ts alone, and its fingerprint doesn't read the proof.
+  const issue = () => issueReceipt(root, "lemmascript", "trust", 0, [{ path: "fees.ts", folder: false }]);
+  assert.ok(await issue());
+  await expectRefusal(root, "fees", "proved", /pdd-kit tool lemmascript trust passed, but git doesn't read fees\.proof\.lean, a file of the unit,.*let git track the file, or take it out of the unit, then run the check again/);
+  await writeFile(join(root, ".gitignore"), "");
+  assert.ok(await issue());
+  await recordStep(root, "fees", "proved");
 });
 
 test("proved needs each file the plan proves to be one the fingerprint reads, never a link", { skip: needsNativeAddon || process.platform === "win32" }, async t => {

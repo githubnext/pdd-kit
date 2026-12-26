@@ -11,7 +11,7 @@ import { planFormalLinks, planStatus } from "../plans/plan-shape.ts";
 import { linkedFiles } from "../plans/plan-tests.ts";
 import { planVerdict } from "../plans/plan-verdict-rules.ts";
 import { planFile, readProjectFile, type PlanProgress, type ProgressRecord, type StepClaim } from "./progress-record.ts";
-import { crateBoundary, gobraInFingerprint, inFingerprint, readReceipt, stemOf, worktreeState } from "./receipts.ts";
+import { crateBoundary, inFingerprint, readReceipt, stemOf, unboundFilesIn, unboundReason, worktreeState } from "./receipts.ts";
 import { allCovered, checkedConfig, currentProof, evidenceNeeded, proofToolOf, receiptCause, receiptProblem, sourceCovers } from "./step-rules.ts";
 
 /** The text of the project's file `path`, read never through a link (see readProjectFile); undefined when it can't be. */
@@ -77,14 +77,20 @@ async function provedRefusal(root: string, plan: PlanProgress | undefined, signa
   // The files as they are now, recomputed for this claim: a run shows them proved only when it ran on these.
   const now = await worktreeState(root, signal);
   if (now === undefined) return `pdd-kit can't read the project's files through git, so it can't tell that a proof ran on them as they are: proved needs the project in a git repository`;
+  const unboundOf = unboundFilesIn(root, signal);
   const runs = await Promise.all(backends.map(async backend => {
     const tool = proofToolOf(backend);
     const recorded = (await readReceipt(root, backend, tool))?.runs ?? [];
     const current = recorded.filter(run => Number.isSafeInteger(run.exitCode) && currentProof(run.exitCode, run.worktree ?? "", now));
-    const usable = backend === "gobra"
-      ? (await Promise.all(current.map(async run => await gobraInFingerprint(root, run.targets, signal) ? [run] : []))).flat()
-      : current;
-    return { backend, command: `pdd-kit tool ${backend} ${tool}`, recorded, current: usable };
+    // A run shows its unit proven only while the fingerprint reads every file of it, as when its receipt was written.
+    // One that passed without a fingerprint shows nothing, but the files it couldn't bind are the reason to give.
+    const passedUnread = recorded.filter(run => run.exitCode === 0 && run.worktree === undefined && run.targets.length > 0);
+    const unbound = await Promise.all([...current, ...passedUnread].map(run => unboundOf(backend, run.targets).catch((error: unknown) => {
+      if (signal?.aborted) throw error;
+      return undefined;
+    })));
+    const unread = [...new Set(unbound.flatMap(files => files ?? []))].sort();
+    return { backend, command: `pdd-kit tool ${backend} ${tool}`, recorded, current: current.filter((_, at) => unbound[at]?.length === 0), unread };
   }));
   const proved = await provedFiles(root, plan.slug, signal);
   // A run is shown current only on files the fingerprint reads: one git ignores, or a link, could change unseen.
@@ -128,7 +134,7 @@ async function provedRefusal(root: string, plan: PlanProgress | undefined, signa
     checked.push(...covered);
   }
   const complete = allCovered(files, checked) && allCovered(backends, contributing);
-  for (const { command, recorded, current } of runs) {
+  for (const { command, recorded, current, unread } of runs) {
     const passed = recorded.some(run => run.exitCode === 0);
     const exitCode = passed ? 0 : recorded[0]?.exitCode ?? 0;
     if (!Number.isSafeInteger(exitCode)) return `the recorded exit code for ${command} isn't a safe integer`;
@@ -139,6 +145,10 @@ async function provedRefusal(root: string, plan: PlanProgress | undefined, signa
     if (problem === "unwritable") return `there is no receipt of a passing run of ${command} on the files as they are now, and none can be written here. ${unkept!.trimEnd().replace(/\.$/, "")}. Then run it again there, and finish independent review before recording proved`;
     if (problem === "none") return `no run of ${command} is recorded for this project: run it and finish independent review before recording proved`;
     if (problem === "failed") return `the last run of ${command} failed (exit ${recorded[0]!.exitCode}): fix what it named and run it again`;
+    if (problem === "stale" && unread.length > 0) {
+      const { why, fix } = unboundReason(unread);
+      return `${command} passed, but ${why}: ${fix.charAt(0).toLowerCase()}${fix.slice(1)}`;
+    }
     if (problem === "stale") return `the project's files changed since ${command} last passed: run it again and finish independent review before recording proved`;
     if (problem === "uncovered") {
       const uncovered = files.filter(file => !checked.includes(file));
