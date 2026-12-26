@@ -35493,11 +35493,13 @@ function quantifierTrigger(source, start, inner) {
  * code does at link or run time, so it is trust. An attribute counts wherever such a name stands in it as a whole word,
  * so one written with a raw identifier (`#[r#no_mangle]`), inside `unsafe(…)`, applied through `cfg_attr`, or written
  * inside its item (`#![no_mangle]` in a function's body) counts too, and so does one whose name can't be read (see
- * linkingOf). Verus's trigger for a quantifier (quantifierTrigger) is none. `line` is the line of its item.
+ * linkingOf). Verus's trigger for a quantifier (quantifierTrigger) is none, and neither is one in a `macro_rules!`
+ * matcher (macroMatchers). `line` is the line of its item.
  */
 function linkingAttributes(source) {
+    const matchers = macroMatchers(source.code);
     return attributes(source.code).flatMap(attribute => {
-        if (quantifierTrigger(source, attribute.start, attribute.inner))
+        if (matchers.some(matcher => matcher.start <= attribute.start && attribute.start < matcher.end) || quantifierTrigger(source, attribute.start, attribute.inner))
             return [];
         const found = linkingOf(attribute.inner);
         if (found.how !== "applied" && found.how !== "conditional" && found.how !== "unread")
@@ -35556,6 +35558,50 @@ function macroBodies(code) {
         const open = match.index + match[0].length - 1;
         return { open, close: closingBracket(code, open) };
     });
+}
+/**
+ * The matchers of the `macro_rules!` definitions of masked Rust `code`: for each rule, what stands before its `=>`. A
+ * matcher is a pattern the macro's input is read by, so an attribute in it (`$(#[$m:meta])*`) is applied to nothing;
+ * what a rule writes stands in its transcriber, after the `=>`. A definition handed to another macro is that macro's
+ * input, which may write any of it out as code, so its matchers aren't read as ones. `verus!` writes its items as they are.
+ */
+function macroMatchers(code) {
+    const definitions = new Map([...code.matchAll(/\bmacro_rules\s*!\s*(?:r#)?[A-Za-z_][A-Za-z0-9_]*\s*[({[]/g)].map(match => [match.index, match.index + match[0].length - 1]));
+    const bodies = new Set(definitions.values());
+    const handed = (open) => !bodies.has(open) && /!\s*(?:(?:r#)?[A-Za-z_][A-Za-z0-9_]*\s*)?$/.test(code.slice(Math.max(0, open - 128), open)) && !/(?<![A-Za-z0-9_:])verus\s*!\s*$/.test(code.slice(Math.max(0, open - 32), open));
+    const matchers = [];
+    // The open brackets around each definition, with how many of them hand what they hold to a macro.
+    const around = [];
+    let handedAround = 0;
+    for (let at = 0; at < code.length; at++) {
+        const body = definitions.get(at);
+        if (body !== undefined && handedAround === 0) {
+            const close = closingBracket(code, body) - 1;
+            let start = body + 1;
+            for (let read = start; read < close;) {
+                if ("([{".includes(code[read]))
+                    read = closingBracket(code, read);
+                else if (code.startsWith("=>", read)) {
+                    matchers.push({ start, end: read });
+                    read += 2;
+                    while (read < close && /\s/.test(code[read]))
+                        read++;
+                    read = "([{".includes(code[read]) ? closingBracket(code, read) : read;
+                    start = read;
+                }
+                else
+                    read++;
+            }
+        }
+        if ("([{".includes(code[at])) {
+            around.push(handed(at));
+            if (around.at(-1))
+                handedAround++;
+        }
+        else if (")]}".includes(code[at]) && around.pop())
+            handedAround--;
+    }
+    return matchers;
 }
 const itemHead = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|safe|default)\s+|extern(?:\s+"[^"]*")?\s+)*(?:fn|static(?:\s+mut)?|const|struct|enum|union|trait|type|mod)\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)/;
 /**

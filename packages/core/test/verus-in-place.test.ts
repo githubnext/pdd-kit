@@ -583,6 +583,35 @@ test("an attribute links or installs its item wherever a linking attribute's nam
     assert.match(result.lines.join("\n"), /^MISSING {4}#\[\$a\] on the item here, whose name pdd-kit can't read.* {2}lib\.rs:15 /m);
 });
 
+test("an attribute in a macro_rules! matcher is a pattern that links nothing, whatever brackets hold the rule; one its transcriber writes, one a macro call holds, and one in a definition handed to another macro are still read", async () => {
+    const dir = temporary("pdd-kit-linking-matcher-");
+    const file = join(dir, "lib.rs");
+    await writeFile(file, [
+        "macro_rules! strip {",
+        "    ($(#[$m:meta])* impl $($rest:tt)*) => { impl $($rest)* };",
+        "    [#[no_mangle] $($rest:tt)*] => [ $($rest)* ];",
+        "}",
+        "macro_rules! keep (",
+        "    ($(#[$m:meta])* fn $name:ident) => {",
+        "        $(#[$m])* pub fn $name() {}",
+        "    }",
+        ");",
+        "macro_rules! outer { () => { macro_rules! inner { (#[$n:meta]) => { #[$n] fn made() {} } } } }",
+        "keep! { #[no_mangle] fn kept }",
+        "use vstd::prelude::*;",
+        "verus! {",
+        "macro_rules! verified { ($(#[$v:meta])* struct $name:ident) => { struct $name; } }",
+        "}",
+        "macro_rules! build { (macro_rules! $n:ident { ($($t:tt)*) => {} }) => { $($t)* } }",
+        "build! { macro_rules! hidden { (#[no_mangle] pub fn linked() {}) => {} } }",
+        "",
+    ].join("\n"));
+    const source = await readSource(file);
+    assert.deepEqual(linkingAttributes(source).map(found => [found.name, found.how, found.line]), [
+        ["$m", "unread", 7], ["$n", "unread", 10], ["no_mangle", "applied", 11], ["no_mangle", "applied", 17],
+    ]);
+});
+
 // Verus's multi-trigger, `#![trigger a[i], b[j]]` right after a quantifier's binders inside verus!, is no attribute rustc
 // reads: Verus reads its terms as the quantifier's own expressions, so it links and installs nothing, and the account
 // reports nothing for it. The same text anywhere else, in an item's body or outside verus!, is still unreadable.
