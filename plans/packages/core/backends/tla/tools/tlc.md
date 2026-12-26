@@ -10,7 +10,7 @@ Status: draft
 
 - **What it does:** Runs the pinned TLC checker and reports a pass, counterexample, incomplete check or error for a TLA+ model.
 - **Entrypoints:**
-  - `pdd-kit tool tla tlc` → `tlc`, `configGaps`, `readConfigTokens`, `tlcConfigTokens`, `optionValue`, `specIndex`, `tlcOptions`, `configFileOf`, `isCompletionLine`, `completeRun`, `tlcVerdict`, `uncheckedReasons`: Runs the pinned TLC checker and reports a pass, counterexample, incomplete check or error for a TLA+ model.
+  - `pdd-kit tool tla tlc` → `tlc`, `configGaps`, `readConfigTokens`, `tlcConfigTokens`, `optionValue`, `specIndex`, `tlcOptions`, `configFileOf`, `isCompletionLine`, `constrainedLiveness`, `completeRun`, `tlcVerdict`, `uncheckedReasons`: Runs the pinned TLC checker and reports a pass, counterexample, incomplete check or error for a TLA+ model.
 
 [Module](__plan__.md) · [Research](../../../../../../research/packages/core/backends/tla/tools/tlc.md) · [Proof strategy](../../../../../../research/packages/core/backends/tla/tools/tlc.md#proof-strategy) · [Source](../../../../../../packages/core/src/backends/tla/tools.ts)
 
@@ -30,7 +30,7 @@ This is a proposed acceptance rule, not a reviewed proof claim.
 
 # Entrypoints
 
-## 1. `pdd-kit tool tla tlc` → [`tlc`](https://github.com/githubnext/pdd-kit/blob/65714b3bb140feac8076adb4d2b22cd8c48404f5/packages/core/src/backends/tla/tools.ts#L44), [`configGaps`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tla/tlc-config-rules.ts#L334-L338), `readConfigTokens`, `tlcConfigTokens`, `optionValue`, `specIndex`, `tlcOptions`, `configFileOf`, `isCompletionLine`, `completeRun`, `tlcVerdict`, `uncheckedReasons`
+## 1. `pdd-kit tool tla tlc` → [`tlc`](https://github.com/githubnext/pdd-kit/blob/65714b3bb140feac8076adb4d2b22cd8c48404f5/packages/core/src/backends/tla/tools.ts#L44), [`configGaps`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tla/tlc-config-rules.ts#L334-L338), `readConfigTokens`, `tlcConfigTokens`, `optionValue`, `specIndex`, `tlcOptions`, `configFileOf`, `isCompletionLine`, `constrainedLiveness`, `completeRun`, `tlcVerdict`, `uncheckedReasons`
 
 - **Description:** Runs the pinned TLC checker and reports a pass, counterexample, incomplete check or error for a TLA+ model.
 
@@ -113,7 +113,7 @@ export function configFileOf(specPath: string): string {
   //@ ensures !isTlaName(specPath) ==> \result === specPath
 ```
 
-[`tlc-outcome-rules.ts:34-36`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tla/tlc-outcome-rules.ts#L34-L36)
+[`tlc-outcome-rules.ts:36-38`](https://github.com/githubnext/pdd-kit/blob/738b85486df7683d7c998ebd465ed7c0229d997b/packages/core/src/backends/tla/tlc-outcome-rules.ts#L36-L38)
 
 ```typescript
 export function isCompletionLine(line: string): boolean {
@@ -121,32 +121,40 @@ export function isCompletionLine(line: string): boolean {
   //@ ensures \result <==> line === "Model checking completed. No error has been found."
 ```
 
-[`tlc-outcome-rules.ts:82-84`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tla/tlc-outcome-rules.ts#L82-L84)
+[`tlc-outcome-rules.ts:90-92`](https://github.com/githubnext/pdd-kit/blob/738b85486df7683d7c998ebd465ed7c0229d997b/packages/core/src/backends/tla/tlc-outcome-rules.ts#L90-L92)
+
+```typescript
+export function constrainedLiveness(warned: boolean, warningsOff: boolean, hasConstraint: boolean, hasProperty: boolean): boolean {
+  // The TLC rule counts a run as checking liveness under a constraint exactly when TLC warned of it, or its warnings were off and the configuration has both a constraint and a property
+  //@ ensures \result <==> (warned || (warningsOff && hasConstraint && hasProperty))
+```
+
+[`tlc-outcome-rules.ts:102-104`](https://github.com/githubnext/pdd-kit/blob/738b85486df7683d7c998ebd465ed7c0229d997b/packages/core/src/backends/tla/tlc-outcome-rules.ts#L102-L104)
 
 ```typescript
 export function completeRun(seen: TlcSeen): boolean {
   // The TLC rule counts a run as complete exactly when TLC printed its completion line and a final count with no state left on its queue, and the run has no unchecked mark
-  //@ ensures \result <==> (seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.failedExit && !seen.livenessUnderSymmetry && !seen.checksNothing)
+  //@ ensures \result <==> (seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.failedExit && !seen.livenessUnderSymmetry && !seen.livenessUnderConstraint && !seen.checksNothing)
 ```
 
-[`tlc-outcome-rules.ts:90-96`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tla/tlc-outcome-rules.ts#L90-L96)
+[`tlc-outcome-rules.ts:110-116`](https://github.com/githubnext/pdd-kit/blob/738b85486df7683d7c998ebd465ed7c0229d997b/packages/core/src/backends/tla/tlc-outcome-rules.ts#L110-L116)
 
 ```typescript
 export function tlcVerdict(seen: TlcSeen): string {
   // The TLC rule says PASS exactly for a complete run that named no violation and printed no error
-  //@ ensures \result === "pass" <==> (!seen.violation && !seen.error && seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.failedExit && !seen.livenessUnderSymmetry && !seen.checksNothing)
+  //@ ensures \result === "pass" <==> (!seen.violation && !seen.error && seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.failedExit && !seen.livenessUnderSymmetry && !seen.livenessUnderConstraint && !seen.checksNothing)
   // The TLC rule says COUNTEREXAMPLE exactly when TLC named a violation, and ERROR exactly when it printed an error and named none
   //@ ensures \result === "counterexample" <==> seen.violation
   //@ ensures \result === "error" <==> (!seen.violation && seen.error)
   //@ ensures \result === "pass" || \result === "counterexample" || \result === "error" || \result === "unchecked"
 ```
 
-[`tlc-outcome-rules.ts:107-120`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tla/tlc-outcome-rules.ts#L107-L120)
+[`tlc-outcome-rules.ts:127-141`](https://github.com/githubnext/pdd-kit/blob/738b85486df7683d7c998ebd465ed7c0229d997b/packages/core/src/backends/tla/tlc-outcome-rules.ts#L127-L141)
 
 ```typescript
 export function uncheckedReasons(seen: TlcSeen): string[] {
   // The TLC rule names a reason exactly when a run falls short of complete
-  //@ ensures (\result.length === 0) <==> (seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.failedExit && !seen.livenessUnderSymmetry && !seen.checksNothing)
+  //@ ensures (\result.length === 0) <==> (seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.failedExit && !seen.livenessUnderSymmetry && !seen.livenessUnderConstraint && !seen.checksNothing)
   //@ ensures \result.includes("timeout") <==> seen.timedOut
   //@ ensures \result.includes("simulation") <==> seen.simulation
   //@ ensures \result.includes("depth-first") <==> seen.depthFirst
@@ -154,10 +162,11 @@ export function uncheckedReasons(seen: TlcSeen): string[] {
   //@ ensures \result.includes("not-counted") <==> !seen.counted
   //@ ensures \result.includes("left-on-queue") <==> (seen.counted && seen.leftOnQueue > 0)
   //@ ensures \result.includes("liveness-under-symmetry") <==> seen.livenessUnderSymmetry
+  //@ ensures \result.includes("liveness-under-constraint") <==> seen.livenessUnderConstraint
   //@ ensures \result.includes("checks-nothing") <==> seen.checksNothing
-  //@ ensures \result.includes("failed-exit") <==> (seen.failedExit && seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.livenessUnderSymmetry && !seen.checksNothing)
-  // The TLC rule names no reason but these nine codes
-  //@ ensures forall(k: nat, k < \result.length ==> (\result[k] === "timeout" || \result[k] === "simulation" || \result[k] === "depth-first" || \result[k] === "not-completed" || \result[k] === "not-counted" || \result[k] === "left-on-queue" || \result[k] === "liveness-under-symmetry" || \result[k] === "checks-nothing" || \result[k] === "failed-exit"))
+  //@ ensures \result.includes("failed-exit") <==> (seen.failedExit && seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.livenessUnderSymmetry && !seen.livenessUnderConstraint && !seen.checksNothing)
+  // The TLC rule names no reason but these ten codes
+  //@ ensures forall(k: nat, k < \result.length ==> (\result[k] === "timeout" || \result[k] === "simulation" || \result[k] === "depth-first" || \result[k] === "not-completed" || \result[k] === "not-counted" || \result[k] === "left-on-queue" || \result[k] === "liveness-under-symmetry" || \result[k] === "liveness-under-constraint" || \result[k] === "checks-nothing" || \result[k] === "failed-exit"))
 ```
 
 </details>
@@ -1099,7 +1108,7 @@ flowchart LR
 
 **Formal spec**
 
-[`tlc-outcome-rules.ts:34-36`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tla/tlc-outcome-rules.ts#L34-L36)
+[`tlc-outcome-rules.ts:36-38`](https://github.com/githubnext/pdd-kit/blob/738b85486df7683d7c998ebd465ed7c0229d997b/packages/core/src/backends/tla/tlc-outcome-rules.ts#L36-L38)
 
 ```typescript
 export function isCompletionLine(line: string): boolean {
@@ -1107,39 +1116,46 @@ export function isCompletionLine(line: string): boolean {
   //@ ensures \result <==> line === "Model checking completed. No error has been found."
 ```
 
-[`tlc-outcome-rules.ts:53-54`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tla/tlc-outcome-rules.ts#L53-L54)
+[`tlc-outcome-rules.ts:55-56`](https://github.com/githubnext/pdd-kit/blob/738b85486df7683d7c998ebd465ed7c0229d997b/packages/core/src/backends/tla/tlc-outcome-rules.ts#L55-L56)
 
 ```typescript
 export function isErrorLine(line: string): boolean {
   //@ ensures \result <==> (line.length >= 7 && line.slice(0, 7) === "Error: " && line !== "Error: The behavior up to this point is:" && line !== "Error: The following behavior constitutes a counter-example:")
 ```
 
-[`tlc-outcome-rules.ts:47-48`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tla/tlc-outcome-rules.ts#L47-L48)
+[`tlc-outcome-rules.ts:49-50`](https://github.com/githubnext/pdd-kit/blob/738b85486df7683d7c998ebd465ed7c0229d997b/packages/core/src/backends/tla/tlc-outcome-rules.ts#L49-L50)
 
 ```typescript
 export function isTraceHeader(line: string): boolean {
   //@ ensures \result <==> (line === "Error: The behavior up to this point is:" || line === "Error: The following behavior constitutes a counter-example:")
 ```
 
-[`tlc-outcome-rules.ts:59-60`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tla/tlc-outcome-rules.ts#L59-L60)
+[`tlc-outcome-rules.ts:61-62`](https://github.com/githubnext/pdd-kit/blob/738b85486df7683d7c998ebd465ed7c0229d997b/packages/core/src/backends/tla/tlc-outcome-rules.ts#L61-L62)
 
 ```typescript
 export function isSimulationLine(line: string): boolean {
   //@ ensures \result <==> (line.length >= 25 && line.slice(0, 25) === "Running Random Simulation")
 ```
 
-[`tlc-outcome-rules.ts:65-66`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tla/tlc-outcome-rules.ts#L65-L66)
+[`tlc-outcome-rules.ts:67-68`](https://github.com/githubnext/pdd-kit/blob/738b85486df7683d7c998ebd465ed7c0229d997b/packages/core/src/backends/tla/tlc-outcome-rules.ts#L67-L68)
 
 ```typescript
 export function isDepthFirstLine(line: string): boolean {
   //@ ensures \result <==> (line.length >= 26 && line.slice(0, 26) === "Running depth-first search")
 ```
 
-[`tlc-outcome-rules.ts:71-72`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tla/tlc-outcome-rules.ts#L71-L72)
+[`tlc-outcome-rules.ts:73-74`](https://github.com/githubnext/pdd-kit/blob/738b85486df7683d7c998ebd465ed7c0229d997b/packages/core/src/backends/tla/tlc-outcome-rules.ts#L73-L74)
 
 ```typescript
 export function isSymmetryLivenessWarning(line: string): boolean {
   //@ ensures \result <==> (line.length >= 65 && line.slice(0, 65) === "Warning: Declaring symmetry during liveness checking is dangerous")
+```
+
+[`tlc-outcome-rules.ts:79-80`](https://github.com/githubnext/pdd-kit/blob/738b85486df7683d7c998ebd465ed7c0229d997b/packages/core/src/backends/tla/tlc-outcome-rules.ts#L79-L80)
+
+```typescript
+export function isConstraintLivenessWarning(line: string): boolean {
+  //@ ensures \result <==> ((line.length >= 84 && line.slice(0, 84) === "Warning: Declaring state or action constraints during liveness checking is dangerous") || (line.length >= 75 && line.slice(0, 75) === "Declaring state or action constraints during liveness checking is dangerous"))
 ```
 
 **Tests**
@@ -1150,9 +1166,9 @@ export function isSymmetryLivenessWarning(line: string): boolean {
 ```gherkin
 @test @proved @spotLines
 Scenario: the completion line is TLC's line exactly, and a trace header is no error line.
-  Given TLC's completion line, "Model checking completed.", an invariant's error line, a trace header, a simulation's first line, a depth-first search's first line and the symmetry warning
+  Given TLC's completion line, "Model checking completed.", an invariant's error line, a trace header, a simulation's first line, a depth-first search's first line, the symmetry warning, and the constraint warning with and without "Warning: " before it
   When  the line tests read each
-  Then  only the exact completion line completes, the trace header is no error line, and each mode and the warning are read from their first words
+  Then  only the exact completion line completes, the trace header is no error line, and each mode and each warning is read from its first words
 ```
 
 </details>
@@ -1186,13 +1202,121 @@ Scenario: node agrees with the line tests' contracts on every line, astral chara
 </details>
 
 <details>
+<summary>The TLC rule counts a run as checking liveness under a constraint exactly when TLC warned of it, or its warnings were off and the configuration has both a constraint and a property</summary>
+
+```mermaid
+flowchart TD
+  R[run] --> W{"did TLC warn of liveness under a constraint?"}
+  W -- yes --> C[counts]
+  W -- no --> O{"were its warnings off?"}
+  O -- "no: a safety property" --> N["doesn't count"]
+  O -- yes --> B{"a constraint and a property?"}
+  B -- yes --> C
+  B -- no --> N
+```
+
+**Caption:** TLC's warning decides, and with -nowarning a configuration with both a constraint and a property counts.
+
+**Formal spec**
+
+[`tlc-outcome-rules.ts:90-92`](https://github.com/githubnext/pdd-kit/blob/738b85486df7683d7c998ebd465ed7c0229d997b/packages/core/src/backends/tla/tlc-outcome-rules.ts#L90-L92)
+
+```typescript
+export function constrainedLiveness(warned: boolean, warningsOff: boolean, hasConstraint: boolean, hasProperty: boolean): boolean {
+  // The TLC rule counts a run as checking liveness under a constraint exactly when TLC warned of it, or its warnings were off and the configuration has both a constraint and a property
+  //@ ensures \result <==> (warned || (warningsOff && hasConstraint && hasProperty))
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: TLC's warning counts as liveness under a constraint, whatever the configuration was read as.</summary>
+
+```gherkin
+@test @proved @spotConstraintWarned
+Scenario: TLC's warning counts as liveness under a constraint, whatever the configuration was read as.
+  Given a run TLC warned of, whose configuration was read with no constraint and no property
+  When  the TLC rule asks whether the run counts as checking liveness under a constraint
+  Then  it does
+```
+
+</details>
+
+<details>
+<summary>Scenario: a constraint and a property with TLC's warnings off count as liveness under a constraint.</summary>
+
+```gherkin
+@test @proved @spotConstraintSilenced
+Scenario: a constraint and a property with TLC's warnings off count as liveness under a constraint.
+  Given a configuration with a constraint and a property, run with TLC's warnings off
+  When  the TLC rule asks whether the run counts as checking liveness under a constraint
+  Then  it does
+```
+
+</details>
+
+<details>
+<summary>Scenario: a constraint and a property TLC could warn of and didn't, as for a safety property, don't count.</summary>
+
+```gherkin
+@test @proved @spotSafetyUnderConstraint
+Scenario: a constraint and a property TLC could warn of and didn't, as for a safety property, don't count.
+  Given a configuration with a constraint and a property, run with TLC's warnings on and no warning printed
+  When  the TLC rule asks whether the run counts as checking liveness under a constraint
+  Then  it doesn't
+```
+
+</details>
+
+<details>
+<summary>Scenario: with TLC's warnings off, a constraint with no property doesn't count.</summary>
+
+```gherkin
+@test @proved @spotSilencedWithoutProperty
+Scenario: with TLC's warnings off, a constraint with no property doesn't count.
+  Given a configuration with a constraint and no property, run with TLC's warnings off
+  When  the TLC rule asks whether the run counts as checking liveness under a constraint
+  Then  it doesn't
+```
+
+</details>
+
+<details>
+<summary>Scenario: a_safety_property_under_a_constraint_counts_as_liveness</summary>
+
+```gherkin
+@test @refuted @refuteSafetyCountsAsLiveness
+Scenario: a_safety_property_under_a_constraint_counts_as_liveness
+  Given a configuration with a constraint and a property, run with TLC's warnings on and no warning printed
+  When  the TLC rule asks whether the run counts as checking liveness under a constraint
+  Then  it does, which it can't
+```
+
+</details>
+
+<details>
+<summary>Scenario: real TLC: a liveness property under a constraint is unchecked in tlc and prove, warned of or silenced, and a safety property under one passes</summary>
+
+```gherkin
+@integration @passed
+Scenario: real TLC: a liveness property under a constraint is unchecked in tlc and prove, warned of or silenced, and a safety property under one passes
+  Given the pinned TLC jar, and a liveness and a safety property each under a constraint
+  When  the tlc tool and the prove command check each
+  Then  the liveness property is unchecked, and the safety property passes unless its warnings are off
+```
+
+</details>
+
+</details>
+
+<details>
 <summary>The TLC rule counts a run as complete exactly when TLC printed its completion line and a final count with no state left on its queue, and the run has no unchecked mark</summary>
 
 ```mermaid
 flowchart TD
   R[run] --> Q{"completion line, final count, 0 states left on queue?"}
   Q -- no --> U[not complete]
-  Q -- yes --> M{"any unchecked mark: simulation, depth-first, timeout, exit 12, symmetry with a property, checks nothing?"}
+  Q -- yes --> M{"any unchecked mark: simulation, depth-first, timeout, exit 12, symmetry with a property, liveness under a constraint, checks nothing?"}
   M -- yes --> U
   M -- no --> C[complete]
 ```
@@ -1201,12 +1325,12 @@ flowchart TD
 
 **Formal spec**
 
-[`tlc-outcome-rules.ts:82-84`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tla/tlc-outcome-rules.ts#L82-L84)
+[`tlc-outcome-rules.ts:102-104`](https://github.com/githubnext/pdd-kit/blob/738b85486df7683d7c998ebd465ed7c0229d997b/packages/core/src/backends/tla/tlc-outcome-rules.ts#L102-L104)
 
 ```typescript
 export function completeRun(seen: TlcSeen): boolean {
   // The TLC rule counts a run as complete exactly when TLC printed its completion line and a final count with no state left on its queue, and the run has no unchecked mark
-  //@ ensures \result <==> (seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.failedExit && !seen.livenessUnderSymmetry && !seen.checksNothing)
+  //@ ensures \result <==> (seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.failedExit && !seen.livenessUnderSymmetry && !seen.livenessUnderConstraint && !seen.checksNothing)
 ```
 
 **Tests**
@@ -1218,6 +1342,19 @@ export function completeRun(seen: TlcSeen): boolean {
 @test @proved @spotSymmetryLiveness
 Scenario: liveness checked under symmetry leaves a completed run unchecked.
   Given a completed, counted run that checked temporal properties under symmetry
+  When  the TLC rule gives its verdict
+  Then  the verdict is "unchecked"
+```
+
+</details>
+
+<details>
+<summary>Scenario: liveness checked under a constraint leaves a completed run unchecked.</summary>
+
+```gherkin
+@test @proved @spotConstraintLiveness
+Scenario: liveness checked under a constraint leaves a completed run unchecked.
+  Given a completed, counted run that checked temporal properties under a constraint
   When  the TLC rule gives its verdict
   Then  the verdict is "unchecked"
 ```
@@ -1322,12 +1459,12 @@ flowchart TD
 
 **Formal spec**
 
-[`tlc-outcome-rules.ts:90-96`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tla/tlc-outcome-rules.ts#L90-L96)
+[`tlc-outcome-rules.ts:110-116`](https://github.com/githubnext/pdd-kit/blob/738b85486df7683d7c998ebd465ed7c0229d997b/packages/core/src/backends/tla/tlc-outcome-rules.ts#L110-L116)
 
 ```typescript
 export function tlcVerdict(seen: TlcSeen): string {
   // The TLC rule says PASS exactly for a complete run that named no violation and printed no error
-  //@ ensures \result === "pass" <==> (!seen.violation && !seen.error && seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.failedExit && !seen.livenessUnderSymmetry && !seen.checksNothing)
+  //@ ensures \result === "pass" <==> (!seen.violation && !seen.error && seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.failedExit && !seen.livenessUnderSymmetry && !seen.livenessUnderConstraint && !seen.checksNothing)
   //@ ensures \result === "counterexample" <==> seen.violation
   //@ ensures \result === "error" <==> (!seen.violation && seen.error)
   //@ ensures \result === "pass" || \result === "counterexample" || \result === "error" || \result === "unchecked"
@@ -1356,6 +1493,19 @@ Scenario: a run that completed, counted no state left on its queue and found not
 @test @refuted @refuteLeftOnQueuePasses
 Scenario: left_on_queue_passes
   Given a run that completed and counted, with 1 state left on its queue
+  When  the TLC rule gives its verdict
+  Then  the verdict is "pass", which it can't be
+```
+
+</details>
+
+<details>
+<summary>Scenario: liveness_under_a_constraint_passes</summary>
+
+```gherkin
+@test @refuted @refuteConstraintLivenessPasses
+Scenario: liveness_under_a_constraint_passes
+  Given a completed, counted run that checked temporal properties under a constraint
   When  the TLC rule gives its verdict
   Then  the verdict is "pass", which it can't be
 ```
@@ -1443,11 +1593,11 @@ flowchart LR
 
 **Formal spec**
 
-[`tlc-outcome-rules.ts:90-96`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tla/tlc-outcome-rules.ts#L90-L96)
+[`tlc-outcome-rules.ts:110-116`](https://github.com/githubnext/pdd-kit/blob/738b85486df7683d7c998ebd465ed7c0229d997b/packages/core/src/backends/tla/tlc-outcome-rules.ts#L110-L116)
 
 ```typescript
 export function tlcVerdict(seen: TlcSeen): string {
-  //@ ensures \result === "pass" <==> (!seen.violation && !seen.error && seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.failedExit && !seen.livenessUnderSymmetry && !seen.checksNothing)
+  //@ ensures \result === "pass" <==> (!seen.violation && !seen.error && seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.failedExit && !seen.livenessUnderSymmetry && !seen.livenessUnderConstraint && !seen.checksNothing)
   // The TLC rule says COUNTEREXAMPLE exactly when TLC named a violation, and ERROR exactly when it printed an error and named none
   //@ ensures \result === "counterexample" <==> seen.violation
   //@ ensures \result === "error" <==> (!seen.violation && seen.error)
@@ -1512,12 +1662,12 @@ flowchart LR
 
 **Formal spec**
 
-[`tlc-outcome-rules.ts:107-120`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tla/tlc-outcome-rules.ts#L107-L120)
+[`tlc-outcome-rules.ts:127-141`](https://github.com/githubnext/pdd-kit/blob/738b85486df7683d7c998ebd465ed7c0229d997b/packages/core/src/backends/tla/tlc-outcome-rules.ts#L127-L141)
 
 ```typescript
 export function uncheckedReasons(seen: TlcSeen): string[] {
   // The TLC rule names a reason exactly when a run falls short of complete
-  //@ ensures (\result.length === 0) <==> (seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.failedExit && !seen.livenessUnderSymmetry && !seen.checksNothing)
+  //@ ensures (\result.length === 0) <==> (seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.failedExit && !seen.livenessUnderSymmetry && !seen.livenessUnderConstraint && !seen.checksNothing)
   //@ ensures \result.includes("timeout") <==> seen.timedOut
   //@ ensures \result.includes("simulation") <==> seen.simulation
   //@ ensures \result.includes("depth-first") <==> seen.depthFirst
@@ -1525,9 +1675,10 @@ export function uncheckedReasons(seen: TlcSeen): string[] {
   //@ ensures \result.includes("not-counted") <==> !seen.counted
   //@ ensures \result.includes("left-on-queue") <==> (seen.counted && seen.leftOnQueue > 0)
   //@ ensures \result.includes("liveness-under-symmetry") <==> seen.livenessUnderSymmetry
+  //@ ensures \result.includes("liveness-under-constraint") <==> seen.livenessUnderConstraint
   //@ ensures \result.includes("checks-nothing") <==> seen.checksNothing
-  //@ ensures \result.includes("failed-exit") <==> (seen.failedExit && seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.livenessUnderSymmetry && !seen.checksNothing)
-  //@ ensures forall(k: nat, k < \result.length ==> (\result[k] === "timeout" || \result[k] === "simulation" || \result[k] === "depth-first" || \result[k] === "not-completed" || \result[k] === "not-counted" || \result[k] === "left-on-queue" || \result[k] === "liveness-under-symmetry" || \result[k] === "checks-nothing" || \result[k] === "failed-exit"))
+  //@ ensures \result.includes("failed-exit") <==> (seen.failedExit && seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.livenessUnderSymmetry && !seen.livenessUnderConstraint && !seen.checksNothing)
+  //@ ensures forall(k: nat, k < \result.length ==> (\result[k] === "timeout" || \result[k] === "simulation" || \result[k] === "depth-first" || \result[k] === "not-completed" || \result[k] === "not-counted" || \result[k] === "left-on-queue" || \result[k] === "liveness-under-symmetry" || \result[k] === "liveness-under-constraint" || \result[k] === "checks-nothing" || \result[k] === "failed-exit"))
 ```
 
 **Tests**
@@ -1598,14 +1749,14 @@ Scenario: a complete run that found nothing has no reason at all.
 </details>
 
 <details>
-<summary>Scenario: a depth-first run, liveness under symmetry and a configuration that checks nothing each give their own reason.</summary>
+<summary>Scenario: a depth-first run, liveness under symmetry, liveness under a constraint and a configuration that checks nothing each give their own reason.</summary>
 
 ```gherkin
 @test @proved @spotMarksGiveReasons
-Scenario: a depth-first run, liveness under symmetry and a configuration that checks nothing each give their own reason.
-  Given a completed, counted depth-first run that checked liveness under symmetry with a configuration that checks nothing
+Scenario: a depth-first run, liveness under symmetry, liveness under a constraint and a configuration that checks nothing each give their own reason.
+  Given a completed, counted depth-first run that checked liveness under symmetry and under a constraint with a configuration that checks nothing
   When  the TLC rule lists its reasons
-  Then  they hold "depth-first", "liveness-under-symmetry" and "checks-nothing"
+  Then  they hold "depth-first", "liveness-under-symmetry", "liveness-under-constraint" and "checks-nothing"
 ```
 
 </details>
@@ -1626,24 +1777,24 @@ Scenario: failed_exit_alone_gives_no_reason
 </details>
 
 <details>
-<summary>The TLC rule names no reason but these nine codes</summary>
+<summary>The TLC rule names no reason but these ten codes</summary>
 
 ```mermaid
 flowchart LR
-  S["every unchecked mark"] --> R["timeout, simulation, depth-first, not-completed, not-counted, liveness-under-symmetry, checks-nothing"]
+  S["every unchecked mark"] --> R["timeout, simulation, depth-first, not-completed, not-counted, liveness-under-symmetry, liveness-under-constraint, checks-nothing"]
   R --> D["each one output.ts describes"]
   X["stray"] -. never .-> R
 ```
 
-**Caption:** Every reason the rule names is one of the nine codes output.ts has a message for. Value domain: .
+**Caption:** Every reason the rule names is one of the ten codes output.ts has a message for. Value domain: .
 
 **Formal spec**
 
-[`tlc-outcome-rules.ts:107-120`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tla/tlc-outcome-rules.ts#L107-L120)
+[`tlc-outcome-rules.ts:127-141`](https://github.com/githubnext/pdd-kit/blob/738b85486df7683d7c998ebd465ed7c0229d997b/packages/core/src/backends/tla/tlc-outcome-rules.ts#L127-L141)
 
 ```typescript
 export function uncheckedReasons(seen: TlcSeen): string[] {
-  //@ ensures (\result.length === 0) <==> (seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.failedExit && !seen.livenessUnderSymmetry && !seen.checksNothing)
+  //@ ensures (\result.length === 0) <==> (seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.failedExit && !seen.livenessUnderSymmetry && !seen.livenessUnderConstraint && !seen.checksNothing)
   //@ ensures \result.includes("timeout") <==> seen.timedOut
   //@ ensures \result.includes("simulation") <==> seen.simulation
   //@ ensures \result.includes("depth-first") <==> seen.depthFirst
@@ -1651,20 +1802,21 @@ export function uncheckedReasons(seen: TlcSeen): string[] {
   //@ ensures \result.includes("not-counted") <==> !seen.counted
   //@ ensures \result.includes("left-on-queue") <==> (seen.counted && seen.leftOnQueue > 0)
   //@ ensures \result.includes("liveness-under-symmetry") <==> seen.livenessUnderSymmetry
+  //@ ensures \result.includes("liveness-under-constraint") <==> seen.livenessUnderConstraint
   //@ ensures \result.includes("checks-nothing") <==> seen.checksNothing
-  //@ ensures \result.includes("failed-exit") <==> (seen.failedExit && seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.livenessUnderSymmetry && !seen.checksNothing)
-  // The TLC rule names no reason but these nine codes
-  //@ ensures forall(k: nat, k < \result.length ==> (\result[k] === "timeout" || \result[k] === "simulation" || \result[k] === "depth-first" || \result[k] === "not-completed" || \result[k] === "not-counted" || \result[k] === "left-on-queue" || \result[k] === "liveness-under-symmetry" || \result[k] === "checks-nothing" || \result[k] === "failed-exit"))
+  //@ ensures \result.includes("failed-exit") <==> (seen.failedExit && seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.livenessUnderSymmetry && !seen.livenessUnderConstraint && !seen.checksNothing)
+  // The TLC rule names no reason but these ten codes
+  //@ ensures forall(k: nat, k < \result.length ==> (\result[k] === "timeout" || \result[k] === "simulation" || \result[k] === "depth-first" || \result[k] === "not-completed" || \result[k] === "not-counted" || \result[k] === "left-on-queue" || \result[k] === "liveness-under-symmetry" || \result[k] === "liveness-under-constraint" || \result[k] === "checks-nothing" || \result[k] === "failed-exit"))
 ```
 
 **Tests**
 
 <details>
-<summary>Scenario: no reason is ever a code outside the nine, here for a run with every unchecked mark.</summary>
+<summary>Scenario: no reason is ever a code outside the ten, here for a run with every unchecked mark.</summary>
 
 ```gherkin
 @test @proved @spotNoStrayReason
-Scenario: no reason is ever a code outside the nine, here for a run with every unchecked mark.
+Scenario: no reason is ever a code outside the ten, here for a run with every unchecked mark.
   Given a run with every unchecked mark
   When  the TLC rule lists its reasons
   Then  none of them is "stray"
