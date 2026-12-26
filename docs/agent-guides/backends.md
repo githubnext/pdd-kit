@@ -160,7 +160,7 @@ The `NOT LISTED` line prints each name, ready to copy into the list:
 | Kind | Example line | What it names |
 | --- | --- | --- |
 | Each trusted item of Verus's log | `external_body app::io::read_input` | The item's path. For a method of an impl, that path only numbers the impl (`app::impl&%0::eq`), so the impl needs a line of its own too. |
-| `unsafe_impl`, `trait_impl` | `unsafe_impl core::marker::Send for app::Handle` | Every impl that the build compiles and Verus doesn't verify, whatever the log reports of its methods or its type's drop. |
+| `unsafe_impl`, `trait_impl` | `unsafe_impl core::marker::Send for app::Handle` | Every impl that the build compiles and Verus doesn't verify, whatever the log reports of its methods or its type's drop. Three kinds aren't trust in either mode, so they need no line: what `rustc`'s built-in derives write, a safe impl of a trait that neither Verus nor `rustc` uses on its own, and the impls of a binary with no verified code, which is trusted as a whole. |
 | `linking_attribute` | `linking_attribute no_mangle on ffi::malloc in src/ffi.rs` | The attribute with its arguments, its item and its file. |
 | `build_only_attribute`, `build_only_module` | `build_only_module glue in src/lib.rs` | What the build alone applies or compiles. It needs its `// TRUSTED:` comment too, which lets the two expansions differ there. |
 | `external_trait_specification` | `external_trait_specification core::iter::Iterator by ExIterator in src/verus_specs.rs` | The trait that the spec is of, and the trait that declares it. |
