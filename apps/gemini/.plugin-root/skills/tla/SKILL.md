@@ -21,6 +21,7 @@ trace replay. A third, [attacking](references/attacking.md), holds the cheat cat
 long and only an audit or an attack needs it, so leave it unread while you write a model.
 
 A `PASS` needs a completed search with no violation, at least one state found, zero states left on the queue, and at least one check enabled.
+A module that checks only its `ASSUME`s needs no state, when its configuration names no behavior, invariant or property.
 A simulation, a depth bound, a temporal property checked under `SYMMETRY`, or a liveness property checked under a
 `CONSTRAINT` or `ACTION_CONSTRAINT` can't establish `PASS`. When you check liveness, bound a counter in the action's
 guard, not with a constraint.

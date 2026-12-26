@@ -59,7 +59,7 @@ const tlcRuntime = [
 
 /**
  * Shell lines that refuse a run whose result is unchecked, reading TLC's output in `$out` and its configuration in
- * `$cfg`: no "Model checking completed" line, states left on the queue, no state found, liveness under symmetry or under a constraint, a configuration that
+ * `$cfg`: no "Model checking completed" line, states left on the queue, no state found (unless the configuration checks only assumptions), liveness under symmetry or under a constraint, a configuration that
  * checks nothing, or a simulation or depth-first search. The configuration is read token by token as TLC reads it, so
  * neither a comment nor a line break hides what it says. Liveness under a constraint is read from TLC's warning alone, as
  * these commands never run TLC with `-nowarning`. They also refuse a run that printed an error or a violation,
@@ -70,9 +70,9 @@ const uncheckedRefusals = [
   `  if ! grep -qx 'Model checking completed. No error has been found.' "$out"; then echo "UNCHECKED: TLC didn't finish exploring the states of $spec with $cfg" >&2; status=1; fi`,
   `  left=$(grep -E '^[0-9]+ states generated, [0-9]+ distinct states found, [0-9]+ states left on queue\\.$' "$out" | tail -n 1 | sed -E 's/.* ([0-9]+) states left on queue\\./\\1/')`,
   `  if [ "\${left:-none}" != 0 ]; then echo "UNCHECKED: TLC stopped with \${left:-an unknown number of} states left on its queue for $spec with $cfg" >&2; status=1; fi`,
-  `  found=$(grep -E '^[0-9]+ states generated, [0-9]+ distinct states found, [0-9]+ states left on queue\\.$' "$out" | tail -n 1 | sed -E 's/.* generated, ([0-9]+) distinct .*/\\1/')`,
-  `  if [ "$found" = 0 ]; then echo "UNCHECKED: TLC found no state for $spec with $cfg, so it explored nothing" >&2; status=1; fi`,
   `  if ! gaps=$(awk ${shellQuote(tlcConfigGapsAwk)} "$cfg"); then echo "UNCHECKED: awk couldn't read $cfg, so what it checks is unknown" >&2; status=1; fi`,
+  `  found=$(grep -E '^[0-9]+ states generated, [0-9]+ distinct states found, [0-9]+ states left on queue\\.$' "$out" | tail -n 1 | sed -E 's/.* generated, ([0-9]+) distinct .*/\\1/')`,
+  `  if [ "$found" = 0 ] && case "$gaps" in *only-assumptions*) false;; *) true;; esac; then echo "UNCHECKED: TLC found no state for $spec with $cfg, so it explored nothing" >&2; status=1; fi`,
   `  if grep -q 'Declaring symmetry during liveness checking is dangerous' "$out" || case "$gaps" in *liveness-under-symmetry*) true;; *) false;; esac; then echo "UNCHECKED: $cfg checks temporal properties under SYMMETRY, where TLC may miss a violation" >&2; status=1; fi`,
   `  if grep -q 'Declaring state or action constraints during liveness checking is dangerous' "$out"; then echo "UNCHECKED: $cfg checks temporal properties under a CONSTRAINT or ACTION_CONSTRAINT, where TLC may miss a violation: bound the model in an action's guard instead" >&2; status=1; fi`,
   `  case "$gaps" in *checks-nothing*) echo "UNCHECKED: $cfg names no invariant and no property and turns deadlock checking off, so TLC checked nothing" >&2; status=1;; esac`,
