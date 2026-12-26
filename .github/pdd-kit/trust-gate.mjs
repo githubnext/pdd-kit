@@ -24606,7 +24606,13 @@ async function palTrust(options) {
         lines.push(/^(?:MISSING|STRAY) /.test(line) ? ledger.refusal(line) : line);
     const verdict = ledger.verdict();
     lines.push(...verdict.lines);
-    return { text: lines.join("\n"), ok: verdict.justified };
+    // What the account rests on beside PAL's and F*'s output: every file either preprocessor opened for a run's C files,
+    // and each compilation database that names how the build compiles a file. The project's own build writes a
+    // compile_commands.json, from files it tracks; a compile_flags.txt is written by hand.
+    const commands = (await Promise.all(databases.values())).flatMap(command => typeof command === "object" ? [command.database] : []);
+    const generated = commands.filter(file => basename(file) === "compile_commands.json");
+    const opened = [...readings.flat().flatMap(({ opened }) => [...opened.pal, ...opened.build]), ...commands.filter(file => !generated.includes(file))];
+    return { text: lines.join("\n"), ok: verdict.justified, read: [...new Set(opened)], generated: [...new Set(generated)] };
 }
 return { palIrFile, irDeclarations, palTrust };
 })();
@@ -28957,7 +28963,8 @@ function sameText(a, b) {
  * Runs the gate `args` name, Lean's audit running `auditProgram`, PddKitAudit.lean, which an `--audit` must name, and
  * gives back what to print and the exit code, and for LemmaScript a line for each of Lean's programs that ran, saying
  * whether it ran natively or through Lean's interpreter (helpers.ts), which isn't part of the account, and Lean's audit of
- * each file the gate audited (`audits`, by the file as the gate read it), which isn't either.
+ * each file the gate audited (`audits`, by the file as the gate read it), which isn't either; and for Pulse for C the files
+ * its tools opened (`read`) and those of them the project's build writes (`generated`), for a receipt of the run.
  */
 async function trustGate(args, auditProgram, signal) {
     const [backend, ...rest] = args;
@@ -29056,7 +29063,7 @@ async function trustGate(args, auditProgram, signal) {
             return refused(backend, `--run ${runs.find(run => !run.files.length).out} needs the .c files PAL translates in that run.`);
         const owned = new Set(runs.flatMap(run => run.files.map(file => resolve(file))));
         const result = await palTrust({ runs: runs, root: top, ...whole ? {} : { owned: (path) => owned.has(path) } });
-        return { text: result.text, exitCode: result.ok ? 0 : 1 };
+        return { text: result.text, exitCode: result.ok ? 0 : 1, read: result.read, generated: result.generated };
     }
     if (backend === "pulse-csharp") {
         const option = (name) => {
@@ -43501,7 +43508,7 @@ async function checkTrust(args, release) {
     process.stdout.write(`${account.lines.join("\n")}\n`);
     return account.matches ? 0 : 1;
 }
-return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, accountTargetsHome, accountTargetsMark, systemToolTimeoutMs, boundedRun, windowsToolPath, cutShort, logDrift, specModuleName, specModulePaths, forgetBinary, itemMarkPlaces, langTraits, refutedItems, judgeRefute, refuteTargets, refuteRuns, refuteNameProblem, spotsIn, rustToolchainReady, archivedRust, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
+return { cargoMetadata, cargoPackages, accountTarget, accountTargetProblem, accountFolders, accountTargetsHome, accountTargetsMark, systemToolTimeoutMs, boundedRun, windowsToolPath, cutShort, logDrift, buildFolders, specModuleName, specModulePaths, forgetBinary, itemMarkPlaces, langTraits, refutedItems, judgeRefute, refuteTargets, refuteRuns, refuteNameProblem, spotsIn, rustToolchainReady, archivedRust, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
 })();
 
 const verusGateModule = module_backends_verus_account;
