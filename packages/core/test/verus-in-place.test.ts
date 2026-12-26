@@ -2221,9 +2221,7 @@ test("real Verus: a crate whose files open with doc comments for themselves (`//
 
 test("real Verus: a passing account's files, for its receipt, are the ones rustc read: a #[path] and an include! file outside the crate, a module folder with a Cargo.toml, a linked folder, and a path dependency, of this crate and no other", { skip: realVerus || needsNativeAddon, timeout: 1_800_000 }, async t => {
     await ownTargetDir(t, "verus-files-read");
-    const saved = process.env.PATH;
-    process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
-    t.after(() => { process.env.PATH = saved; });
+    useRealVerus(t);
     const crate = await realpath(await realProbe(t, "inner_doc_comments"));
     const write = async (path: string, text: string) => {
         await mkdir(dirname(join(crate, path)), { recursive: true });
