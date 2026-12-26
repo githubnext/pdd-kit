@@ -220,6 +220,11 @@ export type VirFunction = {
   undeclaredCalls: { callee: VirPathText | undefined; file: string; line: number }[];
   /** The function's `:kind` field: `(FunctionKind TraitMethodImpl …)` for a trait impl's method. The rest of its form isn't kept. */
   kind: VirNode | undefined;
+  /**
+   * For the `drop` of a `Drop` impl Verus checks, the type it is for: its `self` is `&mut` that type. Verus logs it as a
+   * function of its own, `(FunctionKind Static)`, never as a trait impl's method, so no other field names the type.
+   */
+  dropOf: VirPathText | undefined;
 };
 
 /** A datatype of the log; `destructor` is whether rustc finds a `Drop` impl for it, wherever and however it is written. */
@@ -275,6 +280,15 @@ function spanAt(span: string | undefined, fallback: { file: string; line: number
   return { file, line };
 }
 
+/** The datatype `T` that the first of a function's `:params` takes as `&mut T`, or undefined when it takes something else. */
+function mutablyBorrowed(params: VirNode | undefined): VirPathText | undefined {
+  const spanned = isList(params) ? params.i[0] : undefined;
+  const param = isList(spanned) ? spanned.i[2] : undefined;
+  const borrow = isList(param) ? fieldsOf(param).get("typ") : undefined;
+  const type = isList(borrow) && isAtom(borrow.i[1], "MutRef") ? borrow.i[2] : undefined;
+  return isList(type) && isAtom(type.i[1], "Datatype") ? pathOf(type.i[2]) : undefined;
+}
+
 /** The function in a `(@ "span" (Function …))` form. */
 function functionOf(form: Extract<VirNode, { t: "list" }>, spanText: string): VirFunction {
   const body = form.i[2];
@@ -302,6 +316,7 @@ function functionOf(form: Extract<VirNode, { t: "list" }>, spanText: string): Vi
   return {
     path, span: { file: declared.file, line: declared.line, column: declared.column }, owningModule: pathText(fields.get("owning_module")) ?? "" as VirPathText, mode: atomText(fields.get("mode")) ?? "", itemKind: printNode(fields.get("item_kind")!),
     proxy: proxy !== undefined && !isAtom(proxy, "None") ? printNode(proxy) : undefined, attributes, assumptions, resolutions, undeclaredCalls, kind: fields.get("kind"),
+    dropOf: attributes.get("is_drop") === "true" ? mutablyBorrowed(fields.get("params")) : undefined,
   };
 }
 

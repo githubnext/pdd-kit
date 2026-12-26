@@ -26,8 +26,6 @@ import {
   spotOwnExternal,
   spotOwnFunction,
   spotOwnType,
-  spotSharedLineImplsNeedLines,
-  spotReportedImplNeedsNoLine,
   spotStdType,
   spotStructuralTrue,
   spotStructuralValue,
@@ -38,8 +36,6 @@ import {
   spotUnnamedCrate,
   spotUnnamedCrateExternal,
   spotUnnamedCrateType,
-  spotUnreportedImplNeedsLine,
-  spotUnsafeImplNeedsLine,
   spotVstdFunction,
   type Piece,
 } from "./trust-list-rules.ts";
@@ -163,22 +159,3 @@ test("spotAssumptionNoPiece", () => assert.deepEqual(spotAssumptionNoPiece(), []
 test("spotOnePiecePerIdentity", () => assert.equal(spotOnePiecePerIdentity().length, 1));
 test("spotAccountOrder", () => assert.deepEqual(spotAccountOrder().map(piece => piece.identity), ["external_body app::m%0::read", "external_body app::m%1::read"]));
 test("spotFirstReportKeys", () => assert.deepEqual(spotFirstReportKeys(), [{ key: "external_body app::first", identity: "external_body app::f", ignored: false }]));
-
-// pdd_refute: unsafe_impl_covered_by_its_methods
-//@ skip
-//@ ensures \result === false
-export function refuteUnsafeImplNeedsLine(): boolean {
-  return spotUnsafeImplNeedsLine();
-}
-
-// pdd_refute: unreported_impl_passed_over
-//@ skip
-//@ ensures \result === false
-export function refuteUnreportedImplNeedsLine(): boolean {
-  return spotUnreportedImplNeedsLine();
-}
-
-test("spotUnsafeImplNeedsLine", () => assert.equal(spotUnsafeImplNeedsLine(), true));
-test("spotReportedImplNeedsNoLine", () => assert.equal(spotReportedImplNeedsNoLine(), false));
-test("spotUnreportedImplNeedsLine", () => assert.equal(spotUnreportedImplNeedsLine(), true));
-test("spotSharedLineImplsNeedLines", () => assert.equal(spotSharedLineImplsNeedLines(), true));

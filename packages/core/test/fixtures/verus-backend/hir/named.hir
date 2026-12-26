@@ -1,0 +1,2853 @@
+DefId(0:0 ~ named[315d]) => OwnerNodes {
+    node: ParentedNode {
+        parent: 4294967040,
+        node: Crate(
+            Mod {
+                spans: ModSpans {
+                    inner_span: src/lib.rs:1:1: 23:65 (#0),
+                    inject_use_span: no-location (#0),
+                },
+                item_ids: [
+                    ItemId {
+                        owner_id: DefId(0:1 ~ named[315d]::std),
+                    },
+                    ItemId {
+                        owner_id: DefId(0:2 ~ named[315d]::{use#0}),
+                    },
+                    ItemId {
+                        owner_id: DefId(0:3 ~ named[315d]::{use#1}),
+                    },
+                    ItemId {
+                        owner_id: DefId(0:4 ~ named[315d]::A),
+                    },
+                    ItemId {
+                        owner_id: DefId(0:7 ~ named[315d]::{impl#0}),
+                    },
+                    ItemId {
+                        owner_id: DefId(0:9 ~ named[315d]::Held),
+                    },
+                    ItemId {
+                        owner_id: DefId(0:13 ~ named[315d]::Short),
+                    },
+                    ItemId {
+                        owner_id: DefId(0:14 ~ named[315d]::Long),
+                    },
+                    ItemId {
+                        owner_id: DefId(0:15 ~ named[315d]::inner),
+                    },
+                    ItemId {
+                        owner_id: DefId(0:20 ~ named[315d]::{impl#1}),
+                    },
+                    ItemId {
+                        owner_id: DefId(0:22 ~ named[315d]::body),
+                    },
+                    ItemId {
+                        owner_id: DefId(0:29 ~ named[315d]::{impl#2}),
+                    },
+                ],
+            },
+        ),
+    },
+    parents: [
+        (0, 4294967040),
+    ],
+    bodies: {},
+    opt_hash: Some(
+        Fingerprint(
+            15056744467226954191,
+            4915084692943191499,
+        ),
+    ),
+}
+DefId(0:1 ~ named[315d]::std) => OwnerNodes {
+    node: ParentedNode {
+        parent: 4294967040,
+        node: Item(
+            Item {
+                owner_id: DefId(0:1 ~ named[315d]::std),
+                kind: ExternCrate(
+                    None,
+                    std#1,
+                ),
+                span: no-location (#1),
+                vis_span: no-location (#1),
+                eii: false,
+            },
+        ),
+    },
+    parents: [
+        (0, 4294967040),
+    ],
+    bodies: {},
+    opt_hash: Some(
+        Fingerprint(
+            12157646298693951615,
+            10911462867972946844,
+        ),
+    ),
+}
+DefId(0:2 ~ named[315d]::{use#0}) => OwnerNodes {
+    node: ParentedNode {
+        parent: 4294967040,
+        node: Item(
+            Item {
+                owner_id: DefId(0:2 ~ named[315d]::{use#0}),
+                kind: Use(
+                    UseTree {
+                        prefix: Path {
+                            span: no-location (#1),
+                            res: PerNS {
+                                value_ns: Some(
+                                    Err,
+                                ),
+                                type_ns: Some(
+                                    Err,
+                                ),
+                                macro_ns: Some(
+                                    Err,
+                                ),
+                            },
+                            segments: [
+                                PathSegment {
+                                    ident: std#1,
+                                    hir_id: HirId(DefId(0:2 ~ named[315d]::{use#0}).1),
+                                    res: Err,
+                                    args: None,
+                                    infer_args: false,
+                                    delegation_child_segment: false,
+                                },
+                                PathSegment {
+                                    ident: prelude#1,
+                                    hir_id: HirId(DefId(0:2 ~ named[315d]::{use#0}).2),
+                                    res: Err,
+                                    args: None,
+                                    infer_args: false,
+                                    delegation_child_segment: false,
+                                },
+                                PathSegment {
+                                    ident: rust_2021#1,
+                                    hir_id: HirId(DefId(0:2 ~ named[315d]::{use#0}).3),
+                                    res: Err,
+                                    args: None,
+                                    infer_args: false,
+                                    delegation_child_segment: false,
+                                },
+                            ],
+                        },
+                        kind: Glob,
+                    },
+                ),
+                span: no-location (#1),
+                vis_span: no-location (#1),
+                eii: false,
+            },
+        ),
+    },
+    parents: [
+        (0, 4294967040),
+        (1, 0),
+        (2, 0),
+        (3, 0),
+    ],
+    bodies: {},
+    opt_hash: Some(
+        Fingerprint(
+            2443128618331411700,
+            6099673720454193378,
+        ),
+    ),
+}
+DefId(0:3 ~ named[315d]::{use#1}) => OwnerNodes {
+    node: ParentedNode {
+        parent: 4294967040,
+        node: Item(
+            Item {
+                owner_id: DefId(0:3 ~ named[315d]::{use#1}),
+                kind: Use(
+                    UseTree {
+                        prefix: Path {
+                            span: src/lib.rs:1:5: 1:18 (#0),
+                            res: PerNS {
+                                value_ns: None,
+                                type_ns: Some(
+                                    Def(
+                                        Trait,
+                                        DefId(2:3851 ~ core[e78f]::cmp::Eq),
+                                    ),
+                                ),
+                                macro_ns: Some(
+                                    Def(
+                                        Macro(
+                                            MacroKinds(
+                                                4,
+                                            ),
+                                        ),
+                                        DefId(2:3854 ~ core[e78f]::cmp::Eq),
+                                    ),
+                                ),
+                            },
+                            segments: [
+                                PathSegment {
+                                    ident: core#0,
+                                    hir_id: HirId(DefId(0:3 ~ named[315d]::{use#1}).1),
+                                    res: Def(
+                                        Mod,
+                                        DefId(2:0 ~ core[e78f]),
+                                    ),
+                                    args: None,
+                                    infer_args: false,
+                                    delegation_child_segment: false,
+                                },
+                                PathSegment {
+                                    ident: cmp#0,
+                                    hir_id: HirId(DefId(0:3 ~ named[315d]::{use#1}).2),
+                                    res: Def(
+                                        Mod,
+                                        DefId(2:3813 ~ core[e78f]::cmp),
+                                    ),
+                                    args: None,
+                                    infer_args: false,
+                                    delegation_child_segment: false,
+                                },
+                                PathSegment {
+                                    ident: Eq#0,
+                                    hir_id: HirId(DefId(0:3 ~ named[315d]::{use#1}).3),
+                                    res: Err,
+                                    args: None,
+                                    infer_args: false,
+                                    delegation_child_segment: false,
+                                },
+                            ],
+                        },
+                        kind: Single(
+                            Same#0,
+                        ),
+                    },
+                ),
+                span: src/lib.rs:1:1: 1:27 (#0),
+                vis_span: no-location (#0),
+                eii: false,
+            },
+        ),
+    },
+    parents: [
+        (0, 4294967040),
+        (1, 0),
+        (2, 0),
+        (3, 0),
+    ],
+    bodies: {},
+    opt_hash: Some(
+        Fingerprint(
+            5089060922352773129,
+            14952169396773692652,
+        ),
+    ),
+}
+DefId(0:4 ~ named[315d]::A) => OwnerNodes {
+    node: ParentedNode {
+        parent: 4294967040,
+        node: Item(
+            Item {
+                owner_id: DefId(0:4 ~ named[315d]::A),
+                kind: Struct(
+                    A#0,
+                    Generics {
+                        params: [],
+                        predicates: [],
+                        has_where_clause_predicates: false,
+                        where_clause_span: src/lib.rs:3:24: 3:24 (#0),
+                        span: src/lib.rs:3:13: 3:13 (#0),
+                    },
+                    Tuple(
+                        [
+                            FieldDef {
+                                span: src/lib.rs:3:14: 3:23 (#0),
+                                vis_span: src/lib.rs:3:14: 3:14 (#0),
+                                mut_restriction: MutRestriction {
+                                    kind: Unrestricted,
+                                    span: no-location (#0),
+                                },
+                                ident: 0#0,
+                                hir_id: HirId(DefId(0:4 ~ named[315d]::A).5),
+                                def_id: DefId(0:6 ~ named[315d]::A::0),
+                                ty: Ty {
+                                    hir_id: HirId(DefId(0:4 ~ named[315d]::A).4),
+                                    span: src/lib.rs:3:14: 3:23 (#0),
+                                    kind: Ptr(
+                                        MutTy {
+                                            ty: Ty {
+                                                hir_id: HirId(DefId(0:4 ~ named[315d]::A).2),
+                                                span: src/lib.rs:3:21: 3:23 (#0),
+                                                kind: Path(
+                                                    Resolved(
+                                                        None,
+                                                        Path {
+                                                            span: src/lib.rs:3:21: 3:23 (#0),
+                                                            res: PrimTy(
+                                                                Uint(
+                                                                    u8,
+                                                                ),
+                                                            ),
+                                                            segments: [
+                                                                PathSegment {
+                                                                    ident: u8#0,
+                                                                    hir_id: HirId(DefId(0:4 ~ named[315d]::A).3),
+                                                                    res: PrimTy(
+                                                                        Uint(
+                                                                            u8,
+                                                                        ),
+                                                                    ),
+                                                                    args: None,
+                                                                    infer_args: false,
+                                                                    delegation_child_segment: false,
+                                                                },
+                                                            ],
+                                                        },
+                                                    ),
+                                                ),
+                                            },
+                                            mutbl: Not,
+                                        },
+                                    ),
+                                },
+                                safety: Safe,
+                                default: None,
+                            },
+                        ],
+                        HirId(DefId(0:4 ~ named[315d]::A).1),
+                        DefId(0:5 ~ named[315d]::A::{constructor#0}),
+                    ),
+                ),
+                span: src/lib.rs:3:1: 3:25 (#0),
+                vis_span: src/lib.rs:3:1: 3:4 (#0),
+                eii: false,
+            },
+        ),
+    },
+    parents: [
+        (0, 4294967040),
+        (1, 0),
+        (2, 4),
+        (3, 2),
+        (4, 5),
+        (5, 0),
+    ],
+    bodies: {},
+    opt_hash: Some(
+        Fingerprint(
+            11642905943101893270,
+            17906200504562551547,
+        ),
+    ),
+}
+DefId(0:7 ~ named[315d]::{impl#0}) => OwnerNodes {
+    node: ParentedNode {
+        parent: 4294967040,
+        node: Item(
+            Item {
+                owner_id: DefId(0:7 ~ named[315d]::{impl#0}),
+                kind: Impl(
+                    Impl {
+                        generics: Generics {
+                            params: [],
+                            predicates: [],
+                            has_where_clause_predicates: false,
+                            where_clause_span: src/lib.rs:4:21: 4:21 (#0),
+                            span: src/lib.rs:4:5: 4:5 (#0),
+                        },
+                        of_trait: Some(
+                            TraitImplHeader {
+                                safety: Safe,
+                                polarity: "positive",
+                                defaultness: Final,
+                                defaultness_span: None,
+                                trait_ref: TraitRef {
+                                    path: Path {
+                                        span: src/lib.rs:4:6: 4:15 (#0),
+                                        res: Def(
+                                            Trait,
+                                            DefId(2:30341 ~ core[e78f]::cmp::PartialEq),
+                                        ),
+                                        segments: [
+                                            PathSegment {
+                                                ident: PartialEq#0,
+                                                hir_id: HirId(DefId(0:7 ~ named[315d]::{impl#0}).1),
+                                                res: Def(
+                                                    Trait,
+                                                    DefId(2:30341 ~ core[e78f]::cmp::PartialEq),
+                                                ),
+                                                args: None,
+                                                infer_args: false,
+                                                delegation_child_segment: false,
+                                            },
+                                        ],
+                                    },
+                                    hir_ref_id: HirId(DefId(0:7 ~ named[315d]::{impl#0}).2),
+                                },
+                            },
+                        ),
+                        self_ty: Ty {
+                            hir_id: HirId(DefId(0:7 ~ named[315d]::{impl#0}).3),
+                            span: src/lib.rs:4:20: 4:21 (#0),
+                            kind: Path(
+                                Resolved(
+                                    None,
+                                    Path {
+                                        span: src/lib.rs:4:20: 4:21 (#0),
+                                        res: Def(
+                                            Struct,
+                                            DefId(0:4 ~ named[315d]::A),
+                                        ),
+                                        segments: [
+                                            PathSegment {
+                                                ident: A#0,
+                                                hir_id: HirId(DefId(0:7 ~ named[315d]::{impl#0}).4),
+                                                res: Def(
+                                                    Struct,
+                                                    DefId(0:4 ~ named[315d]::A),
+                                                ),
+                                                args: None,
+                                                infer_args: false,
+                                                delegation_child_segment: false,
+                                            },
+                                        ],
+                                    },
+                                ),
+                            ),
+                        },
+                        items: [
+                            ImplItemId {
+                                owner_id: DefId(0:8 ~ named[315d]::{impl#0}::eq),
+                            },
+                        ],
+                        constness: NotConst,
+                    },
+                ),
+                span: src/lib.rs:4:1: 4:62 (#0),
+                vis_span: src/lib.rs:4:1: 4:1 (#0),
+                eii: false,
+            },
+        ),
+    },
+    parents: [
+        (0, 4294967040),
+        (1, 2),
+        (2, 0),
+        (3, 0),
+        (4, 3),
+    ],
+    bodies: {},
+    opt_hash: Some(
+        Fingerprint(
+            4825333238833680909,
+            17193029744906161261,
+        ),
+    ),
+}
+DefId(0:9 ~ named[315d]::Held) => OwnerNodes {
+    node: ParentedNode {
+        parent: 4294967040,
+        node: Item(
+            Item {
+                owner_id: DefId(0:9 ~ named[315d]::Held),
+                kind: Struct(
+                    Held#0,
+                    Generics {
+                        params: [
+                            GenericParam {
+                                hir_id: HirId(DefId(0:9 ~ named[315d]::Held).1),
+                                def_id: DefId(0:11 ~ named[315d]::Held::T),
+                                name: Plain(
+                                    T#0,
+                                ),
+                                span: src/lib.rs:5:17: 5:18 (#0),
+                                pure_wrt_drop: false,
+                                kind: Type {
+                                    default: None,
+                                    synthetic: false,
+                                },
+                                colon_span: None,
+                                source: Generics,
+                            },
+                        ],
+                        predicates: [],
+                        has_where_clause_predicates: false,
+                        where_clause_span: src/lib.rs:5:22: 5:22 (#0),
+                        span: src/lib.rs:5:16: 5:19 (#0),
+                    },
+                    Tuple(
+                        [
+                            FieldDef {
+                                span: src/lib.rs:5:20: 5:21 (#0),
+                                vis_span: src/lib.rs:5:20: 5:20 (#0),
+                                mut_restriction: MutRestriction {
+                                    kind: Unrestricted,
+                                    span: no-location (#0),
+                                },
+                                ident: 0#0,
+                                hir_id: HirId(DefId(0:9 ~ named[315d]::Held).5),
+                                def_id: DefId(0:12 ~ named[315d]::Held::0),
+                                ty: Ty {
+                                    hir_id: HirId(DefId(0:9 ~ named[315d]::Held).3),
+                                    span: src/lib.rs:5:20: 5:21 (#0),
+                                    kind: Path(
+                                        Resolved(
+                                            None,
+                                            Path {
+                                                span: src/lib.rs:5:20: 5:21 (#0),
+                                                res: Def(
+                                                    TyParam,
+                                                    DefId(0:11 ~ named[315d]::Held::T),
+                                                ),
+                                                segments: [
+                                                    PathSegment {
+                                                        ident: T#0,
+                                                        hir_id: HirId(DefId(0:9 ~ named[315d]::Held).4),
+                                                        res: Def(
+                                                            TyParam,
+                                                            DefId(0:11 ~ named[315d]::Held::T),
+                                                        ),
+                                                        args: None,
+                                                        infer_args: false,
+                                                        delegation_child_segment: false,
+                                                    },
+                                                ],
+                                            },
+                                        ),
+                                    ),
+                                },
+                                safety: Safe,
+                                default: None,
+                            },
+                        ],
+                        HirId(DefId(0:9 ~ named[315d]::Held).2),
+                        DefId(0:10 ~ named[315d]::Held::{constructor#0}),
+                    ),
+                ),
+                span: src/lib.rs:5:1: 5:23 (#0),
+                vis_span: src/lib.rs:5:1: 5:4 (#0),
+                eii: false,
+            },
+        ),
+    },
+    parents: [
+        (0, 4294967040),
+        (1, 0),
+        (2, 0),
+        (3, 5),
+        (4, 3),
+        (5, 0),
+    ],
+    bodies: {},
+    opt_hash: Some(
+        Fingerprint(
+            15859557203415330074,
+            629336218088449663,
+        ),
+    ),
+}
+DefId(0:13 ~ named[315d]::Short) => OwnerNodes {
+    node: ParentedNode {
+        parent: 4294967040,
+        node: Item(
+            Item {
+                owner_id: DefId(0:13 ~ named[315d]::Short),
+                kind: TyAlias(
+                    Short#0,
+                    Generics {
+                        params: [],
+                        predicates: [],
+                        has_where_clause_predicates: false,
+                        where_clause_span: src/lib.rs:6:11: 6:11 (#0),
+                        span: src/lib.rs:6:11: 6:11 (#0),
+                    },
+                    Ty {
+                        hir_id: HirId(DefId(0:13 ~ named[315d]::Short).1),
+                        span: src/lib.rs:6:14: 6:15 (#0),
+                        kind: Path(
+                            Resolved(
+                                None,
+                                Path {
+                                    span: src/lib.rs:6:14: 6:15 (#0),
+                                    res: Def(
+                                        Struct,
+                                        DefId(0:4 ~ named[315d]::A),
+                                    ),
+                                    segments: [
+                                        PathSegment {
+                                            ident: A#0,
+                                            hir_id: HirId(DefId(0:13 ~ named[315d]::Short).2),
+                                            res: Def(
+                                                Struct,
+                                                DefId(0:4 ~ named[315d]::A),
+                                            ),
+                                            args: None,
+                                            infer_args: false,
+                                            delegation_child_segment: false,
+                                        },
+                                    ],
+                                },
+                            ),
+                        ),
+                    },
+                ),
+                span: src/lib.rs:6:1: 6:16 (#0),
+                vis_span: src/lib.rs:6:1: 6:1 (#0),
+                eii: false,
+            },
+        ),
+    },
+    parents: [
+        (0, 4294967040),
+        (1, 0),
+        (2, 1),
+    ],
+    bodies: {},
+    opt_hash: Some(
+        Fingerprint(
+            16420224653056410876,
+            18312613048248015725,
+        ),
+    ),
+}
+DefId(0:14 ~ named[315d]::Long) => OwnerNodes {
+    node: ParentedNode {
+        parent: 4294967040,
+        node: Item(
+            Item {
+                owner_id: DefId(0:14 ~ named[315d]::Long),
+                kind: TyAlias(
+                    Long#0,
+                    Generics {
+                        params: [],
+                        predicates: [],
+                        has_where_clause_predicates: false,
+                        where_clause_span: src/lib.rs:7:10: 7:10 (#0),
+                        span: src/lib.rs:7:10: 7:10 (#0),
+                    },
+                    Ty {
+                        hir_id: HirId(DefId(0:14 ~ named[315d]::Long).1),
+                        span: src/lib.rs:7:13: 7:20 (#0),
+                        kind: Path(
+                            Resolved(
+                                None,
+                                Path {
+                                    span: src/lib.rs:7:13: 7:20 (#0),
+                                    res: Def(
+                                        Struct,
+                                        DefId(0:9 ~ named[315d]::Held),
+                                    ),
+                                    segments: [
+                                        PathSegment {
+                                            ident: Held#0,
+                                            hir_id: HirId(DefId(0:14 ~ named[315d]::Long).4),
+                                            res: Def(
+                                                Struct,
+                                                DefId(0:9 ~ named[315d]::Held),
+                                            ),
+                                            args: Some(
+                                                GenericArgs {
+                                                    args: [
+                                                        Type(
+                                                            Ty {
+                                                                hir_id: HirId(DefId(0:14 ~ named[315d]::Long).2),
+                                                                span: src/lib.rs:7:18: 7:19 (#0),
+                                                                kind: Path(
+                                                                    Resolved(
+                                                                        None,
+                                                                        Path {
+                                                                            span: src/lib.rs:7:18: 7:19 (#0),
+                                                                            res: Def(
+                                                                                Struct,
+                                                                                DefId(0:4 ~ named[315d]::A),
+                                                                            ),
+                                                                            segments: [
+                                                                                PathSegment {
+                                                                                    ident: A#0,
+                                                                                    hir_id: HirId(DefId(0:14 ~ named[315d]::Long).3),
+                                                                                    res: Def(
+                                                                                        Struct,
+                                                                                        DefId(0:4 ~ named[315d]::A),
+                                                                                    ),
+                                                                                    args: None,
+                                                                                    infer_args: false,
+                                                                                    delegation_child_segment: false,
+                                                                                },
+                                                                            ],
+                                                                        },
+                                                                    ),
+                                                                ),
+                                                            },
+                                                        ),
+                                                    ],
+                                                    constraints: [],
+                                                    parenthesized: No,
+                                                    span_ext: src/lib.rs:7:17: 7:20 (#0),
+                                                },
+                                            ),
+                                            infer_args: false,
+                                            delegation_child_segment: false,
+                                        },
+                                    ],
+                                },
+                            ),
+                        ),
+                    },
+                ),
+                span: src/lib.rs:7:1: 7:21 (#0),
+                vis_span: src/lib.rs:7:1: 7:1 (#0),
+                eii: false,
+            },
+        ),
+    },
+    parents: [
+        (0, 4294967040),
+        (1, 0),
+        (2, 1),
+        (3, 2),
+        (4, 1),
+    ],
+    bodies: {},
+    opt_hash: Some(
+        Fingerprint(
+            9324957652024174334,
+            6949163248441959502,
+        ),
+    ),
+}
+DefId(0:15 ~ named[315d]::inner) => OwnerNodes {
+    node: ParentedNode {
+        parent: 4294967040,
+        node: Item(
+            Item {
+                owner_id: DefId(0:15 ~ named[315d]::inner),
+                kind: Mod(
+                    inner#0,
+                    Mod {
+                        spans: ModSpans {
+                            inner_span: src/lib.rs:10:5: 13:2 (#0),
+                            inject_use_span: src/lib.rs:10:5: 10:5 (#0),
+                        },
+                        item_ids: [
+                            ItemId {
+                                owner_id: DefId(0:16 ~ named[315d]::inner::{use#0}),
+                            },
+                            ItemId {
+                                owner_id: DefId(0:17 ~ named[315d]::inner::{impl#0}),
+                            },
+                            ItemId {
+                                owner_id: DefId(0:18 ~ named[315d]::inner::Pick),
+                            },
+                        ],
+                    },
+                ),
+                span: src/lib.rs:9:1: 13:2 (#0),
+                vis_span: src/lib.rs:9:1: 9:1 (#0),
+                eii: false,
+            },
+        ),
+    },
+    parents: [
+        (0, 4294967040),
+    ],
+    bodies: {},
+    opt_hash: Some(
+        Fingerprint(
+            9975558215322134654,
+            2663171928998610021,
+        ),
+    ),
+}
+DefId(0:16 ~ named[315d]::inner::{use#0}) => OwnerNodes {
+    node: ParentedNode {
+        parent: 4294967040,
+        node: Item(
+            Item {
+                owner_id: DefId(0:16 ~ named[315d]::inner::{use#0}),
+                kind: Use(
+                    UseTree {
+                        prefix: Path {
+                            span: src/lib.rs:10:9: 10:17 (#0),
+                            res: PerNS {
+                                value_ns: Some(
+                                    Def(
+                                        Ctor(
+                                            Struct,
+                                            Fn,
+                                        ),
+                                        DefId(0:5 ~ named[315d]::A::{constructor#0}),
+                                    ),
+                                ),
+                                type_ns: Some(
+                                    Def(
+                                        Struct,
+                                        DefId(0:4 ~ named[315d]::A),
+                                    ),
+                                ),
+                                macro_ns: None,
+                            },
+                            segments: [
+                                PathSegment {
+                                    ident: crate#0,
+                                    hir_id: HirId(DefId(0:16 ~ named[315d]::inner::{use#0}).1),
+                                    res: Def(
+                                        Mod,
+                                        DefId(0:0 ~ named[315d]),
+                                    ),
+                                    args: None,
+                                    infer_args: false,
+                                    delegation_child_segment: false,
+                                },
+                                PathSegment {
+                                    ident: A#0,
+                                    hir_id: HirId(DefId(0:16 ~ named[315d]::inner::{use#0}).2),
+                                    res: Err,
+                                    args: None,
+                                    infer_args: false,
+                                    delegation_child_segment: false,
+                                },
+                            ],
+                        },
+                        kind: Single(
+                            H#0,
+                        ),
+                    },
+                ),
+                span: src/lib.rs:10:5: 10:23 (#0),
+                vis_span: src/lib.rs:10:5: 10:5 (#0),
+                eii: false,
+            },
+        ),
+    },
+    parents: [
+        (0, 4294967040),
+        (1, 0),
+        (2, 0),
+    ],
+    bodies: {},
+    opt_hash: Some(
+        Fingerprint(
+            12334155215093514308,
+            13471060357838939787,
+        ),
+    ),
+}
+DefId(0:17 ~ named[315d]::inner::{impl#0}) => OwnerNodes {
+    node: ParentedNode {
+        parent: 4294967040,
+        node: Item(
+            Item {
+                owner_id: DefId(0:17 ~ named[315d]::inner::{impl#0}),
+                kind: Impl(
+                    Impl {
+                        generics: Generics {
+                            params: [],
+                            predicates: [],
+                            has_where_clause_predicates: false,
+                            where_clause_span: src/lib.rs:11:27: 11:27 (#0),
+                            span: src/lib.rs:11:16: 11:16 (#0),
+                        },
+                        of_trait: Some(
+                            TraitImplHeader {
+                                safety: Unsafe,
+                                polarity: "positive",
+                                defaultness: Final,
+                                defaultness_span: None,
+                                trait_ref: TraitRef {
+                                    path: Path {
+                                        span: src/lib.rs:11:17: 11:21 (#0),
+                                        res: Def(
+                                            Trait,
+                                            DefId(2:33410 ~ core[e78f]::marker::Send),
+                                        ),
+                                        segments: [
+                                            PathSegment {
+                                                ident: Send#0,
+                                                hir_id: HirId(DefId(0:17 ~ named[315d]::inner::{impl#0}).1),
+                                                res: Def(
+                                                    Trait,
+                                                    DefId(2:33410 ~ core[e78f]::marker::Send),
+                                                ),
+                                                args: None,
+                                                infer_args: false,
+                                                delegation_child_segment: false,
+                                            },
+                                        ],
+                                    },
+                                    hir_ref_id: HirId(DefId(0:17 ~ named[315d]::inner::{impl#0}).2),
+                                },
+                            },
+                        ),
+                        self_ty: Ty {
+                            hir_id: HirId(DefId(0:17 ~ named[315d]::inner::{impl#0}).3),
+                            span: src/lib.rs:11:26: 11:27 (#0),
+                            kind: Path(
+                                Resolved(
+                                    None,
+                                    Path {
+                                        span: src/lib.rs:11:26: 11:27 (#0),
+                                        res: Def(
+                                            Struct,
+                                            DefId(0:4 ~ named[315d]::A),
+                                        ),
+                                        segments: [
+                                            PathSegment {
+                                                ident: H#0,
+                                                hir_id: HirId(DefId(0:17 ~ named[315d]::inner::{impl#0}).4),
+                                                res: Def(
+                                                    Struct,
+                                                    DefId(0:4 ~ named[315d]::A),
+                                                ),
+                                                args: None,
+                                                infer_args: false,
+                                                delegation_child_segment: false,
+                                            },
+                                        ],
+                                    },
+                                ),
+                            ),
+                        },
+                        items: [],
+                        constness: NotConst,
+                    },
+                ),
+                span: src/lib.rs:11:5: 11:30 (#0),
+                vis_span: src/lib.rs:11:5: 11:5 (#0),
+                eii: false,
+            },
+        ),
+    },
+    parents: [
+        (0, 4294967040),
+        (1, 2),
+        (2, 0),
+        (3, 0),
+        (4, 3),
+    ],
+    bodies: {},
+    opt_hash: Some(
+        Fingerprint(
+            12428330679746182269,
+            16806738716291556303,
+        ),
+    ),
+}
+DefId(0:18 ~ named[315d]::inner::Pick) => OwnerNodes {
+    node: ParentedNode {
+        parent: 4294967040,
+        node: Item(
+            Item {
+                owner_id: DefId(0:18 ~ named[315d]::inner::Pick),
+                kind: Trait {
+                    impl_restriction: ImplRestriction {
+                        kind: Unrestricted,
+                        span: src/lib.rs:12:9: 12:9 (#0),
+                    },
+                    constness: NotConst,
+                    is_auto: No,
+                    safety: Safe,
+                    ident: Pick#0,
+                    generics: Generics {
+                        params: [],
+                        predicates: [],
+                        has_where_clause_predicates: false,
+                        where_clause_span: src/lib.rs:12:19: 12:19 (#0),
+                        span: src/lib.rs:12:19: 12:19 (#0),
+                    },
+                    bounds: [],
+                    items: [
+                        TraitItemId {
+                            owner_id: DefId(0:19 ~ named[315d]::inner::Pick::Out),
+                        },
+                    ],
+                },
+                span: src/lib.rs:12:5: 12:33 (#0),
+                vis_span: src/lib.rs:12:5: 12:8 (#0),
+                eii: false,
+            },
+        ),
+    },
+    parents: [
+        (0, 4294967040),
+    ],
+    bodies: {},
+    opt_hash: Some(
+        Fingerprint(
+            1761172309216032136,
+            1066339088283845941,
+        ),
+    ),
+}
+DefId(0:20 ~ named[315d]::{impl#1}) => OwnerNodes {
+    node: ParentedNode {
+        parent: 4294967040,
+        node: Item(
+            Item {
+                owner_id: DefId(0:20 ~ named[315d]::{impl#1}),
+                kind: Impl(
+                    Impl {
+                        generics: Generics {
+                            params: [
+                                GenericParam {
+                                    hir_id: HirId(DefId(0:20 ~ named[315d]::{impl#1}).14),
+                                    def_id: DefId(0:21 ~ named[315d]::{impl#1}::T),
+                                    name: Plain(
+                                        T#0,
+                                    ),
+                                    span: src/lib.rs:15:13: 15:14 (#0),
+                                    pure_wrt_drop: false,
+                                    kind: Type {
+                                        default: None,
+                                        synthetic: false,
+                                    },
+                                    colon_span: Some(
+                                        src/lib.rs:15:14: 15:15 (#0),
+                                    ),
+                                    source: Generics,
+                                },
+                            ],
+                            predicates: [
+                                WherePredicate {
+                                    hir_id: HirId(DefId(0:20 ~ named[315d]::{impl#1}).3),
+                                    span: src/lib.rs:15:14: 15:20 (#0),
+                                    kind: BoundPredicate(
+                                        WhereBoundPredicate {
+                                            origin: GenericParam,
+                                            bound_generic_params: [],
+                                            bounded_ty: Ty {
+                                                hir_id: HirId(DefId(0:20 ~ named[315d]::{impl#1}).5),
+                                                span: src/lib.rs:15:13: 15:14 (#0),
+                                                kind: Path(
+                                                    Resolved(
+                                                        None,
+                                                        Path {
+                                                            span: src/lib.rs:15:13: 15:14 (#0),
+                                                            res: Def(
+                                                                TyParam,
+                                                                DefId(0:21 ~ named[315d]::{impl#1}::T),
+                                                            ),
+                                                            segments: [
+                                                                PathSegment {
+                                                                    ident: T#0,
+                                                                    hir_id: HirId(DefId(0:20 ~ named[315d]::{impl#1}).4),
+                                                                    res: Def(
+                                                                        TyParam,
+                                                                        DefId(0:21 ~ named[315d]::{impl#1}::T),
+                                                                    ),
+                                                                    args: None,
+                                                                    infer_args: true,
+                                                                    delegation_child_segment: false,
+                                                                },
+                                                            ],
+                                                        },
+                                                    ),
+                                                ),
+                                            },
+                                            bounds: [
+                                                Trait(
+                                                    PolyTraitRef {
+                                                        bound_generic_params: [],
+                                                        modifiers: TraitBoundModifiers {
+                                                            constness: Never,
+                                                            polarity: Positive,
+                                                        },
+                                                        trait_ref: TraitRef {
+                                                            path: Path {
+                                                                span: src/lib.rs:15:16: 15:20 (#0),
+                                                                res: Def(
+                                                                    Trait,
+                                                                    DefId(2:33410 ~ core[e78f]::marker::Send),
+                                                                ),
+                                                                segments: [
+                                                                    PathSegment {
+                                                                        ident: Send#0,
+                                                                        hir_id: HirId(DefId(0:20 ~ named[315d]::{impl#1}).1),
+                                                                        res: Def(
+                                                                            Trait,
+                                                                            DefId(2:33410 ~ core[e78f]::marker::Send),
+                                                                        ),
+                                                                        args: None,
+                                                                        infer_args: false,
+                                                                        delegation_child_segment: false,
+                                                                    },
+                                                                ],
+                                                            },
+                                                            hir_ref_id: HirId(DefId(0:20 ~ named[315d]::{impl#1}).2),
+                                                        },
+                                                        span: src/lib.rs:15:16: 15:20 (#0),
+                                                    },
+                                                ),
+                                            ],
+                                        },
+                                    ),
+                                },
+                                WherePredicate {
+                                    hir_id: HirId(DefId(0:20 ~ named[315d]::{impl#1}).6),
+                                    span: src/lib.rs:15:45: 15:73 (#0),
+                                    kind: BoundPredicate(
+                                        WhereBoundPredicate {
+                                            origin: WhereClause,
+                                            bound_generic_params: [],
+                                            bounded_ty: Ty {
+                                                hir_id: HirId(DefId(0:20 ~ named[315d]::{impl#1}).7),
+                                                span: src/lib.rs:15:45: 15:50 (#0),
+                                                kind: Path(
+                                                    Resolved(
+                                                        None,
+                                                        Path {
+                                                            span: src/lib.rs:15:45: 15:50 (#0),
+                                                            res: Def(
+                                                                TyAlias,
+                                                                DefId(0:13 ~ named[315d]::Short),
+                                                            ),
+                                                            segments: [
+                                                                PathSegment {
+                                                                    ident: Short#0,
+                                                                    hir_id: HirId(DefId(0:20 ~ named[315d]::{impl#1}).8),
+                                                                    res: Def(
+                                                                        TyAlias,
+                                                                        DefId(0:13 ~ named[315d]::Short),
+                                                                    ),
+                                                                    args: None,
+                                                                    infer_args: false,
+                                                                    delegation_child_segment: false,
+                                                                },
+                                                            ],
+                                                        },
+                                                    ),
+                                                ),
+                                            },
+                                            bounds: [
+                                                Trait(
+                                                    PolyTraitRef {
+                                                        bound_generic_params: [],
+                                                        modifiers: TraitBoundModifiers {
+                                                            constness: Never,
+                                                            polarity: Positive,
+                                                        },
+                                                        trait_ref: TraitRef {
+                                                            path: Path {
+                                                                span: src/lib.rs:15:52: 15:73 (#0),
+                                                                res: Def(
+                                                                    Trait,
+                                                                    DefId(2:33411 ~ core[e78f]::marker::Sized),
+                                                                ),
+                                                                segments: [
+                                                                    PathSegment {
+                                                                        ident: {{root}}#0,
+                                                                        hir_id: HirId(DefId(0:20 ~ named[315d]::{impl#1}).9),
+                                                                        res: Err,
+                                                                        args: None,
+                                                                        infer_args: false,
+                                                                        delegation_child_segment: false,
+                                                                    },
+                                                                    PathSegment {
+                                                                        ident: core#0,
+                                                                        hir_id: HirId(DefId(0:20 ~ named[315d]::{impl#1}).10),
+                                                                        res: Def(
+                                                                            Mod,
+                                                                            DefId(2:0 ~ core[e78f]),
+                                                                        ),
+                                                                        args: None,
+                                                                        infer_args: false,
+                                                                        delegation_child_segment: false,
+                                                                    },
+                                                                    PathSegment {
+                                                                        ident: marker#0,
+                                                                        hir_id: HirId(DefId(0:20 ~ named[315d]::{impl#1}).11),
+                                                                        res: Def(
+                                                                            Mod,
+                                                                            DefId(2:4513 ~ core[e78f]::marker),
+                                                                        ),
+                                                                        args: None,
+                                                                        infer_args: false,
+                                                                        delegation_child_segment: false,
+                                                                    },
+                                                                    PathSegment {
+                                                                        ident: Sized#0,
+                                                                        hir_id: HirId(DefId(0:20 ~ named[315d]::{impl#1}).12),
+                                                                        res: Def(
+                                                                            Trait,
+                                                                            DefId(2:33411 ~ core[e78f]::marker::Sized),
+                                                                        ),
+                                                                        args: None,
+                                                                        infer_args: false,
+                                                                        delegation_child_segment: false,
+                                                                    },
+                                                                ],
+                                                            },
+                                                            hir_ref_id: HirId(DefId(0:20 ~ named[315d]::{impl#1}).13),
+                                                        },
+                                                        span: src/lib.rs:15:52: 15:73 (#0),
+                                                    },
+                                                ),
+                                            ],
+                                        },
+                                    ),
+                                },
+                            ],
+                            has_where_clause_predicates: true,
+                            where_clause_span: src/lib.rs:15:39: 15:73 (#0),
+                            span: src/lib.rs:15:12: 15:21 (#0),
+                        },
+                        of_trait: Some(
+                            TraitImplHeader {
+                                safety: Unsafe,
+                                polarity: "positive",
+                                defaultness: Final,
+                                defaultness_span: None,
+                                trait_ref: TraitRef {
+                                    path: Path {
+                                        span: src/lib.rs:15:22: 15:26 (#0),
+                                        res: Def(
+                                            Trait,
+                                            DefId(2:4564 ~ core[e78f]::marker::Sync),
+                                        ),
+                                        segments: [
+                                            PathSegment {
+                                                ident: Sync#0,
+                                                hir_id: HirId(DefId(0:20 ~ named[315d]::{impl#1}).15),
+                                                res: Def(
+                                                    Trait,
+                                                    DefId(2:4564 ~ core[e78f]::marker::Sync),
+                                                ),
+                                                args: None,
+                                                infer_args: false,
+                                                delegation_child_segment: false,
+                                            },
+                                        ],
+                                    },
+                                    hir_ref_id: HirId(DefId(0:20 ~ named[315d]::{impl#1}).16),
+                                },
+                            },
+                        ),
+                        self_ty: Ty {
+                            hir_id: HirId(DefId(0:20 ~ named[315d]::{impl#1}).17),
+                            span: src/lib.rs:15:31: 15:38 (#0),
+                            kind: Path(
+                                Resolved(
+                                    None,
+                                    Path {
+                                        span: src/lib.rs:15:31: 15:38 (#0),
+                                        res: Def(
+                                            Struct,
+                                            DefId(0:9 ~ named[315d]::Held),
+                                        ),
+                                        segments: [
+                                            PathSegment {
+                                                ident: Held#0,
+                                                hir_id: HirId(DefId(0:20 ~ named[315d]::{impl#1}).20),
+                                                res: Def(
+                                                    Struct,
+                                                    DefId(0:9 ~ named[315d]::Held),
+                                                ),
+                                                args: Some(
+                                                    GenericArgs {
+                                                        args: [
+                                                            Type(
+                                                                Ty {
+                                                                    hir_id: HirId(DefId(0:20 ~ named[315d]::{impl#1}).18),
+                                                                    span: src/lib.rs:15:36: 15:37 (#0),
+                                                                    kind: Path(
+                                                                        Resolved(
+                                                                            None,
+                                                                            Path {
+                                                                                span: src/lib.rs:15:36: 15:37 (#0),
+                                                                                res: Def(
+                                                                                    TyParam,
+                                                                                    DefId(0:21 ~ named[315d]::{impl#1}::T),
+                                                                                ),
+                                                                                segments: [
+                                                                                    PathSegment {
+                                                                                        ident: T#0,
+                                                                                        hir_id: HirId(DefId(0:20 ~ named[315d]::{impl#1}).19),
+                                                                                        res: Def(
+                                                                                            TyParam,
+                                                                                            DefId(0:21 ~ named[315d]::{impl#1}::T),
+                                                                                        ),
+                                                                                        args: None,
+                                                                                        infer_args: false,
+                                                                                        delegation_child_segment: false,
+                                                                                    },
+                                                                                ],
+                                                                            },
+                                                                        ),
+                                                                    ),
+                                                                },
+                                                            ),
+                                                        ],
+                                                        constraints: [],
+                                                        parenthesized: No,
+                                                        span_ext: src/lib.rs:15:35: 15:38 (#0),
+                                                    },
+                                                ),
+                                                infer_args: false,
+                                                delegation_child_segment: false,
+                                            },
+                                        ],
+                                    },
+                                ),
+                            ),
+                        },
+                        items: [],
+                        constness: NotConst,
+                    },
+                ),
+                span: src/lib.rs:15:1: 15:76 (#0),
+                vis_span: src/lib.rs:15:1: 15:1 (#0),
+                eii: false,
+            },
+        ),
+    },
+    parents: [
+        (0, 4294967040),
+        (1, 2),
+        (2, 3),
+        (3, 0),
+        (4, 5),
+        (5, 3),
+        (6, 0),
+        (7, 6),
+        (8, 7),
+        (9, 13),
+        (10, 13),
+        (11, 13),
+        (12, 13),
+        (13, 6),
+        (14, 0),
+        (15, 16),
+        (16, 0),
+        (17, 0),
+        (18, 17),
+        (19, 18),
+        (20, 17),
+    ],
+    bodies: {},
+    opt_hash: Some(
+        Fingerprint(
+            1093403225713034022,
+            5015726846876378527,
+        ),
+    ),
+}
+DefId(0:22 ~ named[315d]::body) => OwnerNodes {
+    node: ParentedNode {
+        parent: 4294967040,
+        node: Item(
+            Item {
+                owner_id: DefId(0:22 ~ named[315d]::body),
+                kind: Fn {
+                    sig: FnSig {
+                        header: FnHeader {
+                            safety: Normal(
+                                Safe,
+                            ),
+                            constness: NotConst,
+                            asyncness: NotAsync,
+                            abi: Rust,
+                        },
+                        decl: FnDecl {
+                            inputs: [],
+                            output: DefaultReturn(
+                                src/lib.rs:17:14: 17:14 (#0),
+                            ),
+                            fn_decl_kind: FnDeclFlags(
+                                "ImplicitSelfKind(None)",
+                                "NoLifetimeElision",
+                            ),
+                        },
+                        span: src/lib.rs:17:1: 17:14 (#0),
+                    },
+                    ident: body#0,
+                    generics: Generics {
+                        params: [],
+                        predicates: [],
+                        has_where_clause_predicates: false,
+                        where_clause_span: src/lib.rs:17:14: 17:14 (#0),
+                        span: src/lib.rs:17:12: 17:12 (#0),
+                    },
+                    body: BodyId {
+                        hir_id: HirId(DefId(0:22 ~ named[315d]::body).15),
+                    },
+                    has_body: true,
+                },
+                span: src/lib.rs:17:1: 21:2 (#0),
+                vis_span: src/lib.rs:17:1: 17:4 (#0),
+                eii: false,
+            },
+        ),
+    },
+    parents: [
+        (0, 4294967040),
+        (1, 15),
+        (2, 1),
+        (3, 1),
+        (4, 12),
+        (5, 4),
+        (6, 11),
+        (7, 6),
+        (8, 7),
+        (9, 8),
+        (10, 8),
+        (11, 4),
+        (12, 3),
+        (13, 12),
+        (14, 1),
+        (15, 0),
+    ],
+    bodies: {
+        7: Body {
+            params: [],
+            value: Expr {
+                hir_id: HirId(DefId(0:22 ~ named[315d]::body).7),
+                kind: Block(
+                    Block {
+                        stmts: [
+                            Stmt {
+                                hir_id: HirId(DefId(0:22 ~ named[315d]::body).9),
+                                kind: Item(
+                                    ItemId {
+                                        owner_id: DefId(0:25 ~ named[315d]::body::{constant#0}::{impl#0}),
+                                    },
+                                ),
+                                span: src/lib.rs:19:19: 19:63 (#0),
+                            },
+                        ],
+                        expr: Some(
+                            Expr {
+                                hir_id: HirId(DefId(0:22 ~ named[315d]::body).10),
+                                kind: Lit(
+                                    Spanned {
+                                        node: Int(
+                                            Pu128(
+                                                1,
+                                            ),
+                                            Unsuffixed,
+                                        ),
+                                        span: src/lib.rs:19:64: 19:65 (#0),
+                                    },
+                                ),
+                                span: src/lib.rs:19:64: 19:65 (#0),
+                            },
+                        ),
+                        hir_id: HirId(DefId(0:22 ~ named[315d]::body).8),
+                        rules: DefaultBlock,
+                        span: src/lib.rs:19:17: 19:67 (#0),
+                        targeted_by_break: false,
+                    },
+                    None,
+                ),
+                span: src/lib.rs:19:17: 19:67 (#0),
+            },
+        },
+        15: Body {
+            params: [],
+            value: Expr {
+                hir_id: HirId(DefId(0:22 ~ named[315d]::body).15),
+                kind: Block(
+                    Block {
+                        stmts: [
+                            Stmt {
+                                hir_id: HirId(DefId(0:22 ~ named[315d]::body).2),
+                                kind: Item(
+                                    ItemId {
+                                        owner_id: DefId(0:23 ~ named[315d]::body::{impl#0}),
+                                    },
+                                ),
+                                span: src/lib.rs:18:5: 18:27 (#0),
+                            },
+                            Stmt {
+                                hir_id: HirId(DefId(0:22 ~ named[315d]::body).3),
+                                kind: Let(
+                                    LetStmt {
+                                        super_: None,
+                                        pat: Pat {
+                                            hir_id: HirId(DefId(0:22 ~ named[315d]::body).13),
+                                            kind: Wild,
+                                            span: src/lib.rs:19:9: 19:10 (#0),
+                                            default_binding_modes: true,
+                                        },
+                                        ty: None,
+                                        init: Some(
+                                            Expr {
+                                                hir_id: HirId(DefId(0:22 ~ named[315d]::body).4),
+                                                kind: Repeat(
+                                                    Expr {
+                                                        hir_id: HirId(DefId(0:22 ~ named[315d]::body).5),
+                                                        kind: Lit(
+                                                            Spanned {
+                                                                node: Int(
+                                                                    Pu128(
+                                                                        0,
+                                                                    ),
+                                                                    Unsuffixed,
+                                                                ),
+                                                                span: src/lib.rs:19:14: 19:15 (#0),
+                                                            },
+                                                        ),
+                                                        span: src/lib.rs:19:14: 19:15 (#0),
+                                                    },
+                                                    ConstArg {
+                                                        hir_id: HirId(DefId(0:22 ~ named[315d]::body).11),
+                                                        kind: Anon(
+                                                            AnonConst {
+                                                                hir_id: HirId(DefId(0:22 ~ named[315d]::body).6),
+                                                                def_id: DefId(0:24 ~ named[315d]::body::{constant#0}),
+                                                                body: BodyId {
+                                                                    hir_id: HirId(DefId(0:22 ~ named[315d]::body).7),
+                                                                },
+                                                                span: src/lib.rs:19:17: 19:67 (#0),
+                                                            },
+                                                        ),
+                                                        span: src/lib.rs:19:17: 19:67 (#0),
+                                                    },
+                                                ),
+                                                span: src/lib.rs:19:13: 19:68 (#0),
+                                            },
+                                        ),
+                                        els: None,
+                                        hir_id: HirId(DefId(0:22 ~ named[315d]::body).12),
+                                        span: src/lib.rs:19:5: 19:69 (#0),
+                                        source: Normal,
+                                    },
+                                ),
+                                span: src/lib.rs:19:5: 19:69 (#0),
+                            },
+                            Stmt {
+                                hir_id: HirId(DefId(0:22 ~ named[315d]::body).14),
+                                kind: Item(
+                                    ItemId {
+                                        owner_id: DefId(0:27 ~ named[315d]::body::{impl#1}),
+                                    },
+                                ),
+                                span: src/lib.rs:20:5: 20:87 (#0),
+                            },
+                        ],
+                        expr: None,
+                        hir_id: HirId(DefId(0:22 ~ named[315d]::body).1),
+                        rules: DefaultBlock,
+                        span: src/lib.rs:17:15: 21:2 (#0),
+                        targeted_by_break: false,
+                    },
+                    None,
+                ),
+                span: src/lib.rs:17:15: 21:2 (#0),
+            },
+        },
+    },
+    opt_hash: Some(
+        Fingerprint(
+            6248355090240390735,
+            14543178641004958464,
+        ),
+    ),
+}
+DefId(0:23 ~ named[315d]::body::{impl#0}) => OwnerNodes {
+    node: ParentedNode {
+        parent: 4294967040,
+        node: Item(
+            Item {
+                owner_id: DefId(0:23 ~ named[315d]::body::{impl#0}),
+                kind: Impl(
+                    Impl {
+                        generics: Generics {
+                            params: [],
+                            predicates: [],
+                            has_where_clause_predicates: false,
+                            where_clause_span: src/lib.rs:18:24: 18:24 (#0),
+                            span: src/lib.rs:18:9: 18:9 (#0),
+                        },
+                        of_trait: Some(
+                            TraitImplHeader {
+                                safety: Safe,
+                                polarity: "positive",
+                                defaultness: Final,
+                                defaultness_span: None,
+                                trait_ref: TraitRef {
+                                    path: Path {
+                                        span: src/lib.rs:18:10: 18:14 (#0),
+                                        res: Def(
+                                            Trait,
+                                            DefId(2:3851 ~ core[e78f]::cmp::Eq),
+                                        ),
+                                        segments: [
+                                            PathSegment {
+                                                ident: Same#0,
+                                                hir_id: HirId(DefId(0:23 ~ named[315d]::body::{impl#0}).1),
+                                                res: Def(
+                                                    Trait,
+                                                    DefId(2:3851 ~ core[e78f]::cmp::Eq),
+                                                ),
+                                                args: None,
+                                                infer_args: false,
+                                                delegation_child_segment: false,
+                                            },
+                                        ],
+                                    },
+                                    hir_ref_id: HirId(DefId(0:23 ~ named[315d]::body::{impl#0}).2),
+                                },
+                            },
+                        ),
+                        self_ty: Ty {
+                            hir_id: HirId(DefId(0:23 ~ named[315d]::body::{impl#0}).3),
+                            span: src/lib.rs:18:19: 18:24 (#0),
+                            kind: Path(
+                                Resolved(
+                                    None,
+                                    Path {
+                                        span: src/lib.rs:18:19: 18:24 (#0),
+                                        res: Def(
+                                            TyAlias,
+                                            DefId(0:13 ~ named[315d]::Short),
+                                        ),
+                                        segments: [
+                                            PathSegment {
+                                                ident: Short#0,
+                                                hir_id: HirId(DefId(0:23 ~ named[315d]::body::{impl#0}).4),
+                                                res: Def(
+                                                    TyAlias,
+                                                    DefId(0:13 ~ named[315d]::Short),
+                                                ),
+                                                args: None,
+                                                infer_args: false,
+                                                delegation_child_segment: false,
+                                            },
+                                        ],
+                                    },
+                                ),
+                            ),
+                        },
+                        items: [],
+                        constness: NotConst,
+                    },
+                ),
+                span: src/lib.rs:18:5: 18:27 (#0),
+                vis_span: src/lib.rs:18:5: 18:5 (#0),
+                eii: false,
+            },
+        ),
+    },
+    parents: [
+        (0, 4294967040),
+        (1, 2),
+        (2, 0),
+        (3, 0),
+        (4, 3),
+    ],
+    bodies: {},
+    opt_hash: Some(
+        Fingerprint(
+            10798371582830810365,
+            9578682375816128056,
+        ),
+    ),
+}
+DefId(0:25 ~ named[315d]::body::{constant#0}::{impl#0}) => OwnerNodes {
+    node: ParentedNode {
+        parent: 4294967040,
+        node: Item(
+            Item {
+                owner_id: DefId(0:25 ~ named[315d]::body::{constant#0}::{impl#0}),
+                kind: Impl(
+                    Impl {
+                        generics: Generics {
+                            params: [],
+                            predicates: [],
+                            has_where_clause_predicates: false,
+                            where_clause_span: src/lib.rs:19:44: 19:44 (#0),
+                            span: src/lib.rs:19:23: 19:23 (#0),
+                        },
+                        of_trait: Some(
+                            TraitImplHeader {
+                                safety: Safe,
+                                polarity: "positive",
+                                defaultness: Final,
+                                defaultness_span: None,
+                                trait_ref: TraitRef {
+                                    path: Path {
+                                        span: src/lib.rs:19:24: 19:35 (#0),
+                                        res: Def(
+                                            Trait,
+                                            DefId(0:18 ~ named[315d]::inner::Pick),
+                                        ),
+                                        segments: [
+                                            PathSegment {
+                                                ident: inner#0,
+                                                hir_id: HirId(DefId(0:25 ~ named[315d]::body::{constant#0}::{impl#0}).1),
+                                                res: Def(
+                                                    Mod,
+                                                    DefId(0:15 ~ named[315d]::inner),
+                                                ),
+                                                args: None,
+                                                infer_args: false,
+                                                delegation_child_segment: false,
+                                            },
+                                            PathSegment {
+                                                ident: Pick#0,
+                                                hir_id: HirId(DefId(0:25 ~ named[315d]::body::{constant#0}::{impl#0}).2),
+                                                res: Def(
+                                                    Trait,
+                                                    DefId(0:18 ~ named[315d]::inner::Pick),
+                                                ),
+                                                args: None,
+                                                infer_args: false,
+                                                delegation_child_segment: false,
+                                            },
+                                        ],
+                                    },
+                                    hir_ref_id: HirId(DefId(0:25 ~ named[315d]::body::{constant#0}::{impl#0}).3),
+                                },
+                            },
+                        ),
+                        self_ty: Ty {
+                            hir_id: HirId(DefId(0:25 ~ named[315d]::body::{constant#0}::{impl#0}).4),
+                            span: src/lib.rs:19:40: 19:44 (#0),
+                            kind: Path(
+                                Resolved(
+                                    None,
+                                    Path {
+                                        span: src/lib.rs:19:40: 19:44 (#0),
+                                        res: Def(
+                                            TyAlias,
+                                            DefId(0:14 ~ named[315d]::Long),
+                                        ),
+                                        segments: [
+                                            PathSegment {
+                                                ident: Long#0,
+                                                hir_id: HirId(DefId(0:25 ~ named[315d]::body::{constant#0}::{impl#0}).5),
+                                                res: Def(
+                                                    TyAlias,
+                                                    DefId(0:14 ~ named[315d]::Long),
+                                                ),
+                                                args: None,
+                                                infer_args: false,
+                                                delegation_child_segment: false,
+                                            },
+                                        ],
+                                    },
+                                ),
+                            ),
+                        },
+                        items: [
+                            ImplItemId {
+                                owner_id: DefId(0:26 ~ named[315d]::body::{constant#0}::{impl#0}::Out),
+                            },
+                        ],
+                        constness: NotConst,
+                    },
+                ),
+                span: src/lib.rs:19:19: 19:63 (#0),
+                vis_span: src/lib.rs:19:19: 19:19 (#0),
+                eii: false,
+            },
+        ),
+    },
+    parents: [
+        (0, 4294967040),
+        (1, 3),
+        (2, 3),
+        (3, 0),
+        (4, 0),
+        (5, 4),
+    ],
+    bodies: {},
+    opt_hash: Some(
+        Fingerprint(
+            11237233930138267329,
+            7831185416993639898,
+        ),
+    ),
+}
+DefId(0:27 ~ named[315d]::body::{impl#1}) => OwnerNodes {
+    node: ParentedNode {
+        parent: 4294967040,
+        node: Item(
+            Item {
+                owner_id: DefId(0:27 ~ named[315d]::body::{impl#1}),
+                kind: Impl(
+                    Impl {
+                        generics: Generics {
+                            params: [],
+                            predicates: [],
+                            has_where_clause_predicates: false,
+                            where_clause_span: src/lib.rs:20:51: 20:51 (#0),
+                            span: src/lib.rs:20:9: 20:9 (#0),
+                        },
+                        of_trait: Some(
+                            TraitImplHeader {
+                                safety: Safe,
+                                polarity: "positive",
+                                defaultness: Final,
+                                defaultness_span: None,
+                                trait_ref: TraitRef {
+                                    path: Path {
+                                        span: src/lib.rs:20:10: 20:45 (#0),
+                                        res: Def(
+                                            Trait,
+                                            DefId(2:4111 ~ core[e78f]::convert::From),
+                                        ),
+                                        segments: [
+                                            PathSegment {
+                                                ident: From#0,
+                                                hir_id: HirId(DefId(0:27 ~ named[315d]::body::{impl#1}).9),
+                                                res: Def(
+                                                    Trait,
+                                                    DefId(2:4111 ~ core[e78f]::convert::From),
+                                                ),
+                                                args: Some(
+                                                    GenericArgs {
+                                                        args: [
+                                                            Type(
+                                                                Ty {
+                                                                    hir_id: HirId(DefId(0:27 ~ named[315d]::body::{impl#1}).1),
+                                                                    span: src/lib.rs:20:15: 20:44 (#0),
+                                                                    kind: Path(
+                                                                        Resolved(
+                                                                            Some(
+                                                                                Ty {
+                                                                                    hir_id: HirId(DefId(0:27 ~ named[315d]::body::{impl#1}).2),
+                                                                                    span: src/lib.rs:20:16: 20:23 (#0),
+                                                                                    kind: Path(
+                                                                                        Resolved(
+                                                                                            None,
+                                                                                            Path {
+                                                                                                span: src/lib.rs:20:16: 20:23 (#0),
+                                                                                                res: Def(
+                                                                                                    Struct,
+                                                                                                    DefId(0:9 ~ named[315d]::Held),
+                                                                                                ),
+                                                                                                segments: [
+                                                                                                    PathSegment {
+                                                                                                        ident: Held#0,
+                                                                                                        hir_id: HirId(DefId(0:27 ~ named[315d]::body::{impl#1}).5),
+                                                                                                        res: Def(
+                                                                                                            Struct,
+                                                                                                            DefId(0:9 ~ named[315d]::Held),
+                                                                                                        ),
+                                                                                                        args: Some(
+                                                                                                            GenericArgs {
+                                                                                                                args: [
+                                                                                                                    Type(
+                                                                                                                        Ty {
+                                                                                                                            hir_id: HirId(DefId(0:27 ~ named[315d]::body::{impl#1}).3),
+                                                                                                                            span: src/lib.rs:20:21: 20:22 (#0),
+                                                                                                                            kind: Path(
+                                                                                                                                Resolved(
+                                                                                                                                    None,
+                                                                                                                                    Path {
+                                                                                                                                        span: src/lib.rs:20:21: 20:22 (#0),
+                                                                                                                                        res: Def(
+                                                                                                                                            Struct,
+                                                                                                                                            DefId(0:4 ~ named[315d]::A),
+                                                                                                                                        ),
+                                                                                                                                        segments: [
+                                                                                                                                            PathSegment {
+                                                                                                                                                ident: A#0,
+                                                                                                                                                hir_id: HirId(DefId(0:27 ~ named[315d]::body::{impl#1}).4),
+                                                                                                                                                res: Def(
+                                                                                                                                                    Struct,
+                                                                                                                                                    DefId(0:4 ~ named[315d]::A),
+                                                                                                                                                ),
+                                                                                                                                                args: None,
+                                                                                                                                                infer_args: false,
+                                                                                                                                                delegation_child_segment: false,
+                                                                                                                                            },
+                                                                                                                                        ],
+                                                                                                                                    },
+                                                                                                                                ),
+                                                                                                                            ),
+                                                                                                                        },
+                                                                                                                    ),
+                                                                                                                ],
+                                                                                                                constraints: [],
+                                                                                                                parenthesized: No,
+                                                                                                                span_ext: src/lib.rs:20:20: 20:23 (#0),
+                                                                                                            },
+                                                                                                        ),
+                                                                                                        infer_args: false,
+                                                                                                        delegation_child_segment: false,
+                                                                                                    },
+                                                                                                ],
+                                                                                            },
+                                                                                        ),
+                                                                                    ),
+                                                                                },
+                                                                            ),
+                                                                            Path {
+                                                                                span: src/lib.rs:20:15: 20:44 (#0),
+                                                                                res: Def(
+                                                                                    AssocTy,
+                                                                                    DefId(0:19 ~ named[315d]::inner::Pick::Out),
+                                                                                ),
+                                                                                segments: [
+                                                                                    PathSegment {
+                                                                                        ident: inner#0,
+                                                                                        hir_id: HirId(DefId(0:27 ~ named[315d]::body::{impl#1}).6),
+                                                                                        res: Def(
+                                                                                            Mod,
+                                                                                            DefId(0:15 ~ named[315d]::inner),
+                                                                                        ),
+                                                                                        args: None,
+                                                                                        infer_args: false,
+                                                                                        delegation_child_segment: false,
+                                                                                    },
+                                                                                    PathSegment {
+                                                                                        ident: Pick#0,
+                                                                                        hir_id: HirId(DefId(0:27 ~ named[315d]::body::{impl#1}).7),
+                                                                                        res: Def(
+                                                                                            Trait,
+                                                                                            DefId(0:18 ~ named[315d]::inner::Pick),
+                                                                                        ),
+                                                                                        args: None,
+                                                                                        infer_args: false,
+                                                                                        delegation_child_segment: false,
+                                                                                    },
+                                                                                    PathSegment {
+                                                                                        ident: Out#0,
+                                                                                        hir_id: HirId(DefId(0:27 ~ named[315d]::body::{impl#1}).8),
+                                                                                        res: Def(
+                                                                                            AssocTy,
+                                                                                            DefId(0:19 ~ named[315d]::inner::Pick::Out),
+                                                                                        ),
+                                                                                        args: None,
+                                                                                        infer_args: false,
+                                                                                        delegation_child_segment: false,
+                                                                                    },
+                                                                                ],
+                                                                            },
+                                                                        ),
+                                                                    ),
+                                                                },
+                                                            ),
+                                                        ],
+                                                        constraints: [],
+                                                        parenthesized: No,
+                                                        span_ext: src/lib.rs:20:14: 20:45 (#0),
+                                                    },
+                                                ),
+                                                infer_args: false,
+                                                delegation_child_segment: false,
+                                            },
+                                        ],
+                                    },
+                                    hir_ref_id: HirId(DefId(0:27 ~ named[315d]::body::{impl#1}).10),
+                                },
+                            },
+                        ),
+                        self_ty: Ty {
+                            hir_id: HirId(DefId(0:27 ~ named[315d]::body::{impl#1}).11),
+                            span: src/lib.rs:20:50: 20:51 (#0),
+                            kind: Path(
+                                Resolved(
+                                    None,
+                                    Path {
+                                        span: src/lib.rs:20:50: 20:51 (#0),
+                                        res: Def(
+                                            Struct,
+                                            DefId(0:4 ~ named[315d]::A),
+                                        ),
+                                        segments: [
+                                            PathSegment {
+                                                ident: A#0,
+                                                hir_id: HirId(DefId(0:27 ~ named[315d]::body::{impl#1}).12),
+                                                res: Def(
+                                                    Struct,
+                                                    DefId(0:4 ~ named[315d]::A),
+                                                ),
+                                                args: None,
+                                                infer_args: false,
+                                                delegation_child_segment: false,
+                                            },
+                                        ],
+                                    },
+                                ),
+                            ),
+                        },
+                        items: [
+                            ImplItemId {
+                                owner_id: DefId(0:28 ~ named[315d]::body::{impl#1}::from),
+                            },
+                        ],
+                        constness: NotConst,
+                    },
+                ),
+                span: src/lib.rs:20:5: 20:87 (#0),
+                vis_span: src/lib.rs:20:5: 20:5 (#0),
+                eii: false,
+            },
+        ),
+    },
+    parents: [
+        (0, 4294967040),
+        (1, 10),
+        (2, 1),
+        (3, 2),
+        (4, 3),
+        (5, 2),
+        (6, 1),
+        (7, 1),
+        (8, 1),
+        (9, 10),
+        (10, 0),
+        (11, 0),
+        (12, 11),
+    ],
+    bodies: {},
+    opt_hash: Some(
+        Fingerprint(
+            14033565340217755578,
+            13253864299180059817,
+        ),
+    ),
+}
+DefId(0:29 ~ named[315d]::{impl#2}) => OwnerNodes {
+    node: ParentedNode {
+        parent: 4294967040,
+        node: Item(
+            Item {
+                owner_id: DefId(0:29 ~ named[315d]::{impl#2}),
+                kind: Impl(
+                    Impl {
+                        generics: Generics {
+                            params: [
+                                GenericParam {
+                                    hir_id: HirId(DefId(0:29 ~ named[315d]::{impl#2}).3),
+                                    def_id: DefId(0:30 ~ named[315d]::{impl#2}::N),
+                                    name: Plain(
+                                        N#0,
+                                    ),
+                                    span: src/lib.rs:23:6: 23:20 (#0),
+                                    pure_wrt_drop: false,
+                                    kind: Const {
+                                        ty: Ty {
+                                            hir_id: HirId(DefId(0:29 ~ named[315d]::{impl#2}).1),
+                                            span: src/lib.rs:23:15: 23:20 (#0),
+                                            kind: Path(
+                                                Resolved(
+                                                    None,
+                                                    Path {
+                                                        span: src/lib.rs:23:15: 23:20 (#0),
+                                                        res: PrimTy(
+                                                            Uint(
+                                                                usize,
+                                                            ),
+                                                        ),
+                                                        segments: [
+                                                            PathSegment {
+                                                                ident: usize#0,
+                                                                hir_id: HirId(DefId(0:29 ~ named[315d]::{impl#2}).2),
+                                                                res: PrimTy(
+                                                                    Uint(
+                                                                        usize,
+                                                                    ),
+                                                                ),
+                                                                args: None,
+                                                                infer_args: false,
+                                                                delegation_child_segment: false,
+                                                            },
+                                                        ],
+                                                    },
+                                                ),
+                                            ),
+                                        },
+                                        default: None,
+                                    },
+                                    colon_span: None,
+                                    source: Generics,
+                                },
+                            ],
+                            predicates: [],
+                            has_where_clause_predicates: false,
+                            where_clause_span: src/lib.rs:23:44: 23:44 (#0),
+                            span: src/lib.rs:23:5: 23:21 (#0),
+                        },
+                        of_trait: Some(
+                            TraitImplHeader {
+                                safety: Safe,
+                                polarity: "positive",
+                                defaultness: Final,
+                                defaultness_span: None,
+                                trait_ref: TraitRef {
+                                    path: Path {
+                                        span: src/lib.rs:23:22: 23:33 (#0),
+                                        res: Def(
+                                            Trait,
+                                            DefId(0:18 ~ named[315d]::inner::Pick),
+                                        ),
+                                        segments: [
+                                            PathSegment {
+                                                ident: inner#0,
+                                                hir_id: HirId(DefId(0:29 ~ named[315d]::{impl#2}).4),
+                                                res: Def(
+                                                    Mod,
+                                                    DefId(0:15 ~ named[315d]::inner),
+                                                ),
+                                                args: None,
+                                                infer_args: false,
+                                                delegation_child_segment: false,
+                                            },
+                                            PathSegment {
+                                                ident: Pick#0,
+                                                hir_id: HirId(DefId(0:29 ~ named[315d]::{impl#2}).5),
+                                                res: Def(
+                                                    Trait,
+                                                    DefId(0:18 ~ named[315d]::inner::Pick),
+                                                ),
+                                                args: None,
+                                                infer_args: false,
+                                                delegation_child_segment: false,
+                                            },
+                                        ],
+                                    },
+                                    hir_ref_id: HirId(DefId(0:29 ~ named[315d]::{impl#2}).6),
+                                },
+                            },
+                        ),
+                        self_ty: Ty {
+                            hir_id: HirId(DefId(0:29 ~ named[315d]::{impl#2}).11),
+                            span: src/lib.rs:23:38: 23:44 (#0),
+                            kind: Array(
+                                Ty {
+                                    hir_id: HirId(DefId(0:29 ~ named[315d]::{impl#2}).7),
+                                    span: src/lib.rs:23:39: 23:40 (#0),
+                                    kind: Path(
+                                        Resolved(
+                                            None,
+                                            Path {
+                                                span: src/lib.rs:23:39: 23:40 (#0),
+                                                res: Def(
+                                                    Struct,
+                                                    DefId(0:4 ~ named[315d]::A),
+                                                ),
+                                                segments: [
+                                                    PathSegment {
+                                                        ident: A#0,
+                                                        hir_id: HirId(DefId(0:29 ~ named[315d]::{impl#2}).8),
+                                                        res: Def(
+                                                            Struct,
+                                                            DefId(0:4 ~ named[315d]::A),
+                                                        ),
+                                                        args: None,
+                                                        infer_args: false,
+                                                        delegation_child_segment: false,
+                                                    },
+                                                ],
+                                            },
+                                        ),
+                                    ),
+                                },
+                                ConstArg {
+                                    hir_id: HirId(DefId(0:29 ~ named[315d]::{impl#2}).10),
+                                    kind: Path(
+                                        Resolved(
+                                            None,
+                                            Path {
+                                                span: src/lib.rs:23:42: 23:43 (#0),
+                                                res: Def(
+                                                    ConstParam,
+                                                    DefId(0:30 ~ named[315d]::{impl#2}::N),
+                                                ),
+                                                segments: [
+                                                    PathSegment {
+                                                        ident: N#0,
+                                                        hir_id: HirId(DefId(0:29 ~ named[315d]::{impl#2}).9),
+                                                        res: Def(
+                                                            ConstParam,
+                                                            DefId(0:30 ~ named[315d]::{impl#2}::N),
+                                                        ),
+                                                        args: None,
+                                                        infer_args: false,
+                                                        delegation_child_segment: false,
+                                                    },
+                                                ],
+                                            },
+                                        ),
+                                    ),
+                                    span: src/lib.rs:23:42: 23:43 (#0),
+                                },
+                            ),
+                        },
+                        items: [
+                            ImplItemId {
+                                owner_id: DefId(0:32 ~ named[315d]::{impl#2}::Out),
+                            },
+                        ],
+                        constness: NotConst,
+                    },
+                ),
+                span: src/lib.rs:23:1: 23:65 (#0),
+                vis_span: src/lib.rs:23:1: 23:1 (#0),
+                eii: false,
+            },
+        ),
+    },
+    parents: [
+        (0, 4294967040),
+        (1, 0),
+        (2, 1),
+        (3, 0),
+        (4, 6),
+        (5, 6),
+        (6, 0),
+        (7, 11),
+        (8, 7),
+        (9, 10),
+        (10, 11),
+        (11, 0),
+    ],
+    bodies: {},
+    opt_hash: Some(
+        Fingerprint(
+            7796127957258716181,
+            9853392732685717678,
+        ),
+    ),
+}
+DefId(0:19 ~ named[315d]::inner::Pick::Out) => OwnerNodes {
+    node: ParentedNode {
+        parent: 4294967040,
+        node: TraitItem(
+            TraitItem {
+                ident: Out#0,
+                owner_id: DefId(0:19 ~ named[315d]::inner::Pick::Out),
+                generics: Generics {
+                    params: [],
+                    predicates: [],
+                    has_where_clause_predicates: false,
+                    where_clause_span: src/lib.rs:12:30: 12:30 (#0),
+                    span: src/lib.rs:12:30: 12:30 (#0),
+                },
+                kind: Type(
+                    [],
+                    None,
+                ),
+                span: src/lib.rs:12:22: 12:31 (#0),
+                defaultness: Default {
+                    has_value: false,
+                },
+            },
+        ),
+    },
+    parents: [
+        (0, 4294967040),
+    ],
+    bodies: {},
+    opt_hash: Some(
+        Fingerprint(
+            8999437110246809571,
+            239608987895340361,
+        ),
+    ),
+}
+DefId(0:8 ~ named[315d]::{impl#0}::eq) => OwnerNodes {
+    node: ParentedNode {
+        parent: 4294967040,
+        node: ImplItem(
+            ImplItem {
+                ident: eq#0,
+                owner_id: DefId(0:8 ~ named[315d]::{impl#0}::eq),
+                generics: Generics {
+                    params: [
+                        GenericParam {
+                            hir_id: HirId(DefId(0:8 ~ named[315d]::{impl#0}::eq).8),
+                            def_id: DefId(0:33 ~ named[315d]::{impl#0}::eq::'_),
+                            name: Fresh,
+                            span: src/lib.rs:4:30: 4:31 (#0),
+                            pure_wrt_drop: false,
+                            kind: Lifetime {
+                                kind: Elided(
+                                    Ampersand,
+                                ),
+                            },
+                            colon_span: None,
+                            source: Generics,
+                        },
+                        GenericParam {
+                            hir_id: HirId(DefId(0:8 ~ named[315d]::{impl#0}::eq).9),
+                            def_id: DefId(0:34 ~ named[315d]::{impl#0}::eq::'_#1),
+                            name: Fresh,
+                            span: src/lib.rs:4:40: 4:41 (#0),
+                            pure_wrt_drop: false,
+                            kind: Lifetime {
+                                kind: Elided(
+                                    Ampersand,
+                                ),
+                            },
+                            colon_span: None,
+                            source: Generics,
+                        },
+                    ],
+                    predicates: [],
+                    has_where_clause_predicates: false,
+                    where_clause_span: src/lib.rs:4:51: 4:51 (#0),
+                    span: src/lib.rs:4:29: 4:29 (#0),
+                },
+                kind: Fn(
+                    FnSig {
+                        header: FnHeader {
+                            safety: Normal(
+                                Safe,
+                            ),
+                            constness: NotConst,
+                            asyncness: NotAsync,
+                            abi: Rust,
+                        },
+                        decl: FnDecl {
+                            inputs: [
+                                Ty {
+                                    hir_id: HirId(DefId(0:8 ~ named[315d]::{impl#0}::eq).13),
+                                    span: src/lib.rs:4:30: 4:35 (#0),
+                                    kind: Ref(
+                                        Lifetime {
+                                            hir_id: HirId(DefId(0:8 ~ named[315d]::{impl#0}::eq).10),
+                                            ident: '_#0,
+                                            kind: Param(
+                                                DefId(0:33 ~ named[315d]::{impl#0}::eq::'_),
+                                            ),
+                                            source: Reference,
+                                            syntax: Implicit,
+                                        },
+                                        MutTy {
+                                            ty: Ty {
+                                                hir_id: HirId(DefId(0:8 ~ named[315d]::{impl#0}::eq).12),
+                                                span: src/lib.rs:4:31: 4:35 (#0),
+                                                kind: Path(
+                                                    Resolved(
+                                                        None,
+                                                        Path {
+                                                            span: src/lib.rs:4:31: 4:35 (#0),
+                                                            res: SelfTyAlias {
+                                                                alias_to: DefId(0:7 ~ named[315d]::{impl#0}),
+                                                                is_trait_impl: true,
+                                                            },
+                                                            segments: [
+                                                                PathSegment {
+                                                                    ident: Self#0,
+                                                                    hir_id: HirId(DefId(0:8 ~ named[315d]::{impl#0}::eq).11),
+                                                                    res: SelfTyAlias {
+                                                                        alias_to: DefId(0:7 ~ named[315d]::{impl#0}),
+                                                                        is_trait_impl: true,
+                                                                    },
+                                                                    args: None,
+                                                                    infer_args: true,
+                                                                    delegation_child_segment: false,
+                                                                },
+                                                            ],
+                                                        },
+                                                    ),
+                                                ),
+                                            },
+                                            mutbl: Not,
+                                        },
+                                    ),
+                                },
+                                Ty {
+                                    hir_id: HirId(DefId(0:8 ~ named[315d]::{impl#0}::eq).17),
+                                    span: src/lib.rs:4:40: 4:42 (#0),
+                                    kind: Ref(
+                                        Lifetime {
+                                            hir_id: HirId(DefId(0:8 ~ named[315d]::{impl#0}::eq).14),
+                                            ident: '_#0,
+                                            kind: Param(
+                                                DefId(0:34 ~ named[315d]::{impl#0}::eq::'_#1),
+                                            ),
+                                            source: Reference,
+                                            syntax: Implicit,
+                                        },
+                                        MutTy {
+                                            ty: Ty {
+                                                hir_id: HirId(DefId(0:8 ~ named[315d]::{impl#0}::eq).15),
+                                                span: src/lib.rs:4:41: 4:42 (#0),
+                                                kind: Path(
+                                                    Resolved(
+                                                        None,
+                                                        Path {
+                                                            span: src/lib.rs:4:41: 4:42 (#0),
+                                                            res: Def(
+                                                                Struct,
+                                                                DefId(0:4 ~ named[315d]::A),
+                                                            ),
+                                                            segments: [
+                                                                PathSegment {
+                                                                    ident: A#0,
+                                                                    hir_id: HirId(DefId(0:8 ~ named[315d]::{impl#0}::eq).16),
+                                                                    res: Def(
+                                                                        Struct,
+                                                                        DefId(0:4 ~ named[315d]::A),
+                                                                    ),
+                                                                    args: None,
+                                                                    infer_args: false,
+                                                                    delegation_child_segment: false,
+                                                                },
+                                                            ],
+                                                        },
+                                                    ),
+                                                ),
+                                            },
+                                            mutbl: Not,
+                                        },
+                                    ),
+                                },
+                            ],
+                            output: Return(
+                                Ty {
+                                    hir_id: HirId(DefId(0:8 ~ named[315d]::{impl#0}::eq).18),
+                                    span: src/lib.rs:4:47: 4:51 (#0),
+                                    kind: Path(
+                                        Resolved(
+                                            None,
+                                            Path {
+                                                span: src/lib.rs:4:47: 4:51 (#0),
+                                                res: PrimTy(
+                                                    Bool,
+                                                ),
+                                                segments: [
+                                                    PathSegment {
+                                                        ident: bool#0,
+                                                        hir_id: HirId(DefId(0:8 ~ named[315d]::{impl#0}::eq).19),
+                                                        res: PrimTy(
+                                                            Bool,
+                                                        ),
+                                                        args: None,
+                                                        infer_args: false,
+                                                        delegation_child_segment: false,
+                                                    },
+                                                ],
+                                            },
+                                        ),
+                                    ),
+                                },
+                            ),
+                            fn_decl_kind: FnDeclFlags(
+                                "ImplicitSelfKind(RefImm)",
+                                "LifetimeElisionAllowed",
+                            ),
+                        },
+                        span: src/lib.rs:4:24: 4:51 (#0),
+                    },
+                    BodyId {
+                        hir_id: HirId(DefId(0:8 ~ named[315d]::{impl#0}::eq).7),
+                    },
+                ),
+                impl_kind: Trait {
+                    defaultness: Final,
+                    trait_item_def_id: Ok(
+                        DefId(2:30343 ~ core[e78f]::cmp::PartialEq::eq),
+                    ),
+                },
+                span: src/lib.rs:4:24: 4:60 (#0),
+            },
+        ),
+    },
+    parents: [
+        (0, 4294967040),
+        (1, 0),
+        (2, 1),
+        (3, 0),
+        (4, 3),
+        (5, 7),
+        (6, 5),
+        (7, 0),
+        (8, 0),
+        (9, 0),
+        (10, 13),
+        (11, 12),
+        (12, 13),
+        (13, 0),
+        (14, 17),
+        (15, 17),
+        (16, 15),
+        (17, 0),
+        (18, 0),
+        (19, 18),
+    ],
+    bodies: {
+        7: Body {
+            params: [
+                Param {
+                    hir_id: HirId(DefId(0:8 ~ named[315d]::{impl#0}::eq).1),
+                    pat: Pat {
+                        hir_id: HirId(DefId(0:8 ~ named[315d]::{impl#0}::eq).2),
+                        kind: Binding(
+                            BindingMode(
+                                No,
+                                Not,
+                            ),
+                            HirId(DefId(0:8 ~ named[315d]::{impl#0}::eq).2),
+                            self#0,
+                            None,
+                        ),
+                        span: src/lib.rs:4:30: 4:35 (#0),
+                        default_binding_modes: true,
+                    },
+                    ty_span: src/lib.rs:4:30: 4:35 (#0),
+                    span: src/lib.rs:4:30: 4:35 (#0),
+                },
+                Param {
+                    hir_id: HirId(DefId(0:8 ~ named[315d]::{impl#0}::eq).3),
+                    pat: Pat {
+                        hir_id: HirId(DefId(0:8 ~ named[315d]::{impl#0}::eq).4),
+                        kind: Wild,
+                        span: src/lib.rs:4:37: 4:38 (#0),
+                        default_binding_modes: true,
+                    },
+                    ty_span: src/lib.rs:4:40: 4:42 (#0),
+                    span: src/lib.rs:4:37: 4:42 (#0),
+                },
+            ],
+            value: Expr {
+                hir_id: HirId(DefId(0:8 ~ named[315d]::{impl#0}::eq).7),
+                kind: Block(
+                    Block {
+                        stmts: [],
+                        expr: Some(
+                            Expr {
+                                hir_id: HirId(DefId(0:8 ~ named[315d]::{impl#0}::eq).6),
+                                kind: Lit(
+                                    Spanned {
+                                        node: Bool(
+                                            true,
+                                        ),
+                                        span: src/lib.rs:4:54: 4:58 (#0),
+                                    },
+                                ),
+                                span: src/lib.rs:4:54: 4:58 (#0),
+                            },
+                        ),
+                        hir_id: HirId(DefId(0:8 ~ named[315d]::{impl#0}::eq).5),
+                        rules: DefaultBlock,
+                        span: src/lib.rs:4:52: 4:60 (#0),
+                        targeted_by_break: false,
+                    },
+                    None,
+                ),
+                span: src/lib.rs:4:52: 4:60 (#0),
+            },
+        },
+    },
+    opt_hash: Some(
+        Fingerprint(
+            10088611660547491925,
+            3571512361232355755,
+        ),
+    ),
+}
+DefId(0:26 ~ named[315d]::body::{constant#0}::{impl#0}::Out) => OwnerNodes {
+    node: ParentedNode {
+        parent: 4294967040,
+        node: ImplItem(
+            ImplItem {
+                ident: Out#0,
+                owner_id: DefId(0:26 ~ named[315d]::body::{constant#0}::{impl#0}::Out),
+                generics: Generics {
+                    params: [],
+                    predicates: [],
+                    has_where_clause_predicates: false,
+                    where_clause_span: src/lib.rs:19:60: 19:60 (#0),
+                    span: src/lib.rs:19:55: 19:55 (#0),
+                },
+                kind: Type(
+                    Ty {
+                        hir_id: HirId(DefId(0:26 ~ named[315d]::body::{constant#0}::{impl#0}::Out).1),
+                        span: src/lib.rs:19:58: 19:60 (#0),
+                        kind: Path(
+                            Resolved(
+                                None,
+                                Path {
+                                    span: src/lib.rs:19:58: 19:60 (#0),
+                                    res: PrimTy(
+                                        Uint(
+                                            u8,
+                                        ),
+                                    ),
+                                    segments: [
+                                        PathSegment {
+                                            ident: u8#0,
+                                            hir_id: HirId(DefId(0:26 ~ named[315d]::body::{constant#0}::{impl#0}::Out).2),
+                                            res: PrimTy(
+                                                Uint(
+                                                    u8,
+                                                ),
+                                            ),
+                                            args: None,
+                                            infer_args: false,
+                                            delegation_child_segment: false,
+                                        },
+                                    ],
+                                },
+                            ),
+                        ),
+                    },
+                ),
+                impl_kind: Trait {
+                    defaultness: Final,
+                    trait_item_def_id: Ok(
+                        DefId(0:19 ~ named[315d]::inner::Pick::Out),
+                    ),
+                },
+                span: src/lib.rs:19:47: 19:61 (#0),
+            },
+        ),
+    },
+    parents: [
+        (0, 4294967040),
+        (1, 0),
+        (2, 1),
+    ],
+    bodies: {},
+    opt_hash: Some(
+        Fingerprint(
+            5011468552821325651,
+            12266241490370247191,
+        ),
+    ),
+}
+DefId(0:28 ~ named[315d]::body::{impl#1}::from) => OwnerNodes {
+    node: ParentedNode {
+        parent: 4294967040,
+        node: ImplItem(
+            ImplItem {
+                ident: from#0,
+                owner_id: DefId(0:28 ~ named[315d]::body::{impl#1}::from),
+                generics: Generics {
+                    params: [],
+                    predicates: [],
+                    has_where_clause_predicates: false,
+                    where_clause_span: src/lib.rs:20:73: 20:73 (#0),
+                    span: src/lib.rs:20:61: 20:61 (#0),
+                },
+                kind: Fn(
+                    FnSig {
+                        header: FnHeader {
+                            safety: Normal(
+                                Safe,
+                            ),
+                            constness: NotConst,
+                            asyncness: NotAsync,
+                            abi: Rust,
+                        },
+                        decl: FnDecl {
+                            inputs: [
+                                Ty {
+                                    hir_id: HirId(DefId(0:28 ~ named[315d]::body::{impl#1}::from).7),
+                                    span: src/lib.rs:20:65: 20:67 (#0),
+                                    kind: Path(
+                                        Resolved(
+                                            None,
+                                            Path {
+                                                span: src/lib.rs:20:65: 20:67 (#0),
+                                                res: PrimTy(
+                                                    Uint(
+                                                        u8,
+                                                    ),
+                                                ),
+                                                segments: [
+                                                    PathSegment {
+                                                        ident: u8#0,
+                                                        hir_id: HirId(DefId(0:28 ~ named[315d]::body::{impl#1}::from).8),
+                                                        res: PrimTy(
+                                                            Uint(
+                                                                u8,
+                                                            ),
+                                                        ),
+                                                        args: None,
+                                                        infer_args: false,
+                                                        delegation_child_segment: false,
+                                                    },
+                                                ],
+                                            },
+                                        ),
+                                    ),
+                                },
+                            ],
+                            output: Return(
+                                Ty {
+                                    hir_id: HirId(DefId(0:28 ~ named[315d]::body::{impl#1}::from).9),
+                                    span: src/lib.rs:20:72: 20:73 (#0),
+                                    kind: Path(
+                                        Resolved(
+                                            None,
+                                            Path {
+                                                span: src/lib.rs:20:72: 20:73 (#0),
+                                                res: Def(
+                                                    Struct,
+                                                    DefId(0:4 ~ named[315d]::A),
+                                                ),
+                                                segments: [
+                                                    PathSegment {
+                                                        ident: A#0,
+                                                        hir_id: HirId(DefId(0:28 ~ named[315d]::body::{impl#1}::from).10),
+                                                        res: Def(
+                                                            Struct,
+                                                            DefId(0:4 ~ named[315d]::A),
+                                                        ),
+                                                        args: None,
+                                                        infer_args: false,
+                                                        delegation_child_segment: false,
+                                                    },
+                                                ],
+                                            },
+                                        ),
+                                    ),
+                                },
+                            ),
+                            fn_decl_kind: FnDeclFlags(
+                                "ImplicitSelfKind(None)",
+                                "NoLifetimeElision",
+                            ),
+                        },
+                        span: src/lib.rs:20:54: 20:73 (#0),
+                    },
+                    BodyId {
+                        hir_id: HirId(DefId(0:28 ~ named[315d]::body::{impl#1}::from).6),
+                    },
+                ),
+                impl_kind: Trait {
+                    defaultness: Final,
+                    trait_item_def_id: Ok(
+                        DefId(2:4113 ~ core[e78f]::convert::From::from),
+                    ),
+                },
+                span: src/lib.rs:20:54: 20:85 (#0),
+            },
+        ),
+    },
+    parents: [
+        (0, 4294967040),
+        (1, 0),
+        (2, 1),
+        (3, 6),
+        (4, 3),
+        (5, 4),
+        (6, 0),
+        (7, 0),
+        (8, 7),
+        (9, 0),
+        (10, 9),
+    ],
+    bodies: {
+        6: Body {
+            params: [
+                Param {
+                    hir_id: HirId(DefId(0:28 ~ named[315d]::body::{impl#1}::from).1),
+                    pat: Pat {
+                        hir_id: HirId(DefId(0:28 ~ named[315d]::body::{impl#1}::from).2),
+                        kind: Wild,
+                        span: src/lib.rs:20:62: 20:63 (#0),
+                        default_binding_modes: true,
+                    },
+                    ty_span: src/lib.rs:20:65: 20:67 (#0),
+                    span: src/lib.rs:20:62: 20:67 (#0),
+                },
+            ],
+            value: Expr {
+                hir_id: HirId(DefId(0:28 ~ named[315d]::body::{impl#1}::from).6),
+                kind: Block(
+                    Block {
+                        stmts: [],
+                        expr: Some(
+                            Expr {
+                                hir_id: HirId(DefId(0:28 ~ named[315d]::body::{impl#1}::from).4),
+                                kind: Loop(
+                                    Block {
+                                        stmts: [],
+                                        expr: None,
+                                        hir_id: HirId(DefId(0:28 ~ named[315d]::body::{impl#1}::from).5),
+                                        rules: DefaultBlock,
+                                        span: src/lib.rs:20:81: 20:83 (#0),
+                                        targeted_by_break: false,
+                                    },
+                                    None,
+                                    Loop,
+                                    src/lib.rs:20:76: 20:80 (#0),
+                                ),
+                                span: src/lib.rs:20:76: 20:83 (#0),
+                            },
+                        ),
+                        hir_id: HirId(DefId(0:28 ~ named[315d]::body::{impl#1}::from).3),
+                        rules: DefaultBlock,
+                        span: src/lib.rs:20:74: 20:85 (#0),
+                        targeted_by_break: false,
+                    },
+                    None,
+                ),
+                span: src/lib.rs:20:74: 20:85 (#0),
+            },
+        },
+    },
+    opt_hash: Some(
+        Fingerprint(
+            1583042952081238316,
+            12940207132361547026,
+        ),
+    ),
+}
+DefId(0:32 ~ named[315d]::{impl#2}::Out) => OwnerNodes {
+    node: ParentedNode {
+        parent: 4294967040,
+        node: ImplItem(
+            ImplItem {
+                ident: Out#0,
+                owner_id: DefId(0:32 ~ named[315d]::{impl#2}::Out),
+                generics: Generics {
+                    params: [],
+                    predicates: [],
+                    has_where_clause_predicates: false,
+                    where_clause_span: src/lib.rs:23:62: 23:62 (#0),
+                    span: src/lib.rs:23:55: 23:55 (#0),
+                },
+                kind: Type(
+                    Ty {
+                        hir_id: HirId(DefId(0:32 ~ named[315d]::{impl#2}::Out).1),
+                        span: src/lib.rs:23:58: 23:62 (#0),
+                        kind: Path(
+                            Resolved(
+                                None,
+                                Path {
+                                    span: src/lib.rs:23:58: 23:62 (#0),
+                                    res: SelfTyAlias {
+                                        alias_to: DefId(0:29 ~ named[315d]::{impl#2}),
+                                        is_trait_impl: true,
+                                    },
+                                    segments: [
+                                        PathSegment {
+                                            ident: Self#0,
+                                            hir_id: HirId(DefId(0:32 ~ named[315d]::{impl#2}::Out).2),
+                                            res: SelfTyAlias {
+                                                alias_to: DefId(0:29 ~ named[315d]::{impl#2}),
+                                                is_trait_impl: true,
+                                            },
+                                            args: None,
+                                            infer_args: false,
+                                            delegation_child_segment: false,
+                                        },
+                                    ],
+                                },
+                            ),
+                        ),
+                    },
+                ),
+                impl_kind: Trait {
+                    defaultness: Final,
+                    trait_item_def_id: Ok(
+                        DefId(0:19 ~ named[315d]::inner::Pick::Out),
+                    ),
+                },
+                span: src/lib.rs:23:47: 23:63 (#0),
+            },
+        ),
+    },
+    parents: [
+        (0, 4294967040),
+        (1, 0),
+        (2, 1),
+    ],
+    bodies: {},
+    opt_hash: Some(
+        Fingerprint(
+            15883710162266713094,
+            17063268040790810524,
+        ),
+    ),
+}

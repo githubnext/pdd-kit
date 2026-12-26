@@ -1,5 +1,5 @@
 import { attributeItem, bodylessSpec, crateOf, datatypeAudited, externalAudited, functionAudited, itemKey, lineKey, piecesInOrder, trustFlagAssumes } from "./trust-list-rules.ts";
-import { friendlyName, parentPath, printNode, type ImplName, type RustName, type VirLog, type VirPathText } from "./vir.ts";
+import { friendlyName, parentPath, type ImplName, type RustName, type VirDatatype, type VirLog, type VirPathText } from "./vir.ts";
 import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 /** A piece of the verified crate that Verus's own log shows is taken on trust, or an assumption. */
@@ -77,11 +77,7 @@ export function trustItems(log: VirLog, scope: TrustScope = {}): TrustItem[] {
     for (const assumption of fn.assumptions) at("assume", true, "an assume, an admit or an assume_ in the function, however a macro wrote it, is an unproven assumption, never a trusted piece", assumption);
     for (const call of fn.undeclaredCalls.filter(entry => entry.callee === undefined || !functions.has(entry.callee))) at("assume_externals_available_without_declaration", false, `calls ${call.callee === undefined ? "a function" : friendlyName(call.callee)}, which Verus has no declaration for, through assume_externals_available_without_declaration`, call);
   }
-  // The types whose Drop impl Verus checks: each verified `drop`'s impl is for the type its trait arguments name.
-  const verifiedDrops = new Set(log.functions.filter(fn => fn.attributes.get("is_drop") === "true").flatMap(fn => {
-    const kind = fn.kind;
-    return (kind === undefined ? undefined : /:trait_typ_args \(\(Typ Datatype \(Dt Path (\S+?)\)/.exec(printNode(kind))?.[1] as VirPathText | undefined) ?? [];
-  }));
+  const verifiedDrops = new Set(droppedChecked(log).map(datatype => datatype.path));
   for (const datatype of log.datatypes) {
     // Who wrote the spec decides, not the type it is about: vstd's specs of the standard library's types are the
     // toolchain's, and the project's own spec of one (an `external_type_specification` of `std::net::IpAddr`) is trust.
@@ -112,6 +108,12 @@ export function trustItems(log: VirLog, scope: TrustScope = {}): TrustItem[] {
   return items;
 }
 
+/** The types of `log` whose Drop impl Verus checks there. */
+export function droppedChecked(log: VirLog): VirDatatype[] {
+  const dropped = new Set(log.functions.flatMap(fn => fn.dropOf ?? []));
+  return log.datatypes.filter(datatype => datatype.destructor && dropped.has(datatype.path));
+}
+
 /**
  * What a trust account is read for: `crate`, the name of the crate audited, whose own items alone are counted (a
  * verified crate it depends on is audited on its own); and `implNames`, where rustc places each trait impl
@@ -120,10 +122,12 @@ export function trustItems(log: VirLog, scope: TrustScope = {}): TrustItem[] {
 export type TrustScope = { crate?: string; implNames?: ReadonlyMap<string, ImplName> };
 
 /**
- * A trait impl the build compiles that Verus doesn't verify and whose assumption no item of its log stands for, such as
- * `unsafe impl Send for T {}`: how a trust list names it after its id, an `identity` no other impl has, and its place.
+ * A piece taken on trust that no item of Verus's log names: a trait impl the build compiles and Verus doesn't verify, or
+ * one only the sources show, such as `#[no_mangle]` on a function. `id` and `name` are what a trust list writes for it,
+ * `identity` one no other piece has, and `file` and `line` its place. `unpinned` says why no name can tell what the
+ * piece is, when none can, so no list line approves it.
  */
-export type UnverifiedImpl = { unsafe: boolean; name: string; identity: string; file: string; line: number };
+export type NamedTrust = { id: string; name: string; identity: string; file: string; line: number; unpinned?: string };
 
 /** One line per item, for a reader: its kind, its full path as Rust names it, where it is, and what Verus does with it. */
 export const describeTrustItems = (items: readonly TrustItem[]): string[] =>
@@ -134,15 +138,16 @@ export const describeTrustItems = (items: readonly TrustItem[]): string[] =>
  * `<id> <path>` per line, such as `external_body app::io::read_input`, blank lines and `#` comments ignored, each path
  * as Rust names it. Each line is one piece: two items Verus keeps apart that Rust names alike (in `mod m` and in `fn m`)
  * need a line each. Every item Verus trusts that the list doesn't name, and every listed piece Verus doesn't trust, is
- * printed, and so is each of `impls` it doesn't name, as `unsafe_impl <trait> for <type>` or, for a safe one,
- * `trait_impl <trait> for <type>`; an assumption (`assume`, `admit`, `assume_termination`) is never a trusted piece, so it differs even when
+ * printed, and so is each of `beside`, the trust the log names no item for, that it doesn't name: `unsafe_impl <trait> for
+ * <type>` for an impl, or `trait_impl` for a safe one, whatever items of the log are its methods, since an item's path
+ * numbers its impl and doesn't say which it is. An assumption (`assume`, `admit`, `assume_termination`) is never a trusted piece, so it differs even when
  * listed, and code Verus ignores that verified code can't reach needs no line. Gives back the comparison's heading and
  * each difference, none when both agree; the account refuses on each.
  */
-export function compareTrust(items: readonly TrustItem[], expected: string, file: string, impls: readonly UnverifiedImpl[] = []): { header: string; differences: string[] } {
+export function compareTrust(items: readonly TrustItem[], expected: string, file: string, beside: readonly NamedTrust[] = []): { header: string; differences: string[] } {
   const reported = [
     ...items.map(item => ({ id: item.id, name: friendlyName(item.path) as string, path: item.path as string, file: item.file, line: item.line, assumption: item.assumption, ignored: item.ignored })),
-    ...impls.map(impl => ({ id: impl.unsafe ? "unsafe_impl" : "trait_impl", name: impl.name, path: impl.identity, file: impl.file, line: impl.line, assumption: false, ignored: false })),
+    ...beside.filter(piece => piece.unpinned === undefined).map(piece => ({ id: piece.id, name: piece.name, path: piece.identity, file: piece.file, line: piece.line, assumption: false, ignored: false })),
   ];
   const listed = new Map<string, number>();
   for (const line of expected.split("\n")) {
@@ -163,7 +168,7 @@ export function compareTrust(items: readonly TrustItem[], expected: string, file
     if (count) left.set(piece.key, count - 1);
     taken.set(piece.identity, count > 0);
   }
-  const lines: string[] = [];
+  const lines = beside.flatMap(piece => piece.unpinned === undefined ? [] : [`NOT LISTED ${itemKey(piece.id, piece.name)}  ${printedPath(piece.file)}:${piece.line}  (no line can approve it: ${piece.unpinned})`]);
   for (const item of reported) {
     const key = itemKey(item.id, item.name);
     const where = item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)";
