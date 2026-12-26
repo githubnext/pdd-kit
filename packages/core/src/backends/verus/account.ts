@@ -42,14 +42,14 @@ import { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeT
 import { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, headReads, implSelfWritten, implsIn, implTrait, implTraitWritten, macroDefinitions, placesOf, withoutGenerics, type ExpandedItem, type GhostScope, type ImplHead } from "./expand.ts";
 import { itemHeads } from "./expand-rules.ts";
 import { listedName, readImplHeads } from "./impl-heads.ts";
-import { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, unmatchedLinking, type ResolvedPlaces, type Source } from "./justify.ts";
+import { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, sourceTrust, traitImpls, unmatchedLinking, type ResolvedPlaces, type Source } from "./justify.ts";
 import { closingBracket, lineOf } from "./rust-text-rules.ts";
 import { closingCount, driftOf, isErrorLine, runCut } from "./account-run-rules.ts";
 import { chainOf, folderVerdict, isMine } from "./account-folder-rules.ts";
 import { attributes, headEnd, maskRust, wordEndingAt } from "./rusttext.ts";
 import { readPrinterStops, readVerusDocuments, readVerusRun, type VerusDocument, type VerusRun } from "../../readers/verus-run.ts";
 import { crateOf, isVstdPath } from "./trust-list-rules.ts";
-import { compareTrust, describeTrustItems, trustItems, type TrustItem, type UnverifiedImpl } from "./trust.ts";
+import { compareTrust, describeTrustItems, trustItems, type NamedTrust, type TrustItem } from "./trust.ts";
 import { TrustLedger } from "../../trust/ledger.ts";
 import { insideFolder } from "../../mcp/protocol-rules.ts";
 import { printedPath, printedTail } from "../../workflows/lib/printed-path.ts";
@@ -3318,7 +3318,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
   // as the compiler's (see compilersImpl): compared with a trust list, they need no line.
   const compilersItems = new Set<TrustItem>();
   // Every impl the builds compile and Verus doesn't verify, which a trust list must name whatever the log reports of it.
-  const listedImpls: UnverifiedImpl[] = [];
+  const listedImpls: NamedTrust[] = [];
   const sources: Source[] = [];
   const config = await buildConfigProblems(crate, run, environment);
   lines.push(...environment.lines, ...config.lines);
@@ -3503,7 +3503,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
         for (const item of compilersItemsOf(account.items ?? [], account.implNames, credited, dir, root)) compilersItems.add(item);
         for (const [index, impl] of unverified.entries()) {
           const at = impl.site ?? impl.region;
-          listedImpls.push({ unsafe: impl.unsafe, name: impl.listed, identity: `${label} impl ${index}`, ...at === undefined ? { file: "", line: 1 } : { file: pathFrom(crate, at.source.path), line: at.line }, ...impl.unpinned === undefined ? {} : { unpinned: impl.unpinned } });
+          listedImpls.push({ id: impl.unsafe ? "unsafe_impl" : "trait_impl", name: impl.listed, identity: `${label} impl ${index}`, ...at === undefined ? { file: "", line: 1 } : { file: pathFrom(crate, at.source.path), line: at.line }, ...impl.unpinned === undefined ? {} : { unpinned: impl.unpinned } });
         }
         // Every impl Verus's log lists as one it doesn't check of a trait it knows is among those read here: the build
         // compiles at least as many impls of that trait that Verus doesn't verify.
@@ -3576,22 +3576,6 @@ export async function trustAccount(opened: string, expectFile: string | undefine
   const ignored = all.filter(item => item.ignored);
   if (ignored.length) lines.push(`--- ${ignored.length} item(s) Verus ignores, which verified code can't call without a contract and so need no TRUSTED comment`);
   const refusal = refusedTargets > 0 && failedTargets === 0 ? { refused: true as const } : {};
-  if (expectFile !== undefined) {
-    const expected = await readFile(resolve(expectFile), "utf8").catch(() => undefined);
-    if (expected === undefined) lines.push(ledger.incomplete(`--- ${printedPath(expectFile)} can't be read, so nothing was compared`));
-    else if (!complete) lines.push(ledger.incomplete(`--- a VIR log above couldn't be read, so the trust account is incomplete`));
-    else {
-      // Each difference from the list is a refusal: the account matches the list only where the ledger holds, every
-      // target's run verified whole too.
-      // A binary's log reports its library's items again: the same item at the same place is one to list.
-      const places = new Map(all.filter(item => !compilersItems.has(item)).map(item => [itemPlace(item), item]));
-      const compared = compareTrust([...places.values()], expected, expectFile, listedImpls);
-      lines.push(compared.header, ...[...compared.differences, ...unfound].map(difference => ledger.refusal(difference)));
-    }
-    const verdict = ledger.verdict(expectFile);
-    lines.push(...verdict.lines);
-    return { lines, matches: verdict.justified, ...verdict.justified ? {} : refusal };
-  }
   // A file Verus places an item in, under the project but outside the crate's folder (a #[path] module), is read too.
   const known = new Set(sources.map(source => source.path));
   for (const item of all) {
@@ -3601,6 +3585,25 @@ export async function trustAccount(opened: string, expectFile: string | undefine
     known.add(path);
     const source = await readSource(path).catch(() => undefined);
     if (source !== undefined) sources.push(source);
+  }
+  if (expectFile !== undefined) {
+    const expected = await readFile(resolve(expectFile), "utf8").catch(() => undefined);
+    if (expected === undefined) lines.push(ledger.incomplete(`--- ${printedPath(expectFile)} can't be read, so nothing was compared`));
+    else if (!complete) lines.push(ledger.incomplete(`--- a VIR log above couldn't be read, so the trust account is incomplete`));
+    else {
+      // Each difference from the list is a refusal: the account matches the list only where the ledger holds, every
+      // target's run verified whole too.
+      // A binary's log reports its library's items again: the same item at the same place is one to list.
+      const places = new Map(all.filter(item => !compilersItems.has(item)).map(item => [itemPlace(item), item]));
+      // What only the sources show is held to the list too, as the account without one holds it to its TRUSTED comment.
+      const written = sourceTrust(sources, resolve(crate), buildScripts);
+      const beside = written.sites.map(({ listed, source, line, at }) => ({ ...listed, identity: `${source.path}:${at}`, file: pathFrom(crate, source.path), line }));
+      const compared = compareTrust([...places.values()], expected, expectFile, [...listedImpls, ...beside]);
+      lines.push(compared.header, ...[...compared.differences, ...written.refused, ...unfound].map(difference => ledger.refusal(difference)));
+    }
+    const verdict = ledger.verdict(expectFile);
+    lines.push(...verdict.lines);
+    return { lines, matches: verdict.justified, ...verdict.justified ? {} : refusal };
   }
   // A listed file or folder that holds no source read here would leave nothing to hold to its comments: a typo, or a
   // file a plan names that moved, fails, as justify decides what a file owns.

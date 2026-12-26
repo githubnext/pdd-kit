@@ -34049,8 +34049,6 @@ function trustItems(log, scope = {}) {
     }
     return items;
 }
-/** What a trust list writes before an impl's name. */
-const implId = (impl) => impl.unsafe ? "unsafe_impl" : "trait_impl";
 /** One line per item, for a reader: its kind, its full path as Rust names it, where it is, and what Verus does with it. */
 const describeTrustItems = (items) => items.map(item => `${item.assumption ? "ASSUMPTION" : item.ignored ? "ignored   " : "trusted   "} ${item.id}  ${friendlyName(item.path)}  ${item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)"}  ${item.detail}`);
 /**
@@ -34058,16 +34056,16 @@ const describeTrustItems = (items) => items.map(item => `${item.assumption ? "AS
  * `<id> <path>` per line, such as `external_body app::io::read_input`, blank lines and `#` comments ignored, each path
  * as Rust names it. Each line is one piece: two items Verus keeps apart that Rust names alike (in `mod m` and in `fn m`)
  * need a line each. Every item Verus trusts that the list doesn't name, and every listed piece Verus doesn't trust, is
- * printed, and so is each of `impls` it doesn't name, as `unsafe_impl <trait> for <type>` or, for a safe one,
- * `trait_impl <trait> for <type>`, whatever items of Verus's log are methods of it: an item's path numbers its impl and
- * doesn't say which it is. An assumption (`assume`, `admit`, `assume_termination`) is never a trusted piece, so it differs even when
+ * printed, and so is each of `beside`, the trust the log names no item for, that it doesn't name: `unsafe_impl <trait> for
+ * <type>` for an impl, or `trait_impl` for a safe one, whatever items of the log are its methods, since an item's path
+ * numbers its impl and doesn't say which it is. An assumption (`assume`, `admit`, `assume_termination`) is never a trusted piece, so it differs even when
  * listed, and code Verus ignores that verified code can't reach needs no line. Gives back the comparison's heading and
  * each difference, none when both agree; the account refuses on each.
  */
-function compareTrust(items, expected, file, impls = []) {
+function compareTrust(items, expected, file, beside = []) {
     const reported = [
         ...items.map(item => ({ id: item.id, name: friendlyName(item.path), path: item.path, file: item.file, line: item.line, assumption: item.assumption, ignored: item.ignored })),
-        ...impls.filter(impl => impl.unpinned === undefined).map(impl => ({ id: implId(impl), name: impl.name, path: impl.identity, file: impl.file, line: impl.line, assumption: false, ignored: false })),
+        ...beside.filter(piece => piece.unpinned === undefined).map(piece => ({ id: piece.id, name: piece.name, path: piece.identity, file: piece.file, line: piece.line, assumption: false, ignored: false })),
     ];
     const listed = new Map();
     for (const line of expected.split("\n")) {
@@ -34091,7 +34089,7 @@ function compareTrust(items, expected, file, impls = []) {
             left.set(piece.key, count - 1);
         taken.set(piece.identity, count > 0);
     }
-    const lines = impls.flatMap(impl => impl.unpinned === undefined ? [] : [`NOT LISTED ${itemKey(implId(impl), impl.name)}  ${printedPath(impl.file)}:${impl.line}  (no line can approve it: ${impl.unpinned})`]);
+    const lines = beside.flatMap(piece => piece.unpinned === undefined ? [] : [`NOT LISTED ${itemKey(piece.id, piece.name)}  ${printedPath(piece.file)}:${piece.line}  (no line can approve it: ${piece.unpinned})`]);
     for (const item of reported) {
         const key = itemKey(item.id, item.name);
         const where = item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)";
@@ -35645,7 +35643,7 @@ function buildOnlyModules(source) {
         const start = pastAttributes(source.code, attribute.end);
         const item = /^(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*[;{]/.exec(source.code.slice(start));
         if (item)
-            found.push({ name: item[1], line: lineOf(source.code, start + item[0].indexOf(item[1], 3)) });
+            found.push({ name: item[1], at: attribute.start, line: lineOf(source.code, start + item[0].indexOf(item[1], 3)) });
     }
     return found;
 }
@@ -35697,7 +35695,7 @@ function linkingAttributes(source) {
         if (found.how !== "applied" && found.how !== "conditional" && found.how !== "unread")
             return [];
         const name = found.how === "unread" ? plainAttribute(attribute.inner).replace(/\s+/g, " ").trim() : found.name;
-        return [{ name, how: found.how, line: itemLine(source, lineOf(source.code, attribute.start)) }];
+        return [{ name, how: found.how, at: attribute.start, line: itemLine(source, lineOf(source.code, attribute.start)) }];
     });
 }
 /** The inline modules of masked Rust `code`, `mod <name> { … }`, each with where it starts, at its `pub` when it has one, and its braces. */
@@ -36001,6 +35999,94 @@ function resolveFile(file, crate, root) {
             return undefined;
     }
 }
+/** `text` as one word of a trust list's line, which a space ends and a `#` cuts short: each of those by its code. */
+const listWord = (text) => text.replace(/[\s#]/g, character => `\\u{${character.codePointAt(0).toString(16)}}`);
+/** Masked Rust `code` on one line, as a trust list writes it. */
+const listWords = (code) => code.trim().replace(/\s+/g, " ").replaceAll("#", "\\u{23}");
+/**
+ * How a trust list names the item the attribute at `at` of `source` is on: the item, or the function or module an inner
+ * attribute stands in, after what encloses it, outermost first (`ffi::<impl Pool>::malloc`), and its file. A line for one
+ * item approves no attribute of another.
+ */
+function placeInList(source, at, file) {
+    const code = source.code;
+    const nameOf = (from, end) => {
+        const start = pastAttributes(code, from);
+        const head = code.slice(start, Math.max(start, end));
+        const macro = /^macro_rules\s*!\s*(?:r#)?([A-Za-z_][A-Za-z0-9_]*)/.exec(head)?.[1];
+        if (macro !== undefined)
+            return `${macro}!`;
+        return itemHead.exec(head)?.[1] ?? (/^(?:(?:default|unsafe)\s+)*impl(?![A-Za-z0-9_])/.test(head) ? `<${listWords(head)}>` : listWords(head) || "_");
+    };
+    const attribute = attributes(code).find(entry => entry.start === at);
+    const names = [];
+    let inside = at;
+    if (attribute !== undefined && !isInnerAttribute(code, at)) {
+        const start = pastAttributes(code, attribute.end);
+        names.push(nameOf(start, headEnd(code, start)));
+        inside = start;
+    }
+    for (let brace = enclosingBrace(code, inside); brace >= 0; brace = enclosingBrace(code, brace)) {
+        names.unshift(nameOf(Math.max(...[";", "}", "{"].map(end => code.lastIndexOf(end, brace - 1))) + 1, brace));
+    }
+    return `${names.join("::") || "the crate"} in ${listWord(file)}`;
+}
+/**
+ * Every trusted item that only `sources` and `buildScripts` show, whichever way its reason is given, a TRUSTED comment
+ * (justify) or a line of a trust list (account.ts): each `external_trait_specification`, each attribute that links or
+ * installs an item by other means than its name, each module only the build compiles, each attribute the build alone
+ * applies and each build script. `refused` holds a line for each form no reason makes trusted: a hand-written
+ * `#[automatically_derived]`, a build-only attribute that is no framework's macro on an item, and a build script that
+ * can't be read. Each path is printed from `crate`.
+ */
+function sourceTrust(sources, crate, buildScripts = []) {
+    const sites = [];
+    const refused = [];
+    const fromCrate = (path) => relative(crate, path).split(sep).join("/");
+    for (const source of sources) {
+        const file = fromCrate(source.path);
+        const where = (line) => `${printedPath(file)}:${line}`;
+        const { literals } = maskRust(source.text);
+        /** The attribute at `at` as the list writes it: whole, its arguments included, without its brackets. */
+        const spelled = (at) => {
+            const end = attributes(source.code).find(attribute => attribute.start === at).end;
+            return listWord(attributeSpelling(source.text, source.code, literals, at, end).replace(/^#!?\[|\]$/g, ""));
+        };
+        for (const attribute of attributes(source.code)) {
+            if (/(?<![A-Za-z0-9_])automatically_derived(?![A-Za-z0-9_])/.test(plainAttribute(attribute.inner))) {
+                refused.push(`HAND-WRITTEN #[automatically_derived]  ${where(lineOf(source.code, attribute.start))}  (Verus reads an impl marked so as a derive's own and checks it differently, so only a derive may write it)`);
+            }
+            if (!/\bexternal_trait_specification\b/.test(attribute.inner))
+                continue;
+            const start = pastAttributes(source.code, attribute.end);
+            const after = /^(?:pub(?:\s*\([^)]*\))?\s+)?trait\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(source.code.slice(start));
+            const line = lineOf(source.code, after ? start + after[0].length - after[1].length : attribute.end);
+            // The trait it is of is named inside: `type ExternalTraitSpecificationFor: core::iter::Iterator;`.
+            const open = source.code.indexOf("{", start);
+            const of = after === null || open < 0 ? undefined : /\bExternalTraitSpecificationFor\s*:([^;]*);/.exec(source.code.slice(open, closingBracket(source.code, open)))?.[1];
+            sites.push({ label: `external_trait_specification ${after?.[1] ?? "?"}`, source, line, item: `external_trait_specification ${after?.[1] ?? "?"} ${line}`, at: attribute.start, listed: { id: "external_trait_specification", name: `${of === undefined ? "" : `${listWords(of)} by `}${placeInList(source, attribute.start, file)}` } });
+        }
+        for (const found of linkingAttributes(source))
+            sites.push({ label: found.how === "unread" ? `#[${found.name}] on the item here, whose name pdd-kit can't read, so it may link or install the item outside Rust's names and change what verified code does at link or run time` : `#[${found.name}] on the item here, which links or installs it outside Rust's names and can change what verified code does at link or run time`, source, line: found.line, item: `linking ${found.name} ${found.line}`, at: found.at, listed: { id: "linking_attribute", name: `${spelled(found.at)} on ${placeInList(source, found.at, file)}` } });
+        for (const found of buildOnlyModules(source))
+            sites.push({ label: `unverified build-only code: mod ${found.name}, which only the build compiles`, source, line: found.line, item: `build-only mod ${found.name} ${found.line}`, at: found.at, listed: { id: "build_only_module", name: placeInList(source, found.at, file) } });
+        for (const found of buildOnlyAttributes(source)) {
+            if (found.refused !== undefined)
+                refused.push(`REFUSED    #[cfg_attr(not(verus_keep_ghost), ${found.attribute})]  ${where(found.line)}  (${found.refused}: only a framework's macro on an item is taken on trust)`);
+            else
+                sites.push({ label: `the build applies #[${found.attribute}] to ${found.item}, which Verus doesn't see`, source, line: found.line, item: `build-only ${found.attribute} on ${found.item} ${found.line}`, names: found.names, at: found.start, listed: { id: "build_only_attribute", name: `${spelled(found.start)} on ${placeInList(source, found.start, file)}` } });
+        }
+    }
+    for (const script of buildScripts) {
+        const source = sources.find(entry => entry.path === script);
+        const file = fromCrate(script);
+        if (source === undefined)
+            refused.push(`MISSING    build script ${printedPath(file)}  (it can't be read, so its TRUSTED comment can't be checked)`);
+        else
+            sites.push({ label: `build script ${printedPath(file)}, which runs before every build and can change what it compiles`, source, line: firstCodeLine(source), item: script, always: true, at: 0, listed: { id: "build_script", name: listWord(file) } });
+    }
+    return { sites, refused };
+}
 /** The first line of `source` that holds code, which a file's leading comments sit above. */
 const firstCodeLine = (source) => {
     const at = source.code.search(/\S/);
@@ -36053,46 +36139,14 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
         }
         add({ label: `${item.id} ${friendlyName(item.path)}`, source, line: item.line, item: item.path });
     }
-    for (const source of sources) {
-        for (const attribute of attributes(source.code)) {
-            if (/(?<![A-Za-z0-9_])automatically_derived(?![A-Za-z0-9_])/.test(plainAttribute(attribute.inner))) {
-                missing++;
-                refuse(`HAND-WRITTEN #[automatically_derived]  ${where(source, lineOf(source.code, attribute.start))}  (Verus reads an impl marked so as a derive's own and checks it differently, so only a derive may write it)`);
-            }
-            if (!/\bexternal_trait_specification\b/.test(attribute.inner))
-                continue;
-            const start = pastAttributes(source.code, attribute.end);
-            const after = /^(?:pub(?:\s*\([^)]*\))?\s+)?trait\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(source.code.slice(start));
-            const line = lineOf(source.code, after ? start + after[0].length - after[1].length : attribute.end);
-            add({ label: `external_trait_specification ${after?.[1] ?? "?"}`, source, line, item: `external_trait_specification ${after?.[1] ?? "?"} ${line}` });
-        }
-        for (const found of linkingAttributes(source))
-            add({ label: found.how === "unread" ? `#[${found.name}] on the item here, whose name pdd-kit can't read, so it may link or install the item outside Rust's names and change what verified code does at link or run time` : `#[${found.name}] on the item here, which links or installs it outside Rust's names and can change what verified code does at link or run time`, source, line: found.line, item: `linking ${found.name} ${found.line}` });
-        for (const found of buildOnlyModules(source))
-            add({ label: `unverified build-only code: mod ${found.name}, which only the build compiles`, source, line: found.line, item: `build-only mod ${found.name} ${found.line}` });
-        for (const found of buildOnlyAttributes(source)) {
-            if (found.refused !== undefined) {
-                missing++;
-                refuse(`REFUSED    #[cfg_attr(not(verus_keep_ghost), ${found.attribute})]  ${where(source, found.line)}  (${found.refused}: only a framework's macro on an item is taken on trust)`);
-            }
-            else
-                add({ label: `the build applies #[${found.attribute}] to ${found.item}, which Verus doesn't see`, source, line: found.line, item: `build-only ${found.attribute} on ${found.item} ${found.line}`, names: found.names });
-        }
-    }
+    const written = sourceTrust(sources, crate, buildScripts);
+    for (const site of written.sites)
+        add(site);
     for (const site of resolved?.sites ?? [])
         add({ label: site.label, source: site.source, line: site.line, item: site.item, tags: site.tags });
-    for (const line of resolved?.missing ?? []) {
+    for (const line of [...written.refused, ...resolved?.missing ?? []]) {
         missing++;
         refuse(line);
-    }
-    for (const script of buildScripts) {
-        const source = byPath.get(script);
-        if (source === undefined) {
-            missing++;
-            refuse(`MISSING    build script ${printedPath(relative(crate, script).split(sep).join("/"))}  (it can't be read, so its TRUSTED comment can't be checked)`);
-        }
-        else
-            add({ label: `build script ${printedPath(relative(crate, script).split(sep).join("/"))}, which runs before every build and can change what it compiles`, source, line: firstCodeLine(source), item: script, always: true });
     }
     let elsewhere = 0;
     const mine = (site) => site.always === true || files === undefined || files.has(site.source.path) || [...files].some(file => file.endsWith(sep) && site.source.path.startsWith(file));
@@ -36153,7 +36207,7 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
     }
     return { lines, missing, stray, elsewhere, refused };
 }
-return { readSource, blockTop, itemLine, traitImpls, pastAttributes, buildOnlyAttributes, listedBuildOnlyAttributes, buildOnlyModules, listedBuildOnlyModules, linkingAttributes, unmatchedLinking, realPathAsStored, resolveFile, justify };
+return { readSource, blockTop, itemLine, traitImpls, pastAttributes, buildOnlyAttributes, listedBuildOnlyAttributes, buildOnlyModules, listedBuildOnlyModules, linkingAttributes, unmatchedLinking, realPathAsStored, resolveFile, sourceTrust, justify };
 })();
 
 // expand-rules.ts
@@ -39156,7 +39210,7 @@ const { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTo
 const { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, headReads, implSelfWritten, implsIn, implTrait, implTraitWritten, macroDefinitions, placesOf, withoutGenerics } = module_backends_verus_expand;
 const { itemHeads } = module_backends_verus_expand_rules;
 const { listedName, readImplHeads } = module_backends_verus_impl_heads;
-const { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, unmatchedLinking } = module_backends_verus_justify;
+const { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, sourceTrust, traitImpls, unmatchedLinking } = module_backends_verus_justify;
 const { closingBracket, lineOf } = module_backends_verus_rust_text_rules;
 const { closingCount, driftOf, isErrorLine, runCut } = module_backends_verus_account_run_rules;
 const { chainOf, folderVerdict, isMine } = module_backends_verus_account_folder_rules;
@@ -42750,7 +42804,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                     compilersItems.add(item);
                 for (const [index, impl] of unverified.entries()) {
                     const at = impl.site ?? impl.region;
-                    listedImpls.push({ unsafe: impl.unsafe, name: impl.listed, identity: `${label} impl ${index}`, ...at === undefined ? { file: "", line: 1 } : { file: pathFrom(crate, at.source.path), line: at.line }, ...impl.unpinned === undefined ? {} : { unpinned: impl.unpinned } });
+                    listedImpls.push({ id: impl.unsafe ? "unsafe_impl" : "trait_impl", name: impl.listed, identity: `${label} impl ${index}`, ...at === undefined ? { file: "", line: 1 } : { file: pathFrom(crate, at.source.path), line: at.line }, ...impl.unpinned === undefined ? {} : { unpinned: impl.unpinned } });
                 }
                 // Every impl Verus's log lists as one it doesn't check of a trait it knows is among those read here: the build
                 // compiles at least as many impls of that trait that Verus doesn't verify.
@@ -42843,24 +42897,6 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     if (ignored.length)
         lines.push(`--- ${ignored.length} item(s) Verus ignores, which verified code can't call without a contract and so need no TRUSTED comment`);
     const refusal = refusedTargets > 0 && failedTargets === 0 ? { refused: true } : {};
-    if (expectFile !== undefined) {
-        const expected = await readFile(resolve(expectFile), "utf8").catch(() => undefined);
-        if (expected === undefined)
-            lines.push(ledger.incomplete(`--- ${printedPath(expectFile)} can't be read, so nothing was compared`));
-        else if (!complete)
-            lines.push(ledger.incomplete(`--- a VIR log above couldn't be read, so the trust account is incomplete`));
-        else {
-            // Each difference from the list is a refusal: the account matches the list only where the ledger holds, every
-            // target's run verified whole too.
-            // A binary's log reports its library's items again: the same item at the same place is one to list.
-            const places = new Map(all.filter(item => !compilersItems.has(item)).map(item => [itemPlace(item), item]));
-            const compared = compareTrust([...places.values()], expected, expectFile, listedImpls);
-            lines.push(compared.header, ...[...compared.differences, ...unfound].map(difference => ledger.refusal(difference)));
-        }
-        const verdict = ledger.verdict(expectFile);
-        lines.push(...verdict.lines);
-        return { lines, matches: verdict.justified, ...verdict.justified ? {} : refusal };
-    }
     // A file Verus places an item in, under the project but outside the crate's folder (a #[path] module), is read too.
     const known = new Set(sources.map(source => source.path));
     for (const item of all) {
@@ -42873,6 +42909,27 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
         const source = await readSource(path).catch(() => undefined);
         if (source !== undefined)
             sources.push(source);
+    }
+    if (expectFile !== undefined) {
+        const expected = await readFile(resolve(expectFile), "utf8").catch(() => undefined);
+        if (expected === undefined)
+            lines.push(ledger.incomplete(`--- ${printedPath(expectFile)} can't be read, so nothing was compared`));
+        else if (!complete)
+            lines.push(ledger.incomplete(`--- a VIR log above couldn't be read, so the trust account is incomplete`));
+        else {
+            // Each difference from the list is a refusal: the account matches the list only where the ledger holds, every
+            // target's run verified whole too.
+            // A binary's log reports its library's items again: the same item at the same place is one to list.
+            const places = new Map(all.filter(item => !compilersItems.has(item)).map(item => [itemPlace(item), item]));
+            // What only the sources show is held to the list too, as the account without one holds it to its TRUSTED comment.
+            const written = sourceTrust(sources, resolve(crate), buildScripts);
+            const beside = written.sites.map(({ listed, source, line, at }) => ({ ...listed, identity: `${source.path}:${at}`, file: pathFrom(crate, source.path), line }));
+            const compared = compareTrust([...places.values()], expected, expectFile, [...listedImpls, ...beside]);
+            lines.push(compared.header, ...[...compared.differences, ...written.refused, ...unfound].map(difference => ledger.refusal(difference)));
+        }
+        const verdict = ledger.verdict(expectFile);
+        lines.push(...verdict.lines);
+        return { lines, matches: verdict.justified, ...verdict.justified ? {} : refusal };
     }
     // A listed file or folder that holds no source read here would leave nothing to hold to its comments: a typo, or a
     // file a plan names that moved, fails, as justify decides what a file owns.

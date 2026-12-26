@@ -13,7 +13,7 @@ import { itemMarkPlaces, refutedItems, spawnCommand, trustAccount, type RunComma
 import { justifiedLine } from "../src/trust/ledger.ts";
 import { erasedPass, expandedItems, expansionDifferences, firstPass, ghostNames, implsIn, implTrait, implTraitWritten, placesOf, withoutGenerics } from "../src/backends/verus/expand.ts";
 import { itemHeads } from "../src/backends/verus/expand-rules.ts";
-import { buildOnlyAttributes, buildOnlyModules, justify, linkingAttributes, listedBuildOnlyAttributes, listedBuildOnlyModules, readSource, resolveFile, traitImpls, unmatchedLinking } from "../src/backends/verus/justify.ts";
+import { buildOnlyAttributes, buildOnlyModules, justify, linkingAttributes, listedBuildOnlyAttributes, listedBuildOnlyModules, readSource, resolveFile, sourceTrust, traitImpls, unmatchedLinking } from "../src/backends/verus/justify.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
 import { maskRust } from "../src/backends/verus/rusttext.ts";
 import { UsageError } from "../src/backends/tool-help.ts";
@@ -290,7 +290,7 @@ test("a module only the build compiles is unverified code verified code can't re
         "",
     ].join("\n"));
     const source = await readSource(join(dir, "lib.rs"));
-    assert.deepEqual(buildOnlyModules(source), [{ name: "routes", line: 4 }, { name: "bare", line: 7 }]);
+    assert.deepEqual(buildOnlyModules(source).map(({ name, line }) => ({ name, line })), [{ name: "routes", line: 4 }, { name: "bare", line: 7 }]);
     assert.deepEqual([...listedBuildOnlyModules([source])], [["routes", 1]], "only a module under a TRUSTED comment is listed");
     const result = justify([], [source], dir, dir);
     assert.match(result.lines.join("\n"), /^justified {2}unverified build-only code: mod routes, which only the build compiles {2}lib\.rs:4 /m);
@@ -540,7 +540,7 @@ test("every attribute check reads raw identifiers by their plain names: a raw cf
     ].join("\n"));
     const source = await readSource(file);
     assert.deepEqual(buildOnlyAttributes(source).map(found => [found.attribute, found.names, found.item, found.refused ?? null]), [["leptos::component", ["component"], "Named", null]]);
-    assert.deepEqual(buildOnlyModules(source), [{ name: "glue", line: 13 }]);
+    assert.deepEqual(buildOnlyModules(source).map(({ name, line }) => ({ name, line })), [{ name: "glue", line: 13 }]);
     assert.deepEqual(traitImpls(source).map(impl => [impl.trait, impl.outside]), [["Clone", true], ["Copy", true], ["PartialEq", true]], "an impl under #[r#verifier::r#external] is one Verus skips");
     const lines = justify([], [source], dir, dir).lines.join("\n");
     assert.match(lines, /^HAND-WRITTEN #\[automatically_derived\] {2}lib\.rs:15/m);
@@ -609,6 +609,54 @@ test("an attribute in a macro_rules! matcher is a pattern that links nothing, wh
     const source = await readSource(file);
     assert.deepEqual(linkingAttributes(source).map(found => [found.name, found.how, found.line]), [
         ["$m", "unread", 7], ["$n", "unread", 10], ["no_mangle", "applied", 11], ["no_mangle", "applied", 17],
+    ]);
+});
+
+test("a trust list names what only the sources show by its attribute, its item and its file, whole and in one line's words, and a form no reason makes trusted has no name", async () => {
+    const dir = temporary("pdd-kit-source-trust-");
+    const lib = join(dir, "src", "lib #1.rs");
+    const build = join(dir, "build.rs");
+    await mkdir(join(dir, "src"));
+    await writeFile(build, "fn main() {}\n");
+    await writeFile(lib, [
+        "#[no_mangle]",
+        "pub extern \"C\" fn malloc(_n: usize) -> *mut u8 { core::ptr::null_mut() }",
+        "mod ffi {",
+        "    pub struct Pool;",
+        "    impl Drop for Pool { #[unsafe(export_name = \"a  #b\")] extern \"C\" fn drop(&mut self) {} }",
+        "    const _: () = { #[used] static KEPT: u8 = 0; };",
+        "    pub fn inside() { #![no_mangle] }",
+        "}",
+        "macro_rules! forward { ($a:meta) => { #[$a] pub fn forwarded() {} } }",
+        "#[cfg(not(verus_keep_ghost))]",
+        "mod glue;",
+        "verus! {",
+        "#[cfg_attr(not(verus_keep_ghost), component(name = \"x\"))]",
+        "pub fn Navbar() {}",
+        "#[cfg_attr(not(verus_keep_ghost), derive(Serialize), other)]",
+        "pub struct Two;",
+        "#[verifier::external_trait_specification]",
+        "pub trait ExIterator { type ExternalTraitSpecificationFor: core::iter::Iterator; type Item; }",
+        "}",
+        "#[automatically_derived]",
+        "impl Clone for Two { fn clone(&self) -> Two { Two } }",
+        "",
+    ].join("\n"));
+    const { sites, refused } = sourceTrust([await readSource(lib), await readSource(build)], dir, [build, join(dir, "gone.rs")]);
+    const file = "src/lib\\u{20}\\u{23}1.rs";
+    assert.deepEqual(sites.map(site => `${site.listed.id} ${site.listed.name}`), [
+        `external_trait_specification core::iter::Iterator by ExIterator in ${file}`,
+        `linking_attribute no_mangle on malloc in ${file}`,
+        `linking_attribute unsafe(export_name="a\\u{20}\\u{20}\\u{23}b") on ffi::<impl Drop for Pool>::drop in ${file}`,
+        `linking_attribute used on ffi::_::KEPT in ${file}`,
+        `linking_attribute no_mangle on ffi::inside in ${file}`,
+        `linking_attribute $a on forward!::($a:meta) =>::forwarded in ${file}`,
+        `build_only_module glue in ${file}`,
+        `build_only_attribute cfg_attr(not(verus_keep_ghost),component(name="x")) on Navbar in ${file}`,
+        "build_script build.rs",
+    ]);
+    assert.deepEqual(refused.map(line => line.replace(/ {2}\(.*$/, "")), [
+        "HAND-WRITTEN #[automatically_derived]  src/lib #1.rs:20", "REFUSED    #[cfg_attr(not(verus_keep_ghost), derive(Serialize), other)]  src/lib #1.rs:16", "MISSING    build script gone.rs",
     ]);
 });
 
@@ -1940,6 +1988,48 @@ test("real Verus: a trust list's line pins the impl it names by the trait and th
     const names = (await account(both, [])).flatMap(line => /^NOT LISTED (\S+ .*?) {2}/.exec(line)?.[1] ?? []);
     assert.deepEqual(names.filter(name => name.startsWith("trait_impl")).sort(), ["trait_impl base_probe::Tag<u16> for base_probe::Un", "trait_impl base_probe::Tag<u8> for base_probe::Un"]);
     matches(await account(both, names));
+});
+
+test("real Verus: a trust list must name the trust only the sources show, a linking attribute, a build script, a build-only module or attribute and an external_trait_specification, as the account without a list asks for a comment on each; a hand-written #[automatically_derived] no list approves", { skip: realVerus, timeout: 1_800_000 }, async t => {
+    await ownTargetDir(t, "verus-list-sources");
+    useRealVerus(t);
+    const dir = await realProbe(t, "base_probe");
+    const list = join(dir, "trusted.txt");
+    const lib = [
+        "#[cfg(verus_only)]", "mod verus_specs;", "use vstd::prelude::*;",
+        "verus! {",
+        "pub fn inc(x: u64) -> (r: u64) requires x < 1000, ensures r == x + 1, { x + 1 }",
+        "// TRUSTED: the framework's Debug prints the field.",
+        "#[cfg_attr(not(verus_keep_ghost), derive(Debug))]",
+        "pub struct Shown { pub x: u64 }",
+        "} // verus!",
+        "pub trait Plain {}",
+        "#[no_mangle]", "pub extern \"C\" fn malloc(_n: usize) -> *mut u8 { core::ptr::null_mut() }",
+        "// TRUSTED: glue the pinned Verus can't compile.", "#[cfg(not(verus_keep_ghost))]", "pub mod glue { pub fn eight() -> u64 { 8 } }", "",
+    ].join("\n");
+    await writeFile(join(dir, "src", "verus_specs.rs"), "use vstd::prelude::*;\nverus! {\n#[verifier::external_trait_specification]\npub trait ExPlain { type ExternalTraitSpecificationFor: crate::Plain; }\n}\n");
+    await writeFile(join(dir, "build.rs"), "fn main() {}\n");
+    const account = async (source: string, listed: readonly string[]) => {
+        await writeFile(join(dir, "src", "lib.rs"), source);
+        await writeFile(list, `${listed.join("\n")}\n`);
+        return (await trustAccount(dir, list, spawnCommand, verusRelease)).lines;
+    };
+    const names = [
+        "build_only_attribute cfg_attr(not(verus_keep_ghost),derive(Debug)) on Shown in src/lib.rs", "build_only_module glue in src/lib.rs", "build_script build.rs",
+        "external_trait_specification crate::Plain by ExPlain in src/verus_specs.rs", "linking_attribute no_mangle on malloc in src/lib.rs",
+    ];
+    const unlisted = await account(lib, []);
+    assert.deepEqual(unlisted.flatMap(line => /^NOT LISTED (\S+ .*?) {2}/.exec(line)?.[1] ?? []).sort(), names, unlisted.join("\n"));
+    assert.equal(unlisted.at(-1), `trust account: DIFFERS from ${list}`);
+    const listed = await account(lib, names);
+    assert.equal(listed.at(-1), `trust account: matches ${list}`, listed.join("\n"));
+    // The line approves that symbol on that function, and no other.
+    const renamed = await account(lib.replace("#[no_mangle]", "#[export_name = \"free\"]"), names);
+    assert.match(renamed.join("\n"), /^NOT LISTED linking_attribute export_name="free" on malloc in src\/lib\.rs {2}src\/lib\.rs:12$/m);
+    assert.match(renamed.join("\n"), /^LISTED BUT NOT FOUND linking_attribute no_mangle on malloc in src\/lib\.rs /m);
+    const derived = await account(`${lib}pub trait Mine {}\npub struct Own;\n#[automatically_derived]\nimpl Mine for Own {}\n`, names);
+    assert.match(derived.join("\n"), /^HAND-WRITTEN #\[automatically_derived\] {2}src\/lib\.rs:18 /m);
+    assert.equal(derived.at(-1), `trust account: DIFFERS from ${list}`);
 });
 
 test("real Verus: a crate whose files open with doc comments for themselves (`//!`, `/*!`), in its root, a module file and an inline module, passes the account, since the copy the account builds still compiles", { skip: realVerus, timeout: 1_800_000 }, async t => {

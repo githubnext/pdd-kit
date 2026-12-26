@@ -124,9 +124,9 @@ test("the trust list comparison prints what it printed before, line for line, on
 
 test("a trust list names each impl the build compiles unverified on a line of its own, and matches with all of them named", () => {
   const impls = [
-    { unsafe: true, name: "core::marker::Send for app::Handle", identity: "app --lib impl 0", file: "src/lib.rs", line: 7 },
-    { unsafe: true, name: "core::marker::Send for app::Handle", identity: "app --bin tool impl 0", file: "src/main.rs", line: 3 },
-    { unsafe: false, name: "app::Tag<u32> for alloc::vec::Vec<app::Kept>", identity: "app --lib impl 1", file: "", line: 1 },
+    { id: "unsafe_impl", name: "core::marker::Send for app::Handle", identity: "app --lib impl 0", file: "src/lib.rs", line: 7 },
+    { id: "unsafe_impl", name: "core::marker::Send for app::Handle", identity: "app --bin tool impl 0", file: "src/main.rs", line: 3 },
+    { id: "trait_impl", name: "app::Tag<u32> for alloc::vec::Vec<app::Kept>", identity: "app --lib impl 1", file: "", line: 1 },
   ];
   const lines = ["unsafe_impl core::marker::Send for app::Handle", "unsafe_impl core::marker::Send for app::Handle", "trait_impl  app::Tag<u32> for alloc::vec::Vec<app::Kept>  # stated in the plan"];
   assert.deepEqual(compareTrust([], lines.join("\n"), "trusted.txt", impls).differences, []);
@@ -138,7 +138,7 @@ test("a trust list names each impl the build compiles unverified on a line of it
 });
 
 test("no line of a trust list approves an impl whose name can't tell what it is, though a line names it", () => {
-  const impl = { unsafe: true, name: "core::marker::Send for app::Short", identity: "app --lib impl 0", file: "src/lib.rs", line: 7 };
+  const impl = { id: "unsafe_impl", name: "core::marker::Send for app::Short", identity: "app --lib impl 0", file: "src/lib.rs", line: 7 };
   assert.deepEqual(compareTrust([], "unsafe_impl core::marker::Send for app::Short", "trusted.txt", [impl]).differences, []);
   assert.deepEqual(compareTrust([], "unsafe_impl core::marker::Send for app::Short", "trusted.txt", [{ ...impl, unpinned: "it names an alias" }]).differences.map(line => line.slice(0, 100)), [
     "NOT LISTED unsafe_impl core::marker::Send for app::Short  src/lib.rs:7  (no line can approve it: it ", "LISTED BUT NOT FOUND unsafe_impl core::marker::Send for app::Short  (the list names it, and Verus do",
