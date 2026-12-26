@@ -1080,19 +1080,19 @@ const rules = {
     if (!node.body) {
       if (!hasModifier(ts, node, ts.SyntaxKind.DeclareKeyword)) return "has no body";
       // lsc writes a declare function as an opaque with its contract when a line of its text is an `//@ extern` directive in
-      // lsc's own grammar and no `//@ skip` leads it. Only a comment leading it counts here, and every name its lines give
-      // is the function's own.
-      const comments = (ts.getLeadingCommentRanges(source.text, node.pos) ?? []).map(range => source.text.slice(range.pos, range.end));
-      const named = comments.flatMap(comment => [...comment.matchAll(/^[ \t]*\/\/@ extern[ \t]+(\S+)/gm)].map(match => match[1]));
-      return named.length && named.every(name => name === node.name.text) && !leadingDirective(ts, source, node, "skip") ? { walk: [] } : "is a declare function with no //@ extern contract";
+      // lsc's own grammar and no `//@ skip` leads it. Only one with a comment leading it counts here, and every name its
+      // lines give is one: the function's own, or a function's the file imports.
+      const [name, ...others] = externNames(node.getFullText(source));
+      if (name === undefined || !leadingDirective(ts, source, node, "extern") || leadingDirective(ts, source, node, "skip")) return "is a declare function with no //@ extern contract";
+      if (others.some(other => other !== name)) return "has `//@ extern` lines that give more than one name: lsc writes an opaque of the first alone";
+      return name === node.name.text ? { walk: [] } : importContract(context, node, name) ?? { walk: [] };
     }
     // lsc writes a function as an opaque, translating none of its body, when a line of its own text, above it or in its
     // body, is an `//@ extern` directive in lsc's own grammar and no `//@ skip` leads it; the opaque takes the name the
     // first such line gives, or the function's own. The trust gate asks a TRUSTED comment of it.
     const text = node.getFullText(source);
     if (/^[ \t]*\/\/@ extern\b/m.test(text) && !leadingDirective(ts, source, node, "skip")) {
-      const named = [...text.matchAll(/^[ \t]*\/\/@ extern[ \t]+(\S+)/gm)].map(match => match[1]);
-      const other = named.find(name => name !== node.name.text);
+      const other = externNames(text).find(name => name !== node.name.text);
       if (other !== undefined) return `has an \`//@ extern ${other}\` line, which names another function: lsc writes an opaque \`${other}\` of this function's signature and leaves \`${node.name.text}\` undefined`;
       return { walk: [] };
     }
@@ -1513,6 +1513,28 @@ const positiveLiteral = (ts, node) => {
 /** Whether a comment leading `node` is the directive `//@ <keyword>`, as lsc reads a declaration's leading directives. */
 const leadingDirective = (ts, source, node, keyword) => (ts.getLeadingCommentRanges(source.text, node.pos) ?? [])
   .some(range => new RegExp(`^[ \\t]*//@ ${keyword}\\b`, "m").test(source.text.slice(range.pos, range.end)));
+
+/** The names the `//@ extern` lines of `text`, a declaration's whole text, give, in order, as lsc's extract.ts reads them (externName). */
+const externNames = text => [...text.matchAll(/^[ \t]*\/\/@ extern[ \t]+(\S+)/gm)].map(match => match[1]);
+
+/**
+ * Why `node`, a declare function whose `//@ extern` line gives another name, isn't the contract of a function the file
+ * imports by that name, or nothing when it is. lsc sends the import's calls to the opaque by name. It keeps the first
+ * contract a name gets and drops the others without a word, so a name gets one; and nothing is at run time what `node`
+ * declares, so no code uses it.
+ */
+function importContract({ ts, source }, node, name) {
+  const imported = source.statements.some(statement => {
+    const clause = ts.isImportDeclaration(statement) ? statement.importClause : undefined;
+    if (!clause || clause.isTypeOnly) return false;
+    const named = clause.namedBindings && ts.isNamedImports(clause.namedBindings) ? clause.namedBindings.elements : [];
+    return clause.name?.text === name || named.some(element => !element.isTypeOnly && element.name.text === name);
+  });
+  if (!imported) return `has an \`//@ extern ${name}\` line, which names neither this function nor one the file imports by that name`;
+  if (source.statements.some(statement => statement !== node && ts.isFunctionDeclaration(statement) && externNames(statement.getFullText(source)).includes(name))) return `gives \`${name}\` a contract another declaration gives it too: lsc keeps the first and drops the other`;
+  const uses = at => (ts.isIdentifier(at) && at !== node.name && at.text === node.name.text) || ts.forEachChild(at, uses);
+  return uses(source) ? `only carries the contract of \`${name}\`, and the file uses \`${node.name.text}\`, which is nothing at run time` : undefined;
+}
 
 /** Whether the function `node` is declared async. */
 const isAsync = (ts, node) => (node.modifiers ?? []).some(modifier => modifier.kind === ts.SyntaxKind.AsyncKeyword);
