@@ -121,10 +121,11 @@ export function filesToBind(root: string, given: FilesRead, gitFolders: readonly
     }
     return undefined;
   };
+  /** Whether `path`, from the top, is in PDD Kit's own installs in the project, which it checks against its pins. */
+  const isVendored = (path: string) => path.startsWith(".pdd-kit/vendor/");
   /** Binds what is at `path`, from the top, or what pins it. */
   const bind = (path: string) => {
-    // PDD Kit's own installs in the project, which it checks against its pins.
-    if (path.startsWith(".pdd-kit/vendor/")) return;
+    if (isVendored(path)) return;
     files.add(dependencyOf(path)?.lock ?? path);
   };
   /** Each dependency folder beside or above a file of the project that is a link out of it, where it leads, with its lockfile. */
@@ -150,7 +151,7 @@ export function filesToBind(root: string, given: FilesRead, gitFolders: readonly
     }
     const real = placeFor(path);
     const place = below(top, real);
-    if (place !== undefined && !isGits(real) && !within(installed, real) && dependencyOf(place) === undefined) absent.add(place);
+    if (place !== undefined && !isVendored(place) && !isGits(real) && !within(installed, real) && dependencyOf(place) === undefined) absent.add(place);
   }
   for (const path of read) if (placeOf(path) !== undefined) findLinked(placeOf(path)!);
   for (const path of read) {

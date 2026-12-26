@@ -66,7 +66,7 @@ test("git's own folders are never source, a worktree's shared one too, and a pro
 
 test("a place a tool looks at is bound when it holds a file and absent when it holds none, but in a dependency folder, a folder, or outside the project", async t => {
   const root = await folderOf(t, ["p/tsconfig.json", "p/src/tsconfig.json/keep", "p/package-lock.json"]);
-  const sought = ["p/tsconfig.json", "p/src/tsconfig.json", "p/src/deep/tsconfig.json", "p/node_modules/a.ts", "p/.git/x", "tsconfig.json"].map(file => join(root, file));
+  const sought = ["p/tsconfig.json", "p/src/tsconfig.json", "p/src/deep/tsconfig.json", "p/node_modules/a.ts", "p/.pdd-kit/vendor/LemmaScript/lakefile.lean", "p/.git/x", "tsconfig.json"].map(file => join(root, file));
   assert.deepEqual(filesToBind(join(root, "p"), { read: [], sought }), { files: ["tsconfig.json"], absent: ["src/deep/tsconfig.json"], outside: [] });
 });
 
