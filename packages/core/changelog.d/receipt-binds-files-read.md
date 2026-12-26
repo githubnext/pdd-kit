@@ -8,3 +8,5 @@
   ([#800](https://github.com/githubnext/pdd-kit/issues/800))
 - When a passing check can't be recorded because TLC's `--config` is outside the project, or because `--crate` is a link or outside the project, PDD Kit says so and names the fix. Before, it printed nothing.
   ([#800](https://github.com/githubnext/pdd-kit/issues/800))
+- `pdd-kit tool tla tlc --config` works with a configuration outside the spec's folder. Before, TLC said `File not found`.
+  ([#800](https://github.com/githubnext/pdd-kit/issues/800))

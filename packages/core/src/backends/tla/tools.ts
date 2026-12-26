@@ -1,5 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 import { processFailure, runProcess, shellQuote, tail } from "../../workflows/lib/processes.ts";
 import { UsageError, type ToolHelp } from "../tool-help.ts";
@@ -58,7 +58,10 @@ const tlc: BackendGate = {
     const path = resolve(spec);
     const configPath = resolve(config.given ? config.value : configFileOf(path));
     const configText = await readFile(configPath, "utf8").catch(() => undefined);
-    const run = await runTlc(path, { cwd: dirname(path), signal, jar, env, ...config.given ? { config: configPath } : {}, args: options });
+    // TLC given its spec by a full path looks for a configuration only under the spec's folder, even one with a full path
+    // of its own, so a spec whose configuration is elsewhere is named from its folder, where TLC runs.
+    const named = dirname(configPath) === dirname(path) ? path : basename(path);
+    const run = await runTlc(named, { cwd: dirname(path), signal, jar, env, ...config.given ? { config: configPath } : {}, args: options });
     const outcome = parseTlcOutput(run.output, { exitCode: run.exitCode, timedOut: run.timedOut, options, ...configText === undefined ? {} : { config: configText } });
     const text = [describeTlcOutcome(outcome), "", `$ ${run.command}`, `exit ${run.exitCode ?? "by signal"}`, printedTail(tail(run.output, 20_000))].join("\n");
     // Its verdict, as the backend's check and prove commands take TLC's: only a pass is 0, and a spec or configuration
