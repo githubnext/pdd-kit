@@ -4,11 +4,13 @@
  * as Lake lists them. It runs once the gate has passed, so Lake has every module built and only prints.
  */
 import { existsSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 
+import { leavesFolder } from "../../leaves-folder.ts";
 import { runCommand } from "../../program-launch.ts";
 import { leanPlacesProgram, readLakeModules, readLeanPlaces } from "../../readers/lake-modules.ts";
 import { printedPath, printedTail } from "../../workflows/lib/printed-path.ts";
+import { realPathAsStored } from "../../workflows/lib/repository-paths.ts";
 import { containedFolder, type ContainedWrites } from "../contained-writes.ts";
 import { pinnedLeanEnvironment } from "../lean-kit/elan.ts";
 import { nearestPlaces } from "../sought.ts";
@@ -27,6 +29,7 @@ type Compiler = Omit<NonNullable<ReturnType<typeof lscTypeScript>>, "createProgr
   createProgram(options: { rootNames: string[]; options: Record<string, unknown> }): { getSourceFiles(): readonly SourceFile[] };
   isExternalModule(file: SourceFile): boolean;
   preProcessFile(text: string, readImports: boolean, detectJavaScript: boolean): Record<"referencedFiles" | "importedFiles" | "typeReferenceDirectives", { fileName: string }[]>;
+  getAutomaticTypeDirectiveNames(options: Record<string, unknown>, host: object): string[];
   resolveTypeReferenceDirective(name: string, from: string, options: Record<string, unknown>, host: object): Lookups & { resolvedTypeReferenceDirective?: Found };
 };
 
@@ -43,6 +46,7 @@ function typeScriptRead(files: readonly string[], root: string): FilesRead {
   const lsc = lscTypeScript();
   if (lsc === undefined) throw new Error("TypeScript's compiler, which the pinned lsc carries, can't be loaded, so the files the unit imports can't be told");
   const ts = lsc as unknown as Compiler;
+  const top = realPathAsStored(root);
   const read = new Set<string>();
   const sought = new Set<string>();
   const settings = { ...ts.sys, readFile: (path: string) => { read.add(resolve(path)); return ts.sys.readFile(path); } };
@@ -59,11 +63,17 @@ function typeScriptRead(files: readonly string[], root: string): FilesRead {
     return project;
   };
   const isPackaged = (path: string) => /[\\/]node_modules[\\/]/.test(path);
-  /** The file a lookup found, if any, with the link it went through read too, and each place it tried first sought. */
+  /**
+   * The file to follow that a lookup found, if any, with each place it tried first sought. One found through a link is
+   * read by the link, which says what package it is of; it is followed only when it is the project's, as a workspace's
+   * package is.
+   */
   const found = (lookup: Lookups, at: Found | undefined): string[] => {
     for (const path of [...lookup.failedLookupLocations ?? [], ...lookup.affectingLocations ?? []]) if (!isPackaged(path)) sought.add(resolve(path));
-    if (at?.originalPath !== undefined) read.add(resolve(at.originalPath));
-    return at?.resolvedFileName === undefined ? [] : [resolve(at.resolvedFileName)];
+    if (at?.resolvedFileName === undefined) return [];
+    if (at.originalPath === undefined) return [resolve(at.resolvedFileName)];
+    read.add(resolve(at.originalPath));
+    return isPackaged(at.originalPath) && leavesFolder(relative(top, at.resolvedFileName)) ? [] : [resolve(at.resolvedFileName)];
   };
   const follow = (first: string, { options, followed }: Project) => {
     const queue = [first];
@@ -94,11 +104,17 @@ function typeScriptRead(files: readonly string[], root: string): FilesRead {
     follow(file, project);
     for (const name of ["tsconfig.json", "lemmascript.json"]) for (const place of nearestPlaces([name], dirname(file), root)) sought.add(place);
   }
-  for (const project of projects.values()) {
+  for (const [config, project] of projects) {
+    // The type packages every file of the program sees, by the link each is reached through.
+    for (const name of ts.getAutomaticTypeDirectiveNames(project.options, ts.sys)) {
+      const lookup = ts.resolveTypeReferenceDirective(name, join(dirname(config === "" ? files[0]! : config), "types.ts"), project.options, ts.sys);
+      for (const file of found(lookup, lookup.resolvedTypeReferenceDirective)) follow(file, project);
+    }
     for (const source of ts.createProgram({ rootNames: [...project.rootNames], options: project.options }).getSourceFiles()) {
       const augments = ({ kind, name }: SourceFile["statements"][number]) => kind === ts.SyntaxKind.ModuleDeclaration && (name?.kind === ts.SyntaxKind.StringLiteral || name?.text === "global");
       const everywhere = (!ts.isExternalModule(source) && !source.fileName.endsWith(".json")) || source.statements.some(augments);
-      if (everywhere) follow(resolve(source.fileName), project);
+      // A package kept elsewhere that no file of the project names is another package's, and pinned with it.
+      if (everywhere && !(isPackaged(source.fileName) && leavesFolder(relative(top, source.fileName)))) follow(resolve(source.fileName), project);
     }
   }
   return { read: [...read], sought: [...sought] };

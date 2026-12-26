@@ -18,6 +18,7 @@ import { readLakeModules, readLeanPlaces } from "../src/readers/lake-modules.ts"
 import { readMsbuildImports } from "../src/readers/msbuild-imports.ts";
 import { readRustDepInfo } from "../src/readers/rust-dep-info.ts";
 import { fakeTools, lemmascriptProject } from "./support/lemmascript-project.ts";
+import { readTomlStrings } from "../src/readers/toml-strings.ts";
 import { needsLinks } from "./support/links.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
@@ -60,7 +61,10 @@ test("git's own folders are never source, a worktree's shared one too, and a pro
   const read = ["p/src/lib.rs", "p/.git/HEAD", "bare/HEAD", "bare/worktrees/p/HEAD"].map(file => join(root, file));
   assert.deepEqual(bound(project, read, [join(root, "bare"), join(root, "bare", "worktrees", "p")]), { files: ["src/lib.rs"], outside: [] });
   assert.deepEqual(bound(project, [join(root, "bared.rs")], [join(root, "bare")]).outside, [join(root, "bared.rs")]);
+  // In a worktree .git is a file, so what a path takes for a file in it isn't there, and can't even be looked at.
+  await writeFile(join(root, "main", ".git", "trees", "w", ".git"), "gitdir: elsewhere\n");
   const inside = join(root, "main", ".git", "trees", "w");
+  assert.deepEqual(filesToBind(inside, { read: [join(inside, ".git", "HEAD")], sought: [join(inside, ".git", "HEAD"), join(inside, "src", "lib.rs")] }), { files: ["src/lib.rs"], absent: [], outside: [] });
   assert.deepEqual(bound(inside, [join(inside, "src", "lib.rs"), join(root, "main", ".git", "worktrees", "w", "HEAD")], [join(root, "main", ".git")]), { files: ["src/lib.rs"], outside: [] });
 });
 
@@ -70,17 +74,30 @@ test("a place a tool looks at is bound when it holds a file and absent when it h
   assert.deepEqual(filesToBind(join(root, "p"), { read: [], sought }), { files: ["tsconfig.json"], absent: ["src/deep/tsconfig.json"], outside: [] });
 });
 
-test("a dependency folder linked from outside the project is pinned by the project's lockfile, and a package linked from a person's own folder isn't", { skip: needsLinks }, async t => {
-  const root = await folderOf(t, ["deps/foo/index.d.ts", "mine/bar/index.d.ts", "store/links/baz/node_modules/baz/index.d.ts", "p/src/a.ts", "p/package-lock.json", "q/src/a.ts", "q/node_modules/keep", "q/package-lock.json", "r/src/a.ts"]);
+test("a place below a file holds nothing, and one the system won't look at is named, never a throw", { skip: needsLinks }, async t => {
+  const root = await folderOf(t, ["src/lib.rs"]);
+  await symlink(join(root, "loop"), join(root, "loop"));
+  const at = (...files: string[]) => files.map(file => join(root, file));
+  assert.deepEqual(filesToBind(root, { read: at("src/lib.rs"), sought: at("src/lib.rs/x.toml", "loop/x.toml") }), { files: ["loop/x.toml", "src/lib.rs"], absent: ["src/lib.rs/x.toml"], outside: [] });
+});
+
+test("a package linked from outside the project is pinned by its lockfile when its whole dependency folder is linked or a package manager's store keeps it, and a person's own folder isn't", { skip: needsLinks }, async t => {
+  const store = "store/links/baz/1.0.0/hash/node_modules";
+  const root = await folderOf(t, ["deps/foo/package.json", "deps/foo/index.d.ts", "deps/@s/foo/package.json", "deps/@s/foo/index.d.ts", "deps/loose.d.ts", "deps/plain/index.d.ts", "mine/bar/package.json", "mine/bar/index.d.ts", `${store}/baz/package.json`, `${store}/baz/index.d.ts`,
+    "p/src/a.ts", "p/package-lock.json", "q/src/a.ts", "q/node_modules/keep", "q/package-lock.json", "r/src/a.ts", "up/src/a.ts", "up/package-lock.json"]);
   const at = (...files: string[]) => files.map(file => join(root, file));
   await symlink(join(root, "deps"), join(root, "p", "node_modules"), "dir");
   await symlink(join(root, "deps"), join(root, "r", "node_modules"), "dir");
+  await symlink(root, join(root, "up", "node_modules"), "dir");
   await symlink(join(root, "mine", "bar"), join(root, "q", "node_modules", "bar"), "dir");
-  await symlink(join(root, "store", "links", "baz", "node_modules", "baz"), join(root, "q", "node_modules", "baz"), "dir");
+  await symlink(join(root, store, "baz"), join(root, "q", "node_modules", "baz"), "dir");
+  const pinned = { files: ["package-lock.json", "src/a.ts"], outside: [] };
   // Named through the link, and as TypeScript names it, by where the link leads.
-  assert.deepEqual(bound(join(root, "p"), at("p/src/a.ts", "p/node_modules/foo/index.d.ts", "deps/foo/index.d.ts")), { files: ["package-lock.json", "src/a.ts"], outside: [] });
+  assert.deepEqual(bound(join(root, "p"), at("p/src/a.ts", "p/node_modules/foo/index.d.ts", "deps/foo/index.d.ts", "deps/@s/foo/index.d.ts")), pinned);
+  assert.deepEqual(bound(join(root, "p"), at("p/src/a.ts", "deps/loose.d.ts", "deps/plain/index.d.ts")).outside, at("deps/loose.d.ts", "deps/plain/index.d.ts"), "what is in no package");
+  assert.deepEqual(bound(join(root, "up"), at("up/src/a.ts", "deps/foo/index.d.ts", "mine/bar/index.d.ts")).outside, at("deps/foo/index.d.ts", "mine/bar/index.d.ts"), "a folder around the project holds no packages");
   assert.deepEqual(bound(join(root, "r"), at("r/src/a.ts", "r/node_modules/foo/index.d.ts")), { files: ["node_modules", "src/a.ts"], outside: at("deps/foo/index.d.ts") }, "no lockfile");
-  assert.deepEqual(bound(join(root, "q"), at("q/src/a.ts", "q/node_modules/baz/index.d.ts")), { files: ["package-lock.json", "src/a.ts"], outside: [] }, "a package manager's store");
+  assert.deepEqual(bound(join(root, "q"), at("q/src/a.ts", "q/node_modules/baz/index.d.ts")), pinned, "a package manager's store");
   assert.deepEqual(bound(join(root, "q"), at("q/src/a.ts", "q/node_modules/bar/index.d.ts")).outside, at("mine/bar/index.d.ts"));
 });
 
@@ -115,6 +132,10 @@ test("rustc's and Cargo's dependency files are read whole, a blank in a name esc
   assert.throws(() => readRustDepInfo("/t/k.d: src/lib.rs src/a.rs\n\nsrc/lib.rs:\n"), /can't be read whole: its rules don't agree on "src\/a\.rs"/);
   assert.throws(() => readRustDepInfo(""), /it holds no rule that names a file/);
   assert.throws(() => readRustDepInfo("/t/k.d: src/lib.rs\nnonsense\n"), /"nonsense" isn't a rule/);
+});
+
+test("TOML's strings are read as TOML reads them: a basic one with its escapes undone, a literal one as written, each on one line or several", () => {
+  assert.deepEqual(readTomlStrings(`a = "l\\u002etoml"\nb = 'c:\\u002e'\nc = ["\\U0001F600", "x\\"y", "\\x41\\t"] # it's "said"\nd = """\nin\\\n   e"""\ne = \'\'\'\nas\\n\'\'\'\nf = "\\q"`), ["l.toml", "c:\\u002e", "\u{1F600}", `x"y`, "A\t", "said", "ine", "as\\n", "\\q"]);
 });
 
 test("Lake's modules, MSBuild's imports and git's tagged files are read by name, and what isn't one is never passed over", () => {
@@ -164,7 +185,7 @@ test("a Verus account's files are those rustc names in each of its builds, a cop
   await run(["cargo", "clean", "--target-dir", target], { cwd: crate });
   await run(["cargo", "rustc", "--target-dir", target], { cwd: join(copy, "k") });
   await run(["cargo", "verus", "new", "--target-dir", target], { cwd: join(root, "scratch") });
-  const expected = [".cargo/config.toml", "Cargo.lock", "Cargo.toml", "h/Cargo.toml", "h/src/lib.rs", "k/Cargo.toml", "k/proto/a.txt", "k/src/deep/mod.rs", "k/src/lib.rs", "real/glue.rs", "shared/out.rs"];
+  const expected = [".cargo/config.toml", "Cargo.lock", "Cargo.toml", "h/Cargo.toml", "h/src/lib.rs", "k/Cargo.toml", "k/src/deep/mod.rs", "k/src/lib.rs", "real/glue.rs", "shared/out.rs"];
   assert.deepEqual(bound(project, await verusReads(builds, crate, metadata, project)), { files: expected, outside: [] });
   // A crate of the graph whose file is newer than what rustc left of it was compiled again, so that file is an older build's.
   const later = new Date(Date.now() + 60_000);
@@ -193,8 +214,8 @@ test("a Verus account whose builds left no dependency file, or one that can't be
 
 test("a Verus crate's settings are bound wherever Cargo and rustup find them: the workspace a path dependency inherits from, a file .cargo/config.toml includes, and each place that holds none yet", { skip: needsNativeAddon }, async t => {
   const root = await folderOf(t, {
-    "p/.git/HEAD": "", "p/k/Cargo.toml": "", "p/k/src/lib.rs": "", "p/libs/Cargo.toml": "[workspace]\n", "p/libs/h/Cargo.toml": "version.workspace = true\n", "p/other/Cargo.toml": "[workspace]\n", "p/j/Cargo.toml": "[package]\nworkspace = \"../other\"\n",
-    "p/.cargo/config.toml": "include = [\"shared.toml\", { path = '../ci/flags.toml', optional = true }]\n", "p/.cargo/shared.toml": "", "p/ci/flags.toml": "include = \"none.toml\"\n",
+    "p/.git/HEAD": "", "p/k/Cargo.toml": "", "p/k/src/lib.rs": "", "p/libs/Cargo.toml": "[workspace]\n", "p/libs/h/Cargo.toml": "version.workspace = true\n", "p/other/Cargo.toml": "[workspace]\n", "p/j/Cargo.toml": "[package]\nworkspace = \"..\\u002Fother\"\n",
+    "p/.cargo/config.toml": "include = [\"shared.toml\", { path = '../ci/flags.toml', optional = true }, \"l\\u002etoml\"] # the person's own\n", "p/.cargo/shared.toml": "", "p/.cargo/l.toml": "", "p/ci/flags.toml": "include = \"none.toml\"\n",
   });
   const project = join(root, "p");
   const target = join(root, "target");
@@ -206,27 +227,27 @@ test("a Verus crate's settings are bound wherever Cargo and rustup find them: th
   const { run, builds } = watchBuilds(builder(() => ({ "debug/deps/k-1.d": ["src/lib.rs"] })));
   await run(["cargo", "verus", "verify", "--target-dir", target], { cwd: join(project, "k") });
   const { files, absent, outside } = filesToBind(project, await verusReads(builds, join(project, "k"), metadata, project));
-  assert.deepEqual({ files, outside }, { files: [".cargo/config.toml", ".cargo/shared.toml", "ci/flags.toml", "j/Cargo.toml", "k/Cargo.toml", "k/src/lib.rs", "libs/Cargo.toml", "libs/h/Cargo.toml", "other/Cargo.toml"], outside: [] });
+  assert.deepEqual({ files, outside }, { files: [".cargo/config.toml", ".cargo/l.toml", ".cargo/shared.toml", "ci/flags.toml", "j/Cargo.toml", "k/Cargo.toml", "k/src/lib.rs", "libs/Cargo.toml", "libs/h/Cargo.toml", "other/Cargo.toml"], outside: [] });
   for (const place of ["k/.cargo/config.toml", "rust-toolchain.toml", "k/rust-toolchain", "Cargo.toml", "ci/none.toml", "libs/h/build.rs"]) assert.ok(absent.includes(place), `${place}: ${absent.join(" ")}`);
 });
 
-test("a folder a build script watches stands for its files, whatever its path is written as, without git's, a build's, PDD Kit's or what a system leaves there; a file it watches needn't exist", { skip: needsNativeAddon || needsLinks }, async t => {
-  const root = await folderOf(t, ["p/.git/HEAD", "p/k/Cargo.toml", "p/k/src/lib.rs", "p/k/target/CACHEDIR.TAG", "p/k/target/debug/x", "p/k/.DS_Store", "p/k/Thumbs.db", "p/k/desktop.ini", "p/k/data.txt", "p/shared/deep.txt", "p/plans/fees.md", "p/.pdd-kit/state/progress.json"]);
+test("a build script's watched folder names no file in it, a file it watches is bound, and one that isn't there yet is absent, in a linked worktree too", { skip: needsNativeAddon }, async t => {
+  // A linked worktree, whose .git is a file.
+  const root = await folderOf(t, ["p/.git", "p/k/Cargo.toml", "p/k/src/lib.rs", "p/k/.env", "p/k/data.txt", "p/.idea/workspace.xml", "far/data.txt"]);
   const crate = join(root, "p", "k");
   const target = join(root, "target");
-  await symlink(join("..", "shared"), join(crate, "linked"), "dir");
   const metadata: CargoMetadata = { packages: [{ id: "k", name: "k", source: null, manifest_path: join(crate, "Cargo.toml") }], workspace_members: ["k"], workspace_root: crate };
   const reads = async (...watched: string[]) => {
     const { run, builds } = watchBuilds(builder(() => ({ "debug/deps/k-1.d": ["src/lib.rs"], "debug/libk.d": watched })));
     await run(["cargo", "verus", "verify", "--target-dir", target], { cwd: crate });
     return filesToBind(join(root, "p"), await verusReads(builds, crate, metadata, join(root, "p")));
   };
-  const crateFiles = ["k/Cargo.toml", "k/data.txt", "k/linked", "k/src/lib.rs", "shared/deep.txt"];
-  assert.deepEqual((await reads(`${crate}${sep}.`)).files, crateFiles);
-  assert.deepEqual((await reads(`${crate}${sep}..`)).files, crateFiles, "the whole project");
-  const stamped = await reads(`${crate}${sep}..${sep}.git${sep}HEAD`, join(crate, "version.txt"));
-  assert.deepEqual([stamped.files, stamped.outside], [["k/Cargo.toml", "k/src/lib.rs"], []]);
-  assert.ok(stamped.absent.includes("k/version.txt"));
+  const own = ["k/Cargo.toml", "k/src/lib.rs"];
+  for (const folder of [".", ".."]) assert.deepEqual([(await reads(`${crate}${sep}${folder}`)).files, (await reads(`${crate}${sep}${folder}`)).outside], [own, []], folder);
+  const named = await reads(`${crate}${sep}..${sep}.git${sep}HEAD`, join(crate, "data.txt"), join(crate, "version.txt"));
+  assert.deepEqual([named.files, named.outside], [["k/Cargo.toml", "k/data.txt", "k/src/lib.rs"], []]);
+  assert.ok(named.absent.includes("k/version.txt") && !named.absent.some(place => place.startsWith(".git")), named.absent.join(" "));
+  assert.deepEqual((await reads(join(root, "far"))).outside, [join(root, "far")], "a folder outside the project");
 });
 
 test("a LemmaScript unit's files are what its TypeScript imports, what declares names for all of it, the Lean its proof imports and the settings that say which those are", { skip: process.platform === "win32" ? "the fake lake is a shell script" : needsNativeAddon }, async t => {
@@ -264,9 +285,19 @@ test("a LemmaScript unit's imports are followed in each tsconfig.json's program 
   const { files, absent } = await reads();
   for (const file of ["a/one/z.ts", "b/two/z.ts", "b/num.d.ts", "packages/work/index.ts", "node_modules/work"]) assert.ok(files.includes(file), `${file}: ${files.join(" ")}`);
   for (const place of ["b/num.ts", "b/num.tsx"]) assert.ok(absent.includes(place), `${place}: ${absent.join(" ")}`);
+  // A package kept in a package manager's store, and the types every file sees, are each pinned through their link.
+  const store = await folderOf(t, { "links/kept/hash/node_modules/kept/package.json": `{ "name": "kept", "version": "1.0.0", "types": "index.d.ts" }`, "links/kept/hash/node_modules/kept/index.d.ts": "export {};\n",
+    "links/seen/hash/node_modules/@types/seen/package.json": `{ "name": "@types/seen", "version": "1.0.0", "types": "index.d.ts" }`, "links/seen/hash/node_modules/@types/seen/index.d.ts": "declare const seen: number;\n" });
+  await mkdir(join(root, "node_modules", "@types"));
+  await symlink(join(store, "links", "kept", "hash", "node_modules", "kept"), join(root, "node_modules", "kept"), "dir");
+  await symlink(join(store, "links", "seen", "hash", "node_modules", "@types", "seen"), join(root, "node_modules", "@types", "seen"), "dir");
+  await writeFile(join(root, "b", "y.ts"), `export * from "../shared/s.ts";\nimport "./num";\nimport "work";\nimport "kept";\n`);
+  await writeFile(join(root, "b", "tsconfig.json"), config("two").replace(`"types": []`, `"types": ["seen"]`));
+  assert.ok((await reads()).files.includes("node_modules/kept") && (await reads()).files.includes("node_modules/@types/seen"), "with no lockfile, by the links");
   await writeFile(join(root, "package-lock.json"), "{}\n");
+  assert.deepEqual((await reads()).outside, []);
   const pinned = (await reads()).files;
-  assert.ok(pinned.includes("package-lock.json") && pinned.includes("packages/work/index.ts") && !pinned.includes("node_modules/work"), pinned.join(" "));
+  assert.ok(pinned.includes("package-lock.json") && pinned.includes("packages/work/index.ts") && !pinned.some(file => file.startsWith("node_modules/")), pinned.join(" "));
 });
 
 test("a TLC run's files are the modules it parsed but its jar's own, and each module's place beside the spec, where a link or a later file decides what TLC reads; output cut short tells none", { skip: needsLinks }, async t => {

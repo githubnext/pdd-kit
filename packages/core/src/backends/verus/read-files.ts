@@ -8,9 +8,10 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 
 import { leavesFolder } from "../../leaves-folder.ts";
 import { readRustDepInfo } from "../../readers/rust-dep-info.ts";
+import { readTomlStrings } from "../../readers/toml-strings.ts";
 import { printedPath } from "../../workflows/lib/printed-path.ts";
-import { pathFrom, realPathAsStored } from "../../workflows/lib/repository-paths.ts";
-import { isPlanDocument } from "../../progress/receipts.ts";
+import { realPathAsStored } from "../../workflows/lib/repository-paths.ts";
+import { statAt } from "../../progress/project-files.ts";
 import { containedFolder, type ContainedWrites } from "../contained-writes.ts";
 import { foldersUp, nearestPlaces } from "../sought.ts";
 import type { FilesRead } from "../types.ts";
@@ -115,36 +116,6 @@ function pathPackages(crate: string, metadata: CargoMetadata) {
   return metadata.packages.filter(entry => entry.source == null && reached.has(entry.id));
 }
 
-/** Files a system puts in a folder when a person looks at it, which are no part of what a build script watches there. */
-const isClutter = (name: string) => [".DS_Store", "Thumbs.db", "ehthumbs.db", "desktop.ini"].includes(name) || name.startsWith("._");
-
-/**
- * Every file of the project at `root` in `folder`, which a build script watches: each link too, and what a link to
- * another folder of the project leads to. Git's own folder, dependency folders, a build's output, PDD Kit's state and
- * plans, which no receipt binds, and what the system leaves in a folder aren't what it watches.
- */
-async function watchedFiles(folder: string, root: string): Promise<string[]> {
-  const found: string[] = [];
-  const seen = new Set<string>();
-  const visit = async (held: ContainedWrites, dir: string): Promise<void> => {
-    if (seen.has(dir)) return;
-    seen.add(dir);
-    const entries = await held.list(dir) ?? [];
-    if (entries.some(entry => entry.name === "CACHEDIR.TAG")) return;
-    for (const { name, kind } of entries) {
-      const path = join(dir, name);
-      if ([".git", ".lake", ".pdd-kit", "node_modules"].includes(name) || isClutter(name) || isPlanDocument(pathFrom(root, path))) continue;
-      if (kind === "folder") await visit(held, path);
-      else found.push(path);
-      if (kind !== "link" || !statSync(path, { throwIfNoEntry: false })?.isDirectory()) continue;
-      const real = realPathAsStored(path);
-      if (inside(real, root)) await visit(held, real);
-    }
-  };
-  await holding(folder, held => visit(held, folder));
-  return found;
-}
-
 /**
  * Where Cargo and rustup look for what decides how the crate at `crate` builds, in the project at `root`: their settings,
  * with each file one includes; each manifest above a package that is a folder, one of which may be the workspace it
@@ -157,8 +128,8 @@ async function settingsSought(crate: string, manifests: readonly string[], root:
     const configs = foldersUp(crate, root).flatMap(dir => ["config.toml", "config"].map(name => join(dir, ".cargo", name)));
     // An included file is named by a string that ends in .toml, from the folder of the file that names it.
     for (const config of configs) {
-      for (const [, name] of (await text(config)).matchAll(/["']([^"'\n]+\.toml)["']/g)) {
-        const included = resolve(dirname(config), name!);
+      for (const name of readTomlStrings(await text(config)).filter(name => name.endsWith(".toml"))) {
+        const included = resolve(dirname(config), name);
         if (!configs.includes(included)) configs.push(included);
       }
     }
@@ -166,7 +137,7 @@ async function settingsSought(crate: string, manifests: readonly string[], root:
     for (const manifest of manifests) {
       const folder = dirname(manifest);
       workspaces.push(join(folder, "build.rs"), ...foldersUp(folder, root).map(dir => join(dir, "Cargo.toml")));
-      const named = /^\s*workspace\s*=\s*["']([^"'\n]+)["']/m.exec(await text(manifest))?.[1];
+      const [named] = readTomlStrings(/^\s*(?:package\s*\.\s*)?["']?workspace["']?\s*=\s*(["'].*)$/m.exec(await text(manifest))?.[1] ?? "");
       if (named !== undefined) workspaces.push(resolve(folder, named, "Cargo.toml"));
     }
     return [...configs, ...nearestPlaces(["rust-toolchain.toml", "rust-toolchain"], crate, root), ...workspaces];
@@ -204,7 +175,7 @@ export async function verusReads(builds: readonly Build[], opened: string, metad
     for (const { files, written, rustc, fresh } of left) {
       const paths = files.map(placed);
       const used = () => copy === undefined && rustc && paths.some(path => roots.has(path))
-        && paths.every(path => (statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? Infinity) <= written);
+        && paths.map(statAt).every(found => typeof found === "object" && found.mtimeMs <= written);
       if (fresh || used()) for (const path of paths) if (!inside(path, target)) (rustc ? compiled : watched).add(path);
     }
   }
@@ -212,12 +183,14 @@ export async function verusReads(builds: readonly Build[], opened: string, metad
   const read = [...compiled];
   const manifests = packages.flatMap(entry => entry.manifest_path ?? []);
   const sought = [join(workspace, "Cargo.toml"), join(workspace, "Cargo.lock"), ...manifests, ...await settingsSought(crate, manifests, top)];
-  // What only Cargo names, a build script may watch: a folder stands for every file in it, and a file needn't be there.
+  // What only Cargo names, a build script may watch, and a file of it needn't be there. A folder stands for what git reads
+  // in it, whose every change the fingerprint shows: an ignored file there may be a secret, or a tool's own, that no
+  // script reads.
   for (const path of watched) {
     if (compiled.has(path)) continue;
-    const folder = statSync(path, { throwIfNoEntry: false })?.isDirectory() === true ? realPathAsStored(path) : undefined;
-    if (folder === undefined) sought.push(path);
-    else read.push(...inside(folder, top) ? [path, ...await watchedFiles(folder, top)] : [folder]);
+    const found = statAt(path);
+    if (typeof found === "object" && found.isDirectory()) read.push(path);
+    else sought.push(path);
   }
   return { read, sought };
 }

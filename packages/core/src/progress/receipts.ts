@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { constants, existsSync, lstatSync, statSync } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import { dirname, join, posix } from "node:path";
 
@@ -16,7 +16,7 @@ import { readIndexEntries } from "../readers/git-index.ts";
 import { readGitRoot } from "../readers/git-root.ts";
 import { completeGitList, readNulList } from "../readers/git-list.ts";
 import { keepsProgress, readProjectFile, stateFolder, writeState } from "./progress-record.ts";
-import { openBelow } from "./project-files.ts";
+import { openBelow, statAt } from "./project-files.ts";
 import { currentProof, recordedWorktree } from "./step-rules.ts";
 
 /**
@@ -148,7 +148,7 @@ async function eachAtMost<T, R>(items: readonly T[], limit: number, work: (item:
 
 const outsideState = [".", ":(exclude).pdd-kit"];
 /** Whether `path`, from the project's top, is a plan, which no fingerprint reads, so that updating one makes no proof stale. */
-export const isPlanDocument = (path: string) => path.startsWith("plans/") && path.endsWith(".md");
+const isPlanDocument = (path: string) => path.startsWith("plans/") && path.endsWith(".md");
 
 /**
  * One SHA-256 over every file of the project git doesn't ignore, by mode and content, leaving out .pdd-kit and Markdown
@@ -167,7 +167,7 @@ export async function worktreeState(root: string, signal?: AbortSignal): Promise
     const changed = readNulList(await gitOutput(root, ["ls-files", "-z", "--modified", "--others", "--exclude-standard", "--", ...outsideState], signal));
     if (index.unread.length > 0 || changed.unread.length > 0) return undefined;
     // A sparse checkout can skip most of a large project, so a skipped file that isn't there is told by one look, not opened.
-    const absent = (path: string) => lstatSync(join(root, path), { throwIfNoEntry: false }) === undefined;
+    const absent = (path: string) => statAt(join(root, path)) === "none";
     const skipped = new Set(index.records.filter(file => file.skipped && absent(file.path)).map(file => file.path));
     const unlisted = index.records.filter(file => (file.assumed || file.skipped) && !skipped.has(file.path)).map(file => file.path);
     const algorithm = index.records[0]?.object.length === 64 ? "sha256" : "sha1";
@@ -360,7 +360,10 @@ async function lemmascriptFiles(project: ContainedWrites, root: string, named: r
 export function unboundFilesIn(root: string, signal?: AbortSignal, listed = fingerprintListing(root, signal)): (backend: string, targets: readonly ReceiptTarget[], ran?: RunFiles) => Promise<string[]> {
   const crates = new Map<string, Promise<string[]>>();
   const judged = new Map<RunFiles, string[]>();
-  const isFile = (path: string) => (statSync(join(root, path), { throwIfNoEntry: false }) ?? lstatSync(join(root, path), { throwIfNoEntry: false }))?.isDirectory() === false;
+  const isFile = (path: string) => {
+    const found = statAt(join(root, path));
+    return found === "unreadable" || (found !== "none" && !found.isDirectory());
+  };
   return async (backend, targets, ran) => {
     const reads = await listed();
     const named = targets.filter(target => !target.folder).map(target => target.path);
@@ -388,13 +391,29 @@ export function unboundFilesIn(root: string, signal?: AbortSignal, listed = fing
   };
 }
 
+/**
+ * What to do about `files`, a passing run's that git doesn't read, by what each is: git never needs to track one that can
+ * hold a secret, or one person's own settings.
+ */
+function unboundFix(files: readonly string[]): string {
+  const named = (kind: readonly string[]) => kind.slice(0, 5).map(printedPath).join(", ");
+  const secret = files.filter(file => /(?:^|[\\/])\.env(?:\.[^\\/]*)?$/.test(file));
+  const own = files.filter(file => file.endsWith(".csproj.user"));
+  const rest = files.filter(file => !secret.includes(file) && !own.includes(file));
+  return [
+    ...secret.length === 0 ? [] : [`Take ${named(secret)} out of what the unit reads, and don't let git track it, since it can hold secrets`],
+    ...own.length === 0 ? [] : [`Move what the build needs from ${named(own)}, one person's Visual Studio settings, which MSBuild reads, into the project file, and remove it`],
+    ...rest.length === 0 ? [] : [`Let git track the ${rest.length === 1 ? "file" : "files"}, or take ${rest.length === 1 ? "it" : "them"} out of the unit`],
+  ].join(". ") + ", then run the check again";
+}
+
 /** Why a passing run doesn't bind `files`, the files unboundFiles gives, at most five of them named, and what to do. */
 export function unboundReason(files: readonly string[]): { why: string; fix: string } {
   const one = files.length === 1;
   const shown = `${files.slice(0, 5).map(printedPath).join(", ")}${files.length > 5 ? ` and ${files.length - 5} more` : ""}`;
   return {
     why: `git doesn't read ${shown}, ${one ? "a file" : "files"} of the unit, as ${one ? "a file" : "files"} of the project (git ignores ${one ? "it, or it is a link or outside the project" : "them, or they are links or outside the project"}), so a later change to ${one ? "it" : "them"} couldn't be seen`,
-    fix: `Let git track the ${one ? "file" : "files"}, or take ${one ? "it" : "them"} out of the unit, then run the check again`,
+    fix: unboundFix(files),
   };
 }
 

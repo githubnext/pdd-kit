@@ -3,7 +3,7 @@
  * own. A file of an installed toolchain, or of a dependency folder a lockfile pins, isn't one, but the lockfile is.
  * Loaded only once a gate has passed, so no status line or hook loads it.
  */
-import { existsSync, lstatSync, readlinkSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, posix, relative, sep } from "node:path";
 
@@ -11,11 +11,12 @@ import { fromRelative } from "../path-rules.ts";
 import { toolsHome } from "../backends/tools-home.ts";
 import type { FilesRead } from "../backends/types.ts";
 import { realPathAsStored } from "../workflows/lib/repository-paths.ts";
+import { statAt } from "./project-files.ts";
 
-/** The folders a package manager fills from a lockfile beside them, each with the names that lockfile goes by. */
-const dependencyFolders: readonly { folder: string; locks: readonly string[] }[] = [
-  { folder: "node_modules", locks: ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"] },
-  { folder: ".lake/packages", locks: ["lake-manifest.json"] },
+/** The folders a package manager fills from a lockfile beside them, each with the names that lockfile goes by, and those of the file that makes a folder in it a package. */
+const dependencyFolders: readonly { folder: string; locks: readonly string[]; manifests: readonly string[] }[] = [
+  { folder: "node_modules", manifests: ["package.json"], locks: ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"] },
+  { folder: ".lake/packages", manifests: ["lakefile.lean", "lakefile.toml"], locks: ["lake-manifest.json"] },
 ];
 
 /** `path` from `folder`, with `/` between names, or undefined when it is outside. */
@@ -23,6 +24,9 @@ const below = (folder: string, path: string) => {
   const from = relative(folder, path);
   return fromRelative(from, isAbsolute(from), sep);
 };
+
+/** The first names of `path` that name one package in a dependency folder: `foo`, or `@scope/foo`. */
+const packageOf = (path: string) => path.split("/").slice(0, path.startsWith("@") ? 2 : 1).join("/");
 
 const realOf = (path: string): string | undefined => {
   try {
@@ -54,6 +58,14 @@ function installedFolders(top: string, env: NodeJS.ProcessEnv): string[] {
   ];
   return folders.flatMap(folder => (folder ? realOf(folder) : undefined) ?? []).filter(folder => below(folder, top) === undefined);
 }
+
+const isLink = (path: string) => {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+};
 
 /**
  * The links `path` is reached through, each by its place with no link left on the way to it. `path` is walked name by
@@ -100,7 +112,7 @@ export function filesToBind(root: string, given: FilesRead, gitFolders: readonly
   const outside = new Set<string>();
   const targets = new Map<string, string | undefined>();
   const linkAt = (path: string) => {
-    if (!targets.has(path)) targets.set(path, lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ? readlinkSync(path) : undefined);
+    if (!targets.has(path)) targets.set(path, isLink(path) ? readlinkSync(path) : undefined);
     return targets.get(path);
   };
   const within = (folders: readonly string[], path: string) => folders.some(folder => below(folder, path) !== undefined);
@@ -109,14 +121,14 @@ export function filesToBind(root: string, given: FilesRead, gitFolders: readonly
   const gits = gitFolders.filter(folder => below(folder, top) === undefined);
   const isGits = (path: string) => within(gits, path) || /(?:^|[\\/])\.git(?:[\\/]|$)/.test(placeOf(path) ?? path);
   /** The dependency folder that holds `path`, or is it, from the top, and the lockfile that pins what it holds, when one does. */
-  const dependencyOf = (path: string): { folder: string; lock?: string } | undefined => {
-    for (const { folder, locks } of dependencyFolders) {
+  const dependencyOf = (path: string): { folder: string; manifests: readonly string[]; lock?: string } | undefined => {
+    for (const { folder, locks, manifests } of dependencyFolders) {
       const at = `/${path}/`.indexOf(`/${folder}/`);
       if (at < 0) continue;
       for (let dir = path.slice(0, Math.max(0, at - 1)); ; dir = posix.dirname(dir)) {
         const lock = locks.map(name => posix.join(dir, name)).find(name => existsSync(join(top, name)));
-        if (lock !== undefined) return { folder: path.slice(0, at + folder.length), lock };
-        if (dir === "" || dir === ".") return { folder: path.slice(0, at + folder.length) };
+        if (lock !== undefined) return { folder: path.slice(0, at + folder.length), manifests, lock };
+        if (dir === "" || dir === ".") return { folder: path.slice(0, at + folder.length), manifests };
       }
     }
     return undefined;
@@ -128,8 +140,9 @@ export function filesToBind(root: string, given: FilesRead, gitFolders: readonly
     if (isVendored(path)) return;
     files.add(dependencyOf(path)?.lock ?? path);
   };
-  /** Each dependency folder beside or above a file of the project that is a link out of it, where it leads, with its lockfile. */
-  const linked = new Map<string, string>();
+  const isPackage = (folder: string, manifests: readonly string[]) => manifests.some(name => existsSync(join(folder, name)));
+  /** Each dependency folder beside or above a file of the project that is a link out of it, by where it leads, with what makes a package in it and its lockfile. */
+  const linked = new Map<string, { manifests: readonly string[]; lock: string }>();
   const searched = new Set<string>();
   const findLinked = (path: string) => {
     for (let dir = posix.dirname(path); !searched.has(dir); dir = posix.dirname(dir)) {
@@ -137,16 +150,40 @@ export function filesToBind(root: string, given: FilesRead, gitFolders: readonly
       for (const { folder } of dependencyFolders) {
         const place = posix.join(dir, folder);
         const real = realOf(join(top, place));
-        const lock = real === undefined || below(top, real) !== undefined ? undefined : dependencyOf(place)?.lock;
-        if (lock !== undefined) linked.set(real!, lock);
+        // One that leads to a folder around the project is no place packages are kept.
+        if (real === undefined || below(top, real) !== undefined || below(real, top) !== undefined) continue;
+        const found = dependencyOf(place);
+        if (found?.lock !== undefined) linked.set(real, { manifests: found.manifests, lock: found.lock });
       }
     }
   };
+  /**
+   * The lockfile that pins `real`, outside the project, read as `path`: it is in a package of a dependency folder linked
+   * from the project; or in one a dependency folder links alone from a package manager's store, which keeps each package
+   * in a `node_modules` of its own, as no person's own folder is.
+   */
+  const lockOutside = (path: string, real: string): string | undefined => {
+    for (const [folder, { manifests, lock }] of linked) {
+      const inside = below(folder, real);
+      if (inside !== undefined && packageOf(inside) !== inside && isPackage(join(folder, packageOf(inside)), manifests)) return lock;
+    }
+    const from = placeOf(path);
+    const through = from === undefined ? undefined : dependencyOf(from);
+    if (from === undefined || through?.lock === undefined) return undefined;
+    const name = packageOf(from.slice(through.folder.length + 1));
+    const kept = realOf(join(top, through.folder, name));
+    return kept !== undefined && below(kept, real) !== undefined && isPackage(kept, through.manifests) && /[\\/]node_modules[\\/](?:@[^\\/]+[\\/])?[^\\/]+$/.test(kept) ? through.lock : undefined;
+  };
+  const isFolder = (path: string) => {
+    const found = statAt(path);
+    return typeof found === "object" && found.isDirectory();
+  };
   const read = new Set(given.read);
   for (const path of given.sought) {
-    const found = statSync(path, { throwIfNoEntry: false }) ?? lstatSync(path, { throwIfNoEntry: false });
-    if (found !== undefined) {
-      if (!found.isDirectory()) read.add(path);
+    if (isGits(path)) continue;
+    const found = statAt(path);
+    if (found !== "none") {
+      if (found === "unreadable" || !found.isDirectory()) read.add(path);
       continue;
     }
     const real = placeFor(path);
@@ -159,13 +196,9 @@ export function filesToBind(root: string, given: FilesRead, gitFolders: readonly
     if (isGits(path) || (real !== undefined && isGits(real))) continue;
     const inside = real === undefined ? placeOf(path) : below(top, real);
     if (real !== undefined && within(installed, real)) { /* A tool's own file, wherever its folder is. */ }
-    else if (inside !== undefined) { if (real === undefined || !statSync(real).isDirectory()) bind(inside); }
+    else if (inside !== undefined) { if (real === undefined || !isFolder(real)) bind(inside); }
     else {
-      const from = placeOf(path);
-      const through = from === undefined ? undefined : dependencyOf(from);
-      const lock = [...linked].find(([folder]) => real !== undefined && below(folder, real) !== undefined)?.[1]
-        // A package manager's store, kept elsewhere, holds each package in a node_modules of its own.
-        ?? (real !== undefined && /[\\/]node_modules[\\/]/.test(real) ? through?.lock : undefined);
+      const lock = real === undefined ? undefined : lockOutside(path, real);
       if (lock === undefined) outside.add(real ?? path);
       else files.add(lock);
     }

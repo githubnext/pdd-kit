@@ -665,6 +665,20 @@ test("a passing run given a file outside the project leaves no receipt that leav
   assert.match(only.err, /^pdd-kit didn't record this run/);
 });
 
+test("the fix for a file git doesn't read never has git track a secret or one person's settings, and has it track any other", native, async t => {
+  const root = await project(t, true);
+  await seed(root, atAttack("fees"));
+  await writeFile(join(root, ".gitignore"), ".env\n*.user\nmade.txt\n");
+  for (const file of [".env", "app.csproj.user", "made.txt"]) await writeFile(join(root, file), "");
+  const fixFor = async (...files: string[]) => (await tool(root, [withFakeGates("verus", { trust: 0, ready: 0 }, () => files.map(file => join(root, file)))], "verus", "trust")).err.split("the run can't count toward proved. ")[1];
+  assert.equal(await fixFor(".env"), "Take .env out of what the unit reads, and don't let git track it, since it can hold secrets, then run the check again.\n");
+  assert.equal(await fixFor("app.csproj.user"), "Move what the build needs from app.csproj.user, one person's Visual Studio settings, which MSBuild reads, into the project file, and remove it, then run the check again.\n");
+  assert.equal(await fixFor("made.txt"), "Let git track the file, or take it out of the unit, then run the check again.\n");
+  assert.match((await fixFor(".env", "made.txt"))!, /^Take \.env out of .*\. Let git track the file, or take it out of the unit, then run the check again\.\n$/);
+  await writeFile(join(root, ".gitignore"), "");
+  assert.equal(await fixFor("app.csproj.user"), undefined, "one git reads is bound");
+});
+
 test("a passing run binds what its gate read outside the unit: a file git ignores there leaves nothing proven, and one it reads makes a later change stale", native, async t => {
   const root = await project(t, true);
   await planLinking(root, "fees", ["k/src/lib.rs"]);

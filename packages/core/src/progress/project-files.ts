@@ -1,19 +1,34 @@
 /**
  * Opening a file of the project's without following a link, where the native module's folder handle isn't at hand.
  */
-import { constants, type BigIntStats } from "node:fs";
+import { constants, lstatSync, statSync, type BigIntStats, type Stats } from "node:fs";
 import { lstat, open, readlink, type FileHandle } from "node:fs/promises";
 import { dirname } from "node:path";
 
 import { printedPath } from "../workflows/lib/printed-path.ts";
+
+const gone = (error: unknown) => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
+
+/**
+ * What is at `path`, its links followed, or a link that leads nowhere as itself: "none" when nothing is there, as below
+ * something that is no folder, and "unreadable" when the system won't say, for a folder no one may enter or a loop of links.
+ */
+export function statAt(path: string): Stats | "none" | "unreadable" {
+  for (const look of [statSync, lstatSync]) {
+    try {
+      return look(path);
+    } catch (error) {
+      if (!gone(error)) return "unreadable";
+    }
+  }
+  return "none";
+}
 
 /** What is at a path below the project's root, looked at without following a link. */
 export type Opened =
   | { kind: "missing" | "folder" | "other" }
   | { kind: "link"; target: string }
   | { kind: "file"; handle: FileHandle; found: BigIntStats };
-
-const gone = (error: unknown) => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
 
 /**
  * What is at `path`, below the project's root `root`, opened first and then looked at, never through a link: a link on
