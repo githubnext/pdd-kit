@@ -52,8 +52,11 @@ Everything sits in the user's own package; nothing goes in a folder of its own.
   and a fact the build needs opens with `// Note:`. `pdd-kit tool plan check` refuses any other promise comment.
 - **A function imported from a package** gets its contract beside the import, on a type-only declaration TypeScript
   erases, so nothing extra ships. The layout relies on `lsc` reading it (check the `.types.lean` `lsc gen` writes) as an
-  opaque `ceilDiv` whose contract is an axiom, sending the real call there by name; a namespace member or a method takes
-  the dotted name (`//@ extern fs.readFileSync`), and the declaration's own name is unused:
+  opaque `ceilDiv` whose contract is an axiom, sending the real call there by name; the declaration's own name is unused.
+  Import the function by its name, `import { readFileSync } from "node:fs"`, not as a member of a namespace: the trust
+  gate refuses a dotted contract such as `//@ extern fs.readFileSync`, since `lsc` writes it as `fs_readFileSync`, a name
+  that other code can take. In its clauses, write a constant's value, not its name: `lsc` puts the contract first, and
+  Lean would read the name as any value:
 
   ```ts
   import ceilDiv from "ceil-div";

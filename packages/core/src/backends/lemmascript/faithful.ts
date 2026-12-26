@@ -99,18 +99,34 @@ export async function faithfulClauseProblemsIn(file: string, root: string, extra
   if (extracted !== undefined) {
     // Every function and clause lsc extract reads must be in its typed IR too, or a clause would go unchecked.
     if ("problem" in extracted) return [{ detail: `can't have its //@ clauses checked against the faithful subset: ${extracted.problem}`, unread: true }];
-    const missing = clauseEvidenceProblems(info, extracted.report.functions);
+    const missing = clauseEvidenceProblems(info, extracted.report.functions, extracted.report.externs.filter(extern => writesContract(source, extern.qualified)));
     if (missing.length) return missing.map(problem => ({ detail: problem.detail }));
   }
   const text = source.split(/\r?\n/);
-  return clauseProblems(info, faithfulSubset, { version: lscPin.version, commit: lscPin.commit }).map(problem => {
+  const externs = (info as { externs?: { qualified?: unknown }[] } | null)?.externs;
+  const contracts = new Set((Array.isArray(externs) ? externs : []).map(extern => String(extern?.qualified)).filter(name => writesContract(source, name)));
+  return clauseProblems(info, faithfulSubset, { version: lscPin.version, commit: lscPin.commit }, contracts).map(problem => {
     const line = problem.function === undefined ? undefined : clauseLine(text, problem.function, problem.clause!, problem.read);
     return { ...line === undefined ? {} : { line }, detail: `${problem.function === undefined ? "" : `\`${problem.function}\`'s ${problem.clause} `}${problem.detail} (faithful subset: ${problem.construct})` };
   });
 }
 
-/** The line of the first `//@ <clause>` in function `name` that holds `read`, or the function's own line. */
+/** Whether `source` itself writes the contract of the extern `name`: an `//@ extern` line names it, or the file's code declares a function of that name, on whose text a line with no name sits. */
+function writesContract(source: string, name: string): boolean {
+  if ([...source.matchAll(/\/\/@ extern[ \t]+(\S+)/g)].some(match => match[1] === name)) return true;
+  const code = source.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[^]|[^`\\])*`|\/\*[^]*?\*\/|\/\/.*/g, "");
+  return [...code.matchAll(/\bfunction\s*\*?\s*([\p{L}_$][\p{L}\p{N}_$]*)/gu)].some(match => match[1] === name);
+}
+
+/** The line of the first `//@ <clause>` in function `name`, or in the contract an `//@ extern <name>` line opens, that holds `read`, or the function's own line. */
 function clauseLine(lines: readonly string[], name: string, clause: string, read: string | undefined): number | undefined {
+  const extern = lines.findIndex(line => /^\s*\/\/@ extern[ \t]+(\S+)/.exec(line)?.[1] === name);
+  if (extern >= 0) {
+    for (let at = extern + 1; at < lines.length && /^\s*\/\//.test(lines[at]!); at++) {
+      if (new RegExp(`^\\s*//@\\s*${clause}\\b`).test(lines[at]!) && (read === undefined || lines[at]!.includes(read))) return at + 1;
+    }
+    return extern + 1;
+  }
   const start = lines.findIndex(line => new RegExp(`\\bfunction\\s+${name}\\b`).test(line));
   if (start < 0) return undefined;
   for (let at = Math.max(0, start - 20); at < lines.length; at++) {

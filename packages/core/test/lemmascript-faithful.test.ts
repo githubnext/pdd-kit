@@ -429,3 +429,41 @@ test("a typed IR with no function list, or a function with no clause lists or bo
     const whole = clauses({ requires: [forall({ kind: "binop", op: "<", left: name("k"), right: { kind: "num", value: 0, ty: int }, ty: bool })] });
     assert.deepEqual(clauseEvidenceProblems(whole, [{ name: "f", requires: ["forall(k: nat, k < 0)"], ensures: [], body: [] }]), []);
 });
+
+test("an extern's clauses are read as a function's are, and a name lsc resolves to nothing in one is refused, but not a parameter, a bound name, `\\result` or a function it calls", () => {
+    const [int, nat, bool, unknown, array] = [{ kind: "int" }, { kind: "nat" }, { kind: "bool" }, { kind: "unknown" }, { kind: "array", elem: { kind: "int" } }];
+    const name = (text: string, ty: object = int) => ({ kind: "var", name: text, ty });
+    const compare = (op: string, left: object, right: object) => ({ kind: "binop", op, left, right, ty: bool });
+    const length = { kind: "field", obj: name("xs", array), field: "length", ty: nat, isDiscriminant: false };
+    const three = { kind: "num", value: 3, ty: nat };
+    const extern = (...ensures: object[]) => ({ functions: [], externs: [{ qualified: "short", flat: "short", typeParams: [], params: [{ name: "xs", ty: array }, { name: "opts", ty: unknown }], returnTy: int, requires: [], ensures, impure: false }] });
+    const found = (...ensures: object[]) => clauseProblems(extern(...ensures), faithfulSubset, faithfulSubset.lsc, new Set(["short"])).map(problem => [problem.function, problem.clause, problem.construct, problem.read]);
+    const result = name("\\result");
+    assert.deepEqual(found(compare(">=", result, { kind: "num", value: 0, ty: nat })), []);
+    const call = (fn: object, ...args: object[]) => ({ kind: "call", fn, args, ty: int, callKind: "pure" });
+    assert.deepEqual(found(compare("===", result, call(name("short", unknown), name("opts", unknown)))), []);
+    assert.deepEqual(found(compare("===", result, call({ kind: "field", obj: name("Math", unknown), field: "max", ty: unknown, isDiscriminant: false }, result, three))), []);
+    assert.deepEqual(found(compare("===", result, call(name("min", unknown), result))), [["short", "ensures", "contract-name", "min"]], "Lean has a min of its own");
+    assert.deepEqual(found({ kind: "forall", var: "k", varTy: unknown, body: compare("!==", result, name("k", unknown)), ty: bool }), []);
+    assert.deepEqual(found(compare("<=", result, name("limt", unknown))), [["short", "ensures", "contract-name", "limt"]]);
+    assert.deepEqual(found(compare("<=", length, { kind: "binop", op: "-", left: length, right: three, ty: nat })), [["short", "ensures", "clause-subtraction", "xs.length - 3"]]);
+    assert.deepEqual(found(compare("===", result, { kind: "index", obj: name("xs", array), idx: three, ty: int })), [["short", "ensures", "clause-element-read", "xs[3]"]]);
+    assert.deepEqual(clauseProblems(extern(compare("<=", result, name("limt", unknown))), faithfulSubset, faithfulSubset.lsc), [], "an imported function's contract is read where it is written");
+    // Two arrays JavaScript tells apart can hold the same, which Lean calls equal; one array is equal to itself in both.
+    const copied = (op: string) => compare(op, name("\\result", array), name("xs", array));
+    const not = (expr: object) => ({ kind: "unop", op: "!", expr, ty: bool });
+    const implies = (left: object, right: object) => ({ kind: "binop", op: "==>", left, right, ty: bool });
+    assert.deepEqual(found(copied("===")), []);
+    assert.deepEqual(found(not(copied("!=="))), []);
+    assert.deepEqual(found(implies(copied("!=="), compare(">=", result, three))), []);
+    for (const clause of [copied("!=="), not(copied("===")), implies(copied("==="), compare(">=", result, three))]) assert.equal(found(clause)[0]?.[2], "contract-identity");
+    const holds = (field: string) => call({ kind: "field", obj: name("xss", { kind: "array", elem: array }), field, ty: unknown, isDiscriminant: false }, name("xs", array));
+    assert.deepEqual(found(holds("includes")).filter(([, , construct]) => construct === "contract-identity"), []);
+    for (const clause of [not(holds("includes")), compare("===", result, holds("indexOf"))]) assert.ok(found(clause).some(([, , construct]) => construct === "contract-identity"));
+    const read = [{ qualified: "short", requires: [], ensures: ["\\result >= 0"] }];
+    assert.equal(clauseEvidenceProblems(extern(), [], read).length, 1, "a clause lsc extract reads and its typed IR leaves out");
+    assert.equal(clauseEvidenceProblems({ functions: [] }, [], read).length, 1, "and an extern");
+    assert.deepEqual(clauseEvidenceProblems(extern(compare(">=", result, three)), [], read), []);
+    const both = { kind: "binop", op: "&&", left: compare(">=", result, three), right: compare("<=", result, three), ty: bool };
+    assert.deepEqual(clauseEvidenceProblems(extern(both), [], [{ ...read[0]!, ensures: ["\\result >= 3 && \\result <= 3"] }]), [], "lsc leaves an extern's && chain one clause");
+});
