@@ -71,6 +71,11 @@ TLC explores every reachable state, so the model must have finitely many for the
 - A state constraint (`CONSTRAINT`) stops TLC from exploring past states that falsify it. Use one only to cut a
   counter or a history that grows without changing anything the properties are about, and check that each property
   still fails on a mutant with the constraint in place. A pass under a constraint holds only within it.
+- Don't check liveness under a constraint: bound the counter in the action's guard instead. A constraint can cut the
+  step that fairness requires, which leaves no fair behavior, so even a false liveness property holds. TLC warns that it
+  does this, and `pdd-kit tool tla tlc` and the prove command then print `UNCHECKED`. A safety property such as
+  `[][x' < 100]_vars` still passes under a constraint. Don't run TLC with `-nowarning`: with its warnings hidden, a
+  configuration with both a constraint and a property is `UNCHECKED` whichever kind the property is.
 - Model values (`Clients = {c1, c2, c3}` in a configuration, where `c1` is an undeclared name) are distinct atoms that
   compare only for equality, which is what most identifiers are.
 - Check that TLC finished: its last statistics line must say 0 states left on queue. A run that ran out of time,

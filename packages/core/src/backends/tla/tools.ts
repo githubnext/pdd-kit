@@ -16,7 +16,7 @@ const tlcHelp: ToolHelp = {
   summary: "Runs the pinned TLC model checker on a TLA+ specification and summarizes the outcome.",
   usage: "pdd-kit tool tla tlc [--config <file.cfg>] <Spec.tla> [TLC options…]",
   details: [
-    "Installs the pinned tla2tools.jar if missing, runs TLC, and classifies the run as PASS (every reachable state checked with no violation), COUNTEREXAMPLE (with numbered trace steps), UNCHECKED (incomplete exploration, simulation, depth bound, timeout, liveness under SYMMETRY, or empty config), or ERROR, followed by TLC's output.",
+    "Installs the pinned tla2tools.jar if missing, runs TLC, and classifies the run as PASS (every reachable state checked with no violation), COUNTEREXAMPLE (with numbered trace steps), UNCHECKED (incomplete exploration, simulation, depth bound, timeout, liveness under SYMMETRY or a constraint, or empty config), or ERROR, followed by TLC's output.",
   ],
   arguments: [
     { term: "<Spec.tla>", description: "The TLA+ specification file to check." },

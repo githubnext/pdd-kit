@@ -46,6 +46,7 @@ const ablations: Ablation[] = [
   { name: "the completion line taken away", output: text => text.replace(completion, ""), outcome: "unchecked", verdict: { exit: 1, says: unchecked("TLC didn't finish exploring the states of models/tla/Counter/Counter\\.tla with models/tla/Counter/Counter\\.cfg$") } },
   { name: "the final count of states taken away", output: text => text.replace(`${statistics}The depth`, "The depth").replace(/^Progress\(4\).*\n/m, ""), outcome: "unchecked", verdict: { exit: 1, says: unchecked("TLC stopped with an unknown number of states left on its queue") } },
   { name: "states left on the queue", output: text => text.split("\n").map(line => line === statistics.trimEnd() ? line.replace("0 states left", "2 states left") : line).join("\n"), outcome: "unchecked", verdict: { exit: 1, says: unchecked("TLC stopped with 2 states left on its queue") } },
+  { name: "no state found", output: text => text.replaceAll("4 states generated, 4 distinct states found", "0 states generated, 0 distinct states found"), outcome: "unchecked", verdict: { exit: 1, says: unchecked("TLC found no state for models/tla/Counter/Counter\\.tla with models/tla/Counter/Counter\\.cfg") } },
   // How TLC exited, against what it printed.
   { name: "an exit code of 12, TLC's code for a violation", exit: 12, outcome: "unchecked", verdict: { exit: 1 } },
   { name: "an exit code of 150, TLC's code for a spec it can't parse", exit: 150, outcome: "unchecked", verdict: { exit: 125 } },
@@ -55,6 +56,8 @@ const ablations: Ablation[] = [
   { name: "an error added", output: text => text.replace(completion, "Error: TLC threw an unexpected exception.\n"), exit: 75, outcome: "error", verdict: { exit: 1 } },
   { name: "TLC's count of errors added", output: text => `${text}*** Errors: 1\n`, exit: 75, outcome: "error", verdict: { exit: 1 } },
   { name: "a liveness check under symmetry warned of", output: text => text.replace(completion, `Warning: Declaring symmetry during liveness checking is dangerous. Please check liveness without symmetry defined.\n${completion}`), outcome: "unchecked", verdict: { exit: 1, says: unchecked(".*checks temporal properties under SYMMETRY") } },
+  { name: "a liveness check under a constraint warned of", output: text => text.replace(completion, `Warning: Declaring state or action constraints during liveness checking is dangerous: Please read section 14.3.5.\n${completion}`), outcome: "unchecked", verdict: { exit: 1, says: unchecked(".*checks temporal properties under a CONSTRAINT or ACTION_CONSTRAINT") } },
+  { name: "a liveness check under a constraint warned of as TLC's -tool prints it, with no Warning: before it", output: text => text.replace(completion, `Declaring state or action constraints during liveness checking is dangerous: Please read section 14.3.5.\n${completion}`), outcome: "unchecked", verdict: { exit: 1, says: unchecked(".*checks temporal properties under a CONSTRAINT or ACTION_CONSTRAINT") } },
   // The same, from a TLC that exited 0: what it printed still says it found something, or checked less, so neither
   // reading takes its exit code over its own words.
   { name: "an invariant's violation added, with an exit code of 0", output: text => text.replace(completion, `Error: Invariant Bounded is violated.\n${completion}`), outcome: "counterexample", verdict: { exit: 1, says: printedError } },

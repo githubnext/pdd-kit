@@ -7,6 +7,8 @@ theorem errorPrefixLength : "Error: ".length = 7 := by decide
 theorem simulationPrefixLength : "Running Random Simulation".length = 25 := by decide
 theorem depthFirstPrefixLength : "Running depth-first search".length = 26 := by decide
 theorem symmetryWarningLength : "Warning: Declaring symmetry during liveness checking is dangerous".length = 65 := by decide
+theorem constraintWarningLength : "Warning: Declaring state or action constraints during liveness checking is dangerous".length = 84 := by decide
+theorem constraintToolWarningLength : "Declaring state or action constraints during liveness checking is dangerous".length = 75 := by decide
 
 prove_correct isCompletionLine by
   velvet_vcgen [isCompletionLine] with finish [Pure.isCompletionLine]
@@ -33,6 +35,13 @@ prove_correct isSymmetryLivenessWarning by
   velvet_vcgen [isSymmetryLivenessWarning] with (expose_names; try finish)
   all_goals (simp only [Pure.isSymmetryLivenessWarning, Pure.startsWithText, symmetryWarningLength] at *; grind)
 
+prove_correct isConstraintLivenessWarning by
+  velvet_vcgen [isConstraintLivenessWarning] with (expose_names; try finish)
+  all_goals (simp only [Pure.isConstraintLivenessWarning, Pure.startsWithText, constraintWarningLength, constraintToolWarningLength] at *; grind)
+
+prove_correct constrainedLiveness by
+  velvet_vcgen [constrainedLiveness] with finish [Pure.constrainedLiveness]
+
 prove_correct completeRun by
   velvet_vcgen [completeRun] with finish [Pure.completeRun]
 
@@ -58,10 +67,11 @@ theorem forallIndex (a : Array String) (P : String → Prop) (h : ∀ x ∈ a, P
   rw [getElem!_pos a k hk]
   exact h _ (Array.getElem_mem hk)
 
-/-- Every reason the rule names is one of its nine codes. -/
+/-- Every reason the rule names is one of its ten codes. -/
 theorem reasonsClosed (seen : TlcSeen) : ∀ x ∈ Pure.uncheckedReasons seen,
     x = "timeout" ∨ x = "simulation" ∨ x = "depth-first" ∨ x = "not-completed" ∨ x = "not-counted" ∨
-      x = "left-on-queue" ∨ x = "liveness-under-symmetry" ∨ x = "checks-nothing" ∨ x = "failed-exit" := by
+      x = "left-on-queue" ∨ x = "liveness-under-symmetry" ∨ x = "liveness-under-constraint" ∨
+      x = "checks-nothing" ∨ x = "failed-exit" := by
   intro x hx
   simp only [Pure.uncheckedReasons, Array.mem_append, memIte] at hx
   simp at hx
@@ -71,5 +81,5 @@ end TlcOutcomeRules
 
 prove_correct uncheckedReasons by
   velvet_vcgen [uncheckedReasons] with (expose_names; try finish)
-  case ensures_11 => exact TlcOutcomeRules.forallIndex _ _ (TlcOutcomeRules.reasonsClosed seen)
+  case ensures_12 => exact TlcOutcomeRules.forallIndex _ _ (TlcOutcomeRules.reasonsClosed seen)
   all_goals (simp [Pure.uncheckedReasons, TlcOutcomeRules.memIte, TlcOutcomeRules.iteEqEmpty]; try grind)

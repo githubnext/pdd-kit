@@ -14,15 +14,19 @@ structure TlcSeen where
   depthFirst : Bool
   timedOut : Bool
   livenessUnderSymmetry : Bool
+  livenessUnderConstraint : Bool
   checksNothing : Bool
   failedExit : Bool
 deriving Repr, Inhabited, DecidableEq
 
 opaque tlcVerdict (seen : TlcSeen) : String
-@[grind] axiom tlcVerdict_spec (seen : TlcSeen) : (tlcVerdict seen = "pass" ↔ ¬(seen.violation) ∧ ¬(seen.error) ∧ seen.completed ∧ seen.counted ∧ seen.leftOnQueue ≤ 0 ∧ ¬(seen.simulation) ∧ ¬(seen.depthFirst) ∧ ¬(seen.timedOut) ∧ ¬(seen.failedExit) ∧ ¬(seen.livenessUnderSymmetry) ∧ ¬(seen.checksNothing)) ∧ (tlcVerdict seen = "counterexample" ↔ seen.violation) ∧ (tlcVerdict seen = "error" ↔ ¬(seen.violation) ∧ seen.error) ∧ (tlcVerdict seen = "pass" ∨ tlcVerdict seen = "counterexample" ∨ tlcVerdict seen = "error" ∨ tlcVerdict seen = "unchecked")
+@[grind] axiom tlcVerdict_spec (seen : TlcSeen) : (tlcVerdict seen = "pass" ↔ ¬(seen.violation) ∧ ¬(seen.error) ∧ seen.completed ∧ seen.counted ∧ seen.leftOnQueue ≤ 0 ∧ ¬(seen.simulation) ∧ ¬(seen.depthFirst) ∧ ¬(seen.timedOut) ∧ ¬(seen.failedExit) ∧ ¬(seen.livenessUnderSymmetry) ∧ ¬(seen.livenessUnderConstraint) ∧ ¬(seen.checksNothing)) ∧ (tlcVerdict seen = "counterexample" ↔ seen.violation) ∧ (tlcVerdict seen = "error" ↔ ¬(seen.violation) ∧ seen.error) ∧ (tlcVerdict seen = "pass" ∨ tlcVerdict seen = "counterexample" ∨ tlcVerdict seen = "error" ∨ tlcVerdict seen = "unchecked")
 
 opaque uncheckedReasons (seen : TlcSeen) : Array String
-@[grind] axiom uncheckedReasons_spec (seen : TlcSeen) : ((uncheckedReasons seen).size = 0 ↔ seen.completed ∧ seen.counted ∧ seen.leftOnQueue ≤ 0 ∧ ¬(seen.simulation) ∧ ¬(seen.depthFirst) ∧ ¬(seen.timedOut) ∧ ¬(seen.failedExit) ∧ ¬(seen.livenessUnderSymmetry) ∧ ¬(seen.checksNothing)) ∧ ((uncheckedReasons seen).contains "timeout" ↔ seen.timedOut) ∧ ((uncheckedReasons seen).contains "simulation" ↔ seen.simulation) ∧ ((uncheckedReasons seen).contains "depth-first" ↔ seen.depthFirst) ∧ ((uncheckedReasons seen).contains "not-completed" ↔ ¬(seen.completed)) ∧ ((uncheckedReasons seen).contains "not-counted" ↔ ¬(seen.counted)) ∧ ((uncheckedReasons seen).contains "left-on-queue" ↔ seen.counted ∧ seen.leftOnQueue > 0) ∧ ((uncheckedReasons seen).contains "liveness-under-symmetry" ↔ seen.livenessUnderSymmetry) ∧ ((uncheckedReasons seen).contains "checks-nothing" ↔ seen.checksNothing) ∧ ((uncheckedReasons seen).contains "failed-exit" ↔ seen.failedExit ∧ seen.completed ∧ seen.counted ∧ seen.leftOnQueue ≤ 0 ∧ ¬(seen.simulation) ∧ ¬(seen.depthFirst) ∧ ¬(seen.timedOut) ∧ ¬(seen.livenessUnderSymmetry) ∧ ¬(seen.checksNothing)) ∧ (∀ k : Nat, k < (uncheckedReasons seen).size → (uncheckedReasons seen)[k]! = "timeout" ∨ (uncheckedReasons seen)[k]! = "simulation" ∨ (uncheckedReasons seen)[k]! = "depth-first" ∨ (uncheckedReasons seen)[k]! = "not-completed" ∨ (uncheckedReasons seen)[k]! = "not-counted" ∨ (uncheckedReasons seen)[k]! = "left-on-queue" ∨ (uncheckedReasons seen)[k]! = "liveness-under-symmetry" ∨ (uncheckedReasons seen)[k]! = "checks-nothing" ∨ (uncheckedReasons seen)[k]! = "failed-exit")
+@[grind] axiom uncheckedReasons_spec (seen : TlcSeen) : ((uncheckedReasons seen).size = 0 ↔ seen.completed ∧ seen.counted ∧ seen.leftOnQueue ≤ 0 ∧ ¬(seen.simulation) ∧ ¬(seen.depthFirst) ∧ ¬(seen.timedOut) ∧ ¬(seen.failedExit) ∧ ¬(seen.livenessUnderSymmetry) ∧ ¬(seen.livenessUnderConstraint) ∧ ¬(seen.checksNothing)) ∧ ((uncheckedReasons seen).contains "timeout" ↔ seen.timedOut) ∧ ((uncheckedReasons seen).contains "simulation" ↔ seen.simulation) ∧ ((uncheckedReasons seen).contains "depth-first" ↔ seen.depthFirst) ∧ ((uncheckedReasons seen).contains "not-completed" ↔ ¬(seen.completed)) ∧ ((uncheckedReasons seen).contains "not-counted" ↔ ¬(seen.counted)) ∧ ((uncheckedReasons seen).contains "left-on-queue" ↔ seen.counted ∧ seen.leftOnQueue > 0) ∧ ((uncheckedReasons seen).contains "liveness-under-symmetry" ↔ seen.livenessUnderSymmetry) ∧ ((uncheckedReasons seen).contains "liveness-under-constraint" ↔ seen.livenessUnderConstraint) ∧ ((uncheckedReasons seen).contains "checks-nothing" ↔ seen.checksNothing) ∧ ((uncheckedReasons seen).contains "failed-exit" ↔ seen.failedExit ∧ seen.completed ∧ seen.counted ∧ seen.leftOnQueue ≤ 0 ∧ ¬(seen.simulation) ∧ ¬(seen.depthFirst) ∧ ¬(seen.timedOut) ∧ ¬(seen.livenessUnderSymmetry) ∧ ¬(seen.livenessUnderConstraint) ∧ ¬(seen.checksNothing)) ∧ (∀ k : Nat, k < (uncheckedReasons seen).size → (uncheckedReasons seen)[k]! = "timeout" ∨ (uncheckedReasons seen)[k]! = "simulation" ∨ (uncheckedReasons seen)[k]! = "depth-first" ∨ (uncheckedReasons seen)[k]! = "not-completed" ∨ (uncheckedReasons seen)[k]! = "not-counted" ∨ (uncheckedReasons seen)[k]! = "left-on-queue" ∨ (uncheckedReasons seen)[k]! = "liveness-under-symmetry" ∨ (uncheckedReasons seen)[k]! = "liveness-under-constraint" ∨ (uncheckedReasons seen)[k]! = "checks-nothing" ∨ (uncheckedReasons seen)[k]! = "failed-exit")
+
+opaque constrainedLiveness (warned : Bool) (warningsOff : Bool) (hasConstraint : Bool) (hasProperty : Bool) : Bool
+@[grind] axiom constrainedLiveness_spec (warned : Bool) (warningsOff : Bool) (hasConstraint : Bool) (hasProperty : Bool) : (constrainedLiveness warned warningsOff hasConstraint hasProperty ↔ warned ∨ warningsOff ∧ hasConstraint ∧ hasProperty)
 
 opaque isCompletionLine (line : String) : Bool
 @[grind] axiom isCompletionLine_spec (line : String) : (isCompletionLine line ↔ line = "Model checking completed. No error has been found.")
@@ -42,63 +46,81 @@ opaque isDepthFirstLine (line : String) : Bool
 opaque isSymmetryLivenessWarning (line : String) : Bool
 @[grind] axiom isSymmetryLivenessWarning_spec (line : String) : (isSymmetryLivenessWarning line ↔ line.length ≥ 65 ∧ JSString.slice line 0 65 = "Warning: Declaring symmetry during liveness checking is dangerous")
 
+opaque isConstraintLivenessWarning (line : String) : Bool
+@[grind] axiom isConstraintLivenessWarning_spec (line : String) : (isConstraintLivenessWarning line ↔ line.length ≥ 84 ∧ JSString.slice line 0 84 = "Warning: Declaring state or action constraints during liveness checking is dangerous" ∨ line.length ≥ 75 ∧ JSString.slice line 0 75 = "Declaring state or action constraints during liveness checking is dangerous")
+
 namespace Pure
 
-def runWith (violation : Bool) (error : Bool) (completed : Bool) (counted : Bool) (leftOnQueue : Int) (simulation : Bool) (depthFirst : Bool) (timedOut : Bool) (livenessUnderSymmetry : Bool) (checksNothing : Bool) (failedExit : Bool) : TlcSeen :=
-  { violation := violation, error := error, completed := completed, counted := counted, leftOnQueue := leftOnQueue, simulation := simulation, depthFirst := depthFirst, timedOut := timedOut, livenessUnderSymmetry := livenessUnderSymmetry, checksNothing := checksNothing, failedExit := failedExit }
+def runWith (violation : Bool) (error : Bool) (completed : Bool) (counted : Bool) (leftOnQueue : Int) (simulation : Bool) (depthFirst : Bool) (timedOut : Bool) (livenessUnderSymmetry : Bool) (livenessUnderConstraint : Bool) (checksNothing : Bool) (failedExit : Bool) : TlcSeen :=
+  { violation := violation, error := error, completed := completed, counted := counted, leftOnQueue := leftOnQueue, simulation := simulation, depthFirst := depthFirst, timedOut := timedOut, livenessUnderSymmetry := livenessUnderSymmetry, livenessUnderConstraint := livenessUnderConstraint, checksNothing := checksNothing, failedExit := failedExit }
 
 def spotCompleteRunPasses  : String :=
-  tlcVerdict (runWith false false true true 0 false false false false false false)
+  tlcVerdict (runWith false false true true 0 false false false false false false false)
 
 def spotViolationWins  : String :=
-  tlcVerdict (runWith true true false false 0 false false false false false true)
+  tlcVerdict (runWith true true false false 0 false false false false false false true)
 
 def spotErrorWithoutViolation  : String :=
-  tlcVerdict (runWith false true false false 0 false false false false false true)
+  tlcVerdict (runWith false true false false 0 false false false false false false true)
 
 def spotLeftOnQueue  : Array String :=
-  uncheckedReasons (runWith false false true true 3 false false false false false false)
+  uncheckedReasons (runWith false false true true 3 false false false false false false false)
 
 def spotSimulation  : Array String :=
-  uncheckedReasons (runWith false false false false 0 true false false false false false)
+  uncheckedReasons (runWith false false false false 0 true false false false false false false)
 
 def spotFailedExitAlone  : Array String :=
-  uncheckedReasons (runWith false false true true 0 false false false false false true)
+  uncheckedReasons (runWith false false true true 0 false false false false false false true)
 
 def spotTimeoutExplainsExit  : Array String :=
-  uncheckedReasons (runWith false false true true 0 false false true false false true)
+  uncheckedReasons (runWith false false true true 0 false false true false false false true)
 
 def spotSymmetryLiveness  : String :=
-  tlcVerdict (runWith false false true true 0 false false false true false false)
+  tlcVerdict (runWith false false true true 0 false false false true false false false)
+
+def spotConstraintLiveness  : String :=
+  tlcVerdict (runWith false false true true 0 false false false false true false false)
+
+def spotConstraintWarned  : Bool :=
+  constrainedLiveness true false false false
+
+def spotConstraintSilenced  : Bool :=
+  constrainedLiveness false true true true
+
+def spotSafetyUnderConstraint  : Bool :=
+  constrainedLiveness false false true true
+
+def spotSilencedWithoutProperty  : Bool :=
+  constrainedLiveness false true true false
 
 def spotChecksNothing  : String :=
-  tlcVerdict (runWith false false true true 0 false false false false true false)
+  tlcVerdict (runWith false false true true 0 false false false false false true false)
 
 def spotDepthFirst  : String :=
-  tlcVerdict (runWith false false true true 0 false true false false false false)
+  tlcVerdict (runWith false false true true 0 false true false false false false false)
 
 def spotLines  : Bool :=
-  isCompletionLine "Model checking completed. No error has been found." ∧ ¬(isCompletionLine "Model checking completed.") ∧ isErrorLine "Error: Invariant Bounded is violated." ∧ ¬(isErrorLine "Error: The behavior up to this point is:") ∧ isTraceHeader "Error: The following behavior constitutes a counter-example:" ∧ isSimulationLine "Running Random Simulation with seed 1 with 1 worker" ∧ ¬(isSimulationLine "Running breadth-first search") ∧ isDepthFirstLine "Running depth-first search Model-Checking with seed 1" ∧ ¬(isDepthFirstLine "Running Random Simulation") ∧ isSymmetryLivenessWarning "Warning: Declaring symmetry during liveness checking is dangerous. Please check the TLC manual."
+  isCompletionLine "Model checking completed. No error has been found." ∧ ¬(isCompletionLine "Model checking completed.") ∧ isErrorLine "Error: Invariant Bounded is violated." ∧ ¬(isErrorLine "Error: The behavior up to this point is:") ∧ isTraceHeader "Error: The following behavior constitutes a counter-example:" ∧ isSimulationLine "Running Random Simulation with seed 1 with 1 worker" ∧ ¬(isSimulationLine "Running breadth-first search") ∧ isDepthFirstLine "Running depth-first search Model-Checking with seed 1" ∧ ¬(isDepthFirstLine "Running Random Simulation") ∧ isSymmetryLivenessWarning "Warning: Declaring symmetry during liveness checking is dangerous. Please check the TLC manual." ∧ isConstraintLivenessWarning "Warning: Declaring state or action constraints during liveness checking is dangerous: Please read section 14.3.5." ∧ isConstraintLivenessWarning "Declaring state or action constraints during liveness checking is dangerous: Please read section 14.3.5." ∧ ¬(isConstraintLivenessWarning "Warning: Declaring symmetry during liveness checking is dangerous. Please check the TLC manual.")
 
 def spotCompleteRunHasNoReason  : Array String :=
-  uncheckedReasons (runWith false false true true 0 false false false false false false)
+  uncheckedReasons (runWith false false true true 0 false false false false false false false)
 
 def spotMarksGiveReasons  : Array String :=
-  uncheckedReasons (runWith false false true true 0 false true false true true false)
+  uncheckedReasons (runWith false false true true 0 false true false true true true false)
 
 def spotNoStrayReason  : Array String :=
-  uncheckedReasons (runWith false false false false 0 true true true true true true)
+  uncheckedReasons (runWith false false false false 0 true true true true true true true)
 
 def spotNotCompletedUnchecked  : String :=
-  tlcVerdict (runWith false false false true 0 false false false false false false)
+  tlcVerdict (runWith false false false true 0 false false false false false false false)
 
 def spotSimulationUnchecked  : String :=
-  tlcVerdict (runWith false false true true 0 true false false false false false)
+  tlcVerdict (runWith false false true true 0 true false false false false false false)
 
 def spotTimeoutUnchecked  : String :=
-  tlcVerdict (runWith false false true true 0 false false true false false false)
+  tlcVerdict (runWith false false true true 0 false false true false false false false)
 
 def spotFailedExitUnchecked  : String :=
-  tlcVerdict (runWith false false true true 0 false false false false false true)
+  tlcVerdict (runWith false false true true 0 false false false false false false true)
 
 end Pure

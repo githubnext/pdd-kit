@@ -24,7 +24,9 @@ export interface TlcSeen {
   timedOut: boolean;
   /** The run checked temporal properties under symmetry, by its configuration or by TLC's own warning. */
   livenessUnderSymmetry: boolean;
-  /** The configuration names no invariant and no property, with deadlock checking off. */
+  /** The run checked temporal properties under a constraint, or may have with TLC's warning of it off, as `constrainedLiveness` decides. */
+  livenessUnderConstraint: boolean;
+  /** The configuration names no invariant and no property, with deadlock checking off, or TLC found no state to check them on. */
   checksNothing: boolean;
   /** TLC exited other than 0, or was killed. */
   failedExit: boolean;
@@ -73,23 +75,41 @@ export function isSymmetryLivenessWarning(line: string): boolean {
   return startsWithText(line, "Warning: Declaring symmetry during liveness checking is dangerous");
 }
 
+/** TLC's own warning that it checks temporal properties under a state or action constraint, which its `-tool` mode prints with no `Warning: ` before it. */
+export function isConstraintLivenessWarning(line: string): boolean {
+  //@ ensures \result <==> ((line.length >= 84 && line.slice(0, 84) === "Warning: Declaring state or action constraints during liveness checking is dangerous") || (line.length >= 75 && line.slice(0, 75) === "Declaring state or action constraints during liveness checking is dangerous"))
+  return startsWithText(line, "Warning: Declaring state or action constraints during liveness checking is dangerous")
+    || startsWithText(line, "Declaring state or action constraints during liveness checking is dangerous");
+}
+
+/**
+ * Whether a run counts as checking liveness under a constraint, where the steps the constraint cuts can leave no fair
+ * behavior and any liveness property holds. TLC's warning says so. With its warnings off, a configuration with both a
+ * constraint and a property counts too, as nothing then shows whether the property is a liveness one.
+ */
+export function constrainedLiveness(warned: boolean, warningsOff: boolean, hasConstraint: boolean, hasProperty: boolean): boolean {
+  // The TLC rule counts a run as checking liveness under a constraint exactly when TLC warned of it, or its warnings were off and the configuration has both a constraint and a property
+  //@ ensures \result <==> (warned || (warningsOff && hasConstraint && hasProperty))
+  return warned || (warningsOff && hasConstraint && hasProperty);
+}
+
 /**
  * Whether a run that named no violation and printed no error explored every reachable state in a way that can't miss a
  * violation: it completed, counted no state left on its queue, and has no unchecked mark: it ran neither simulation nor a
  * depth-first search, wasn't stopped by a timeout or exited other than 0, and its configuration checks something and
- * checks no liveness under symmetry.
+ * checks no liveness under symmetry or under a constraint.
  */
 export function completeRun(seen: TlcSeen): boolean {
   // The TLC rule counts a run as complete exactly when TLC printed its completion line and a final count with no state left on its queue, and the run has no unchecked mark
-  //@ ensures \result <==> (seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.failedExit && !seen.livenessUnderSymmetry && !seen.checksNothing)
+  //@ ensures \result <==> (seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.failedExit && !seen.livenessUnderSymmetry && !seen.livenessUnderConstraint && !seen.checksNothing)
   return seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut
-    && !seen.failedExit && !seen.livenessUnderSymmetry && !seen.checksNothing;
+    && !seen.failedExit && !seen.livenessUnderSymmetry && !seen.livenessUnderConstraint && !seen.checksNothing;
 }
 
 /** The TLC rule's verdict: "counterexample", "error", "pass" or "unchecked". */
 export function tlcVerdict(seen: TlcSeen): string {
   // The TLC rule says PASS exactly for a complete run that named no violation and printed no error
-  //@ ensures \result === "pass" <==> (!seen.violation && !seen.error && seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.failedExit && !seen.livenessUnderSymmetry && !seen.checksNothing)
+  //@ ensures \result === "pass" <==> (!seen.violation && !seen.error && seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.failedExit && !seen.livenessUnderSymmetry && !seen.livenessUnderConstraint && !seen.checksNothing)
   // The TLC rule says COUNTEREXAMPLE exactly when TLC named a violation, and ERROR exactly when it printed an error and named none
   //@ ensures \result === "counterexample" <==> seen.violation
   //@ ensures \result === "error" <==> (!seen.violation && seen.error)
@@ -106,7 +126,7 @@ export function tlcVerdict(seen: TlcSeen): string {
  */
 export function uncheckedReasons(seen: TlcSeen): string[] {
   // The TLC rule names a reason exactly when a run falls short of complete
-  //@ ensures (\result.length === 0) <==> (seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.failedExit && !seen.livenessUnderSymmetry && !seen.checksNothing)
+  //@ ensures (\result.length === 0) <==> (seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.failedExit && !seen.livenessUnderSymmetry && !seen.livenessUnderConstraint && !seen.checksNothing)
   //@ ensures \result.includes("timeout") <==> seen.timedOut
   //@ ensures \result.includes("simulation") <==> seen.simulation
   //@ ensures \result.includes("depth-first") <==> seen.depthFirst
@@ -114,17 +134,19 @@ export function uncheckedReasons(seen: TlcSeen): string[] {
   //@ ensures \result.includes("not-counted") <==> !seen.counted
   //@ ensures \result.includes("left-on-queue") <==> (seen.counted && seen.leftOnQueue > 0)
   //@ ensures \result.includes("liveness-under-symmetry") <==> seen.livenessUnderSymmetry
+  //@ ensures \result.includes("liveness-under-constraint") <==> seen.livenessUnderConstraint
   //@ ensures \result.includes("checks-nothing") <==> seen.checksNothing
-  //@ ensures \result.includes("failed-exit") <==> (seen.failedExit && seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.livenessUnderSymmetry && !seen.checksNothing)
-  // The TLC rule names no reason but these nine codes
-  //@ ensures forall(k: nat, k < \result.length ==> (\result[k] === "timeout" || \result[k] === "simulation" || \result[k] === "depth-first" || \result[k] === "not-completed" || \result[k] === "not-counted" || \result[k] === "left-on-queue" || \result[k] === "liveness-under-symmetry" || \result[k] === "checks-nothing" || \result[k] === "failed-exit"))
+  //@ ensures \result.includes("failed-exit") <==> (seen.failedExit && seen.completed && seen.counted && seen.leftOnQueue <= 0 && !seen.simulation && !seen.depthFirst && !seen.timedOut && !seen.livenessUnderSymmetry && !seen.livenessUnderConstraint && !seen.checksNothing)
+  // The TLC rule names no reason but these ten codes
+  //@ ensures forall(k: nat, k < \result.length ==> (\result[k] === "timeout" || \result[k] === "simulation" || \result[k] === "depth-first" || \result[k] === "not-completed" || \result[k] === "not-counted" || \result[k] === "left-on-queue" || \result[k] === "liveness-under-symmetry" || \result[k] === "liveness-under-constraint" || \result[k] === "checks-nothing" || \result[k] === "failed-exit"))
   const timeout: string[] = seen.timedOut ? ["timeout"] : [];
   const simulation: string[] = seen.simulation ? ["simulation"] : [];
   const depthFirst: string[] = seen.depthFirst ? ["depth-first"] : [];
   const completed: string[] = seen.completed ? [] : ["not-completed"];
   const counted: string[] = !seen.counted ? ["not-counted"] : seen.leftOnQueue > 0 ? ["left-on-queue"] : [];
   const symmetry: string[] = seen.livenessUnderSymmetry ? ["liveness-under-symmetry"] : [];
+  const constraint: string[] = seen.livenessUnderConstraint ? ["liveness-under-constraint"] : [];
   const nothing: string[] = seen.checksNothing ? ["checks-nothing"] : [];
-  const others = [...timeout, ...simulation, ...depthFirst, ...completed, ...counted, ...symmetry, ...nothing];
+  const others = [...timeout, ...simulation, ...depthFirst, ...completed, ...counted, ...symmetry, ...constraint, ...nothing];
   return seen.failedExit && others.length === 0 ? ["failed-exit"] : others;
 }

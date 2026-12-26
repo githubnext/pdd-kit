@@ -66,9 +66,10 @@ const tlcRuntime = [
 
 /**
  * Shell lines that refuse a run whose result is unchecked, reading TLC's output in `$out` and its configuration in
- * `$cfg`: no "Model checking completed" line, states left on the queue, liveness under symmetry, a configuration that
+ * `$cfg`: no "Model checking completed" line, states left on the queue, no state found (unless the configuration checks only assumptions), liveness under symmetry or under a constraint, a configuration that
  * checks nothing, or a simulation or depth-first search. The configuration is read token by token as TLC reads it, so
- * neither a comment nor a line break hides what it says. They also refuse a run that printed an error or a violation,
+ * neither a comment nor a line break hides what it says. Liveness under a constraint is read from TLC's warning alone, as
+ * these commands never run TLC with `-nowarning`. They also refuse a run that printed an error or a violation,
  * as parseTlcOutput reads one (an `Error: ` line other than a trace's header, or TLC's count of errors), whatever its exit
  * status: what TLC said it found outweighs how it exited. A pass needs all of them to be clear.
  */
@@ -77,7 +78,10 @@ const uncheckedRefusals = [
   `  left=$(grep -E '^[0-9]+ states generated, [0-9]+ distinct states found, [0-9]+ states left on queue\\.$' "$out" | tail -n 1 | sed -E 's/.* ([0-9]+) states left on queue\\./\\1/')`,
   `  if [ "\${left:-none}" != 0 ]; then echo "UNCHECKED: TLC stopped with \${left:-an unknown number of} states left on its queue for $spec with $cfg" >&2; status=1; fi`,
   `  if ! gaps=$(awk ${shellQuote(tlcConfigGapsAwk)} "$cfg"); then echo "UNCHECKED: awk couldn't read $cfg, so what it checks is unknown" >&2; status=1; fi`,
+  `  found=$(grep -E '^[0-9]+ states generated, [0-9]+ distinct states found, [0-9]+ states left on queue\\.$' "$out" | tail -n 1 | sed -E 's/.* generated, ([0-9]+) distinct .*/\\1/')`,
+  `  if [ "$found" = 0 ] && case "$gaps" in *only-assumptions*) false;; *) true;; esac; then echo "UNCHECKED: TLC found no state for $spec with $cfg, so it explored nothing" >&2; status=1; fi`,
   `  if grep -q 'Declaring symmetry during liveness checking is dangerous' "$out" || case "$gaps" in *liveness-under-symmetry*) true;; *) false;; esac; then echo "UNCHECKED: $cfg checks temporal properties under SYMMETRY, where TLC may miss a violation" >&2; status=1; fi`,
+  `  if grep -q 'Declaring state or action constraints during liveness checking is dangerous' "$out"; then echo "UNCHECKED: $cfg checks temporal properties under a CONSTRAINT or ACTION_CONSTRAINT, where TLC may miss a violation: bound the model in an action's guard instead" >&2; status=1; fi`,
   `  case "$gaps" in *checks-nothing*) echo "UNCHECKED: $cfg names no invariant and no property and turns deadlock checking off, so TLC checked nothing" >&2; status=1;; esac`,
   `  if grep -qE '^Running (Random Simulation|depth-first search)' "$out"; then echo "UNCHECKED: TLC ran a simulation or a depth-first search for $spec with $cfg, which never explores every reachable state" >&2; status=1; fi`,
   `  if [ "$code" -eq 0 ] && { grep -E '^Error: ' "$out" | grep -qvxE 'Error: The behavior up to this point is:|Error: The following behavior constitutes a counter-example:' || grep -qE '^\\*\\*\\* Errors: [0-9]+$' "$out"; }; then echo "FAILED: TLC printed an error or a violation for $spec with $cfg, though it exited 0" >&2; status=1; fi`,
@@ -97,7 +101,7 @@ const discoverConfigs = [
  * TLC on the unit's `configs` glob, or all model folders in CI: each `<Name>.cfg` with a `<Name>.tla`
  * beside it, run in its folder, printing what TLC prints. The command fails when TLC fails on any of them, when a `.cfg`
  * has no module beside it, or when the glob matches none. `strict` also fails on a run whose result is unchecked, as the prove command must: a bound
- * TLC stopped at, a liveness check under symmetry or a configuration that checks nothing is never a proof. When TLC's only
+ * TLC stopped at, a liveness check under symmetry or a constraint, or a configuration that checks nothing is never a proof. When TLC's only
  * failures are that it couldn't read the spec or the configuration (its exit status 150 or 151: a parse or semantic
  * error), it checked no property, so the command exits 125, as a check does that can't test what it was given.
  */

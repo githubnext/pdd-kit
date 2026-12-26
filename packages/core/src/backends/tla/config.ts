@@ -108,9 +108,15 @@ export function tlcConfigGaps(facts: TlcConfigFacts): TlcConfigGap[] {
   return configGaps(facts.invariants.length > 0, facts.properties.length > 0, facts.symmetry !== undefined, facts.checkDeadlock) as TlcConfigGap[];
 }
 
+const behaviorOrCheck = ["INIT", "NEXT", "SPECIFICATION", "INVARIANT", "INVARIANTS", "PROPERTY", "PROPERTIES"];
+
+/** Whether a configuration names no behavior, no invariant and no property, so a run with no state still checked all it was given: the module's assumptions. */
+export const checksOnlyAssumptions = (text: string): boolean => !tlcConfigTokens(text).some(token => behaviorOrCheck.includes(token));
+
 /**
- * The same reading as `readTlcConfig` and `tlcConfigGaps` in POSIX awk, for the prove and CI commands that run without
- * pdd-kit: it prints each gap of the configuration file it is given, one per line.
+ * The same reading as `readTlcConfig`, `tlcConfigGaps` and `checksOnlyAssumptions` in POSIX awk, for the prove and CI
+ * commands that run without pdd-kit: it prints each gap of the configuration file it is given, one per line, then
+ * `only-assumptions` when that is all the configuration checks.
  */
 export const tlcConfigGapsAwk = String.raw`{ text = text $0 "\n" }
 END {
@@ -141,9 +147,10 @@ END {
     }
   }
   keywords = "|CONSTANT|CONSTANTS|CONSTRAINT|CONSTRAINTS|ACTION_CONSTRAINT|ACTION_CONSTRAINTS|INVARIANT|INVARIANTS|INIT|NEXT|VIEW|SYMMETRY|SPECIFICATION|PROPERTY|PROPERTIES|TYPE|TYPE_CONSTRAINT|CHECK_DEADLOCK|"
-  list = ""; invariants = 0; properties = 0; symmetry = 0; deadlock = 1
+  list = ""; invariants = 0; properties = 0; symmetry = 0; deadlock = 1; named = 0
   for (k = 1; k <= count; k++) {
     token = tokens[k]
+    if (index("|INIT|NEXT|SPECIFICATION|INVARIANT|INVARIANTS|PROPERTY|PROPERTIES|", "|" token "|")) named = 1
     if (!index(keywords, "|" token "|")) {
       if (list == "invariants") invariants++
       if (list == "properties") properties++
@@ -158,4 +165,5 @@ END {
   }
   if (!invariants && !properties && !deadlock) print "checks-nothing"
   if (properties && symmetry) print "liveness-under-symmetry"
+  if (!named) print "only-assumptions"
 }`;
