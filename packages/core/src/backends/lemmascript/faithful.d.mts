@@ -65,14 +65,14 @@ export interface ClauseProblem {
   readonly detail: string;
 }
 
-/** The reads in the `//@` clauses of `info`, lsc's typed IR of a file (`lsc info --typed --bodies`, parsed), that no clause entry of `subset` admits; every clause, when `pin` isn't the lsc `subset` was checked at. */
-export function clauseProblems(info: unknown, subset: FaithfulSubset, pin: LscRelease): ClauseProblem[];
+/** The reads in the `//@` clauses of `info`, lsc's typed IR of a file (`lsc info --typed --bodies`, parsed), that no clause entry of `subset` admits; every clause, when `pin` isn't the lsc `subset` was checked at. `contracts` names the externs whose contract the file writes, whose clauses are read too. */
+export function clauseProblems(info: unknown, subset: FaithfulSubset, pin: LscRelease, contracts?: ReadonlySet<string>): ClauseProblem[];
 
 /** How many clauses lsc's typed IR makes of a `//@` clause's text: one per part of a `&&` chain at its top. */
 export function conjunctCount(text: string): number;
 
-/** Why lsc's typed IR (`info`) can't be read, or doesn't hold every clause lsc extract's functions (`extracted`) read; nothing when they agree. */
-export function clauseEvidenceProblems(info: unknown, extracted: unknown): ClauseProblem[];
+/** Why lsc's typed IR (`info`) can't be read, or doesn't hold every clause lsc extract's functions (`extracted`) and externs (`externs`) read; nothing when they agree. */
+export function clauseEvidenceProblems(info: unknown, extracted: unknown, externs?: readonly { readonly qualified: string; readonly requires: readonly string[]; readonly ensures: readonly string[] }[]): ClauseProblem[];
 
 /** The nodes of `source` the subset admits only because a `//@ requires` or a callee's `//@ ensures` holds, each naming it. */
 export function faithfulAssumptions(ts: unknown, program: unknown, source: unknown, subset: FaithfulSubset, pin: LscRelease): FaithfulAssumption[];
