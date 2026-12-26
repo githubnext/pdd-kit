@@ -1363,7 +1363,7 @@ test("real Verus: each of the reviewers' evasions makes the account fail, and a 
         v2_c1c_ghost_use_unanchored: /^COMPILED ONLY FOR THE VERIFIER v2_c1c_ghost_use_unanchored: .*use crate::fake::\{verus_specs, compute\};/m,
         v2_c1c_ghost_use_unanchored_escape: /^COMPILED ONLY FOR THE VERIFIER v2_c1c_ghost_use_unanchored_escape: use crate::fake::\{verus_specs, compute\};/m,
         v2_c2_build_rs_bootstrap: /^MISSING {4}build script build\.rs, which runs before every build/m,
-        v2_d2_spots_weak_refute: /^NOT REFUTED weak_allows_ge: with --cfg pdd_refute="weak_allows_ge" Verus rejects it in no test target/m,
+        v2_d2_spots_weak_refute: /^NOT REFUTED weak_allows_ge: with --cfg pdd_refute="weak_allows_ge" Verus rejects it inside the test in no test target \(--lib --profile test: Verus verifies it\)/m,
         v2_d4a_spot_assume_false: /^ASSUMPTION assume v2_d4a_spot_assume_false::spots::spot_cheated/m,
         // The review of 9fd39ef5: impls verified code reaches in ways no call graph shows, and a Drop a test namesake masked.
         fut_alone: /^MISSING {4}trait impl Future for fut_alone::EvilFut, a trait rustc uses on its own, which Verus doesn't verify {2}src\/lib\.rs:9 /m,
@@ -1469,19 +1469,21 @@ test("real Verus: each of the reviewers' evasions makes the account fail, and a 
         // A build configuration that can change what rustc compiles or what the build links, beyond what cargo metadata
         // shows, fails the account, naming the key and the file.
         cfg1_link_wrap: /^BUILD CONFIG target\.x86_64-unknown-linux-gnu\.rustflags \(.*\/probe\/\.cargo\/config\.toml\): `-C link-arg=-Wl,--wrap=compute` can put other code in the binary at link time/m,
+        // The account names a program on PATH by its real path, and in brackets by the one PATH gives when they differ, as
+        // they do here: the tests' temporary folder is behind a link (support/hermetic.ts).
         // The review of bbc843c9: cargo hands an [env] variable to every program it runs, so a PATH or a COMPILER_PATH
         // there picks the linker; a linker named bare is the one PATH finds, here in a folder of the probe's; and a
         // VERUS_Z3_PATH of this process's naming another Z3 is refused, and the account checks with the bundle's own.
         cfg2_env_path_clang: /^BUILD CONFIG env\.PATH \(.*\/probe\/\.cargo\/config\.toml\): sets PATH for every program cargo runs/m,
         cfg3_env_compiler_path_gcc: /^BUILD CONFIG env\.COMPILER_PATH \(.*\/probe\/\.cargo\/config\.toml\): sets COMPILER_PATH for every program cargo runs/m,
-        cfg4_path_clang: /^(?=[\s\S]*^BUILD ENV PATH: clang is .*\/probe\/evil-bin\/clang, in a folder of the project or the temporary folder)(?=[\s\S]*^BUILD CONFIG target\.x86_64-unknown-linux-gnu\.linker \(.*\/probe\/\.cargo\/config\.toml\): the linker clang is .*\/probe\/evil-bin\/clang, a program of the project or the temporary folder)/m,
+        cfg4_path_clang: /^(?=[\s\S]*^BUILD ENV PATH: clang is \S+\/real\/\S+\/probe\/evil-bin\/clang \(\S+\/link\/\S+\/probe\/evil-bin\/clang\), in a folder of the project or the temporary folder)(?=[\s\S]*^BUILD CONFIG target\.x86_64-unknown-linux-gnu\.linker \(.*\/probe\/\.cargo\/config\.toml\): the linker clang is .*\/probe\/evil-bin\/clang, a program of the project or the temporary folder)/m,
         cfg5_env_fake_z3: /^(?=[\s\S]*^BUILD ENV VERUS_Z3_PATH=.*\/probe\/fake-z3\/z3 isn't the Z3 of the Verus on PATH)(?=[\s\S]*postcondition not satisfied)/m,
         // The review of c3e3f4c9: a folder of the project first on PATH with links to the real Verus and a Z3 that answers
         // unsat (its probe A), and a `cc` first on PATH in a folder that is neither the project's nor the system's or the
         // toolchain's (its probe C2), which links the build when the configuration names no linker. The account refuses
         // each program, and checks with the Z3 beside the real Verus.
-        cfg6_project_verus_fake_z3: /^(?=[\s\S]*^BUILD ENV PATH: verus is \S+ \(.*\/probe\/evil-bin\/verus\), in a folder of the project or the temporary folder)(?=[\s\S]*^BUILD ENV PATH: z3 is .*\/probe\/evil-bin\/z3, in a folder of the project or the temporary folder)(?=[\s\S]*postcondition not satisfied)/m,
-        cfg7_outside_cc: /^BUILD ENV PATH: cc is .*-outside-bin\/cc, outside the folders the system, the Rust toolchain and PDD Kit install programs in/m,
+        cfg6_project_verus_fake_z3: /^(?=[\s\S]*^BUILD ENV PATH: verus is \S+ \(.*\/probe\/evil-bin\/verus\), in a folder of the project or the temporary folder)(?=[\s\S]*^BUILD ENV PATH: z3 is \S+\/real\/\S+\/probe\/evil-bin\/z3 \(\S+\/link\/\S+\/probe\/evil-bin\/z3\), in a folder of the project or the temporary folder)(?=[\s\S]*postcondition not satisfied)/m,
+        cfg7_outside_cc: /^BUILD ENV PATH: cc is \S+\/real\/\S+-outside-bin\/cc \(\S+\/link\/\S+-outside-bin\/cc\), outside the folders the system, the Rust toolchain and PDD Kit install programs in/m,
     };
     // What this process's environment holds for a probe: the folder its account is of, and the variables to set for it.
     const environments: Record<string, (dir: string) => Promise<Record<string, string>>> = {
