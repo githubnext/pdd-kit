@@ -9,7 +9,6 @@ import { describeFStarOutput, fstarEnvironmentNotes, pulseLibraries, scanFStarSo
 import { UsageError, type ToolHelp } from "../tool-help.ts";
 import type { BackendGate, BackendTool } from "../types.ts";
 import { justifiedLine } from "../../trust/ledger.ts";
-import { nearestPlaces } from "../sought.ts";
 import { fileWords, trustGateTool, trustTool } from "../trust-kit/tools.ts";
 import { cMarkers } from "./markers.ts";
 import { releaseBin, releaseChecksums } from "./archives.ts";
@@ -210,6 +209,7 @@ const trustHelp: ToolHelp = {
 
 /** The gate itself hands back every file PAL's and the build's preprocessors opened, the C files and spec headers among them. */
 const trust = trustTool("pulse-c", trustHelp, async (args, root) => {
+  const { nearestPlaces } = await import("../sought.ts");
   // PAL and the gate take a file's flags from the nearest folder that holds either, a compile_commands.json first.
   const places = fileWords(args, ["--root", "--run", "--spec", "--spec-out"]).flatMap(file => nearestPlaces(["compile_commands.json", "compile_flags.txt"], dirname(resolve(file)), root));
   return { read: [], sought: places.filter(path => basename(path) === "compile_flags.txt" && !existsSync(join(dirname(path), "compile_commands.json"))) };
