@@ -42,7 +42,7 @@ import { findUnzipLines, unzipLine } from "../unzip-rules.ts";
 import { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset, type DeriveEntry, type Expansion, type HygieneRecord } from "./derives.ts";
 import { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, headReads, implSelfWritten, implsIn, implTrait, implTraitWritten, macroDefinitions, placesOf, withoutGenerics, type ExpandedItem, type GhostScope, type ImplHead } from "./expand.ts";
 import { itemHeads } from "./expand-rules.ts";
-import { listedName, loggedDrop, loggedIdentity, readImplHeads, renamedIdentity, sameImpl, surelyPaths, writtenIdentity, type ImplIdentity, type ResolvedHead } from "./impl-heads.ts";
+import { listedName, loggedDrop, loggedIdentity, readImplHeads, renamedIdentity, sameImpl, surelyPaths, vagueIdentity, writtenIdentity, type ImplIdentity, type ResolvedHead } from "./impl-heads.ts";
 import { attributeReach, justify, linkingAttributes, listWord, linkingPlaces, buildOnlyAttributes, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, sourceTrust, traitImpls, unmatchedLinking, type ResolvedPlaces, type Source, type Told } from "./justify.ts";
 import { closingBracket, lineOf } from "./rust-text-rules.ts";
 import { closingCount, driftOf, isErrorLine, runCut } from "./account-run-rules.ts";
@@ -1915,7 +1915,8 @@ type RanMacro = { kind: string; path: string; source: Source; start: number; end
  * Whether a macro was given the tokens of the impl at a place of the sources, by rustc's record of each macro it ran
  * (`ran`, those a macro's own rule calls among them): a call around it, or an attribute on it or on what encloses it. Such
  * a macro can write the impl's attributes, the account's mark among them, on another impl, and other tokens where the
- * impl's were. Rust's own macros and Verus's write what they are given as it stands.
+ * impl's were, or where its own tokens end, which is where an impl right after them starts. Rust's own macros and
+ * Verus's write what they are given as it stands.
  */
 function handedOver(ran: readonly RanMacro[], metadata: CargoMetadata): (site: { source: Source; at: number }) => boolean {
   const reaches = new Map<Source, { start: number; end: number }[]>();
@@ -1927,7 +1928,7 @@ function handedOver(ran: readonly RanMacro[], metadata: CargoMetadata): (site: {
     const attribute = kind === "Bang" ? undefined : written.get(source)!.filter(entry => entry.start <= start && start < entry.end).at(-1);
     reaches.set(source, [...reaches.get(source) ?? [], attribute === undefined ? { start, end } : attributeReach(source.code, attribute)]);
   }
-  return ({ source, at }) => (reaches.get(source) ?? []).some(reach => reach.start <= at && at < reach.end);
+  return ({ source, at }) => (reaches.get(source) ?? []).some(reach => reach.start <= at && at <= reach.end);
 }
 
 /**
@@ -1979,8 +1980,8 @@ async function nameImpls(heads: readonly { impl: CompiledImpl; head: ImplHead; t
     if (unpinned !== undefined) impl.unpinned = unpinned;
     // A path into a crate whose name another has too, as a binary often has its library's, doesn't say which it is in.
     const several = (name: string) => sharedCrateName(name, metadata) || flags[0] === "--bin" && name === crateName && metadata.packages.some(entry => libraryName(entry) === name);
-    const identity = writtenIdentity(head.head, names.paths.map(path => several(path.means.split("::")[0]!) ? { ...path, vague: true } : path), names.trait);
-    if (identity !== undefined) impl.identity = identity;
+    const identity = writtenIdentity(head.head, names.paths, names.trait);
+    if (identity !== undefined) impl.identity = vagueIdentity(identity, several);
   }
   return undefined;
 }

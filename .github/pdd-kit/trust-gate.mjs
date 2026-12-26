@@ -35012,7 +35012,7 @@ function itemOf(text) {
         return { index: Number(index), holds, module, impl, bodies: new Map() };
     // Copies, so that the little kept of a tree doesn't hold all of it in memory.
     const kept = (part) => Buffer.from(part).toString();
-    return { index: Number(index), holds, module, impl, node: kept(node), bodies: impl ? new Map([...bodies].map(([number, body]) => [number, kept(body)])) : new Map() };
+    return { index: Number(index), holds, module, impl, node: kept(node), bodies: new Map([...bodies].map(([number, body]) => [number, kept(body)])) };
 }
 /** Whether the type a path at `lines[path.at]` is projected from, `<X as Trait>::Item`, names one of the impl's own parameters. */
 function projectedFromParameter(lines, path) {
@@ -35071,6 +35071,19 @@ async function readImplHeads(tree) {
         }
         return follow(named[0]);
     };
+    /** The type an alias of the crate without parameters stands for. */
+    const aliased = (local) => {
+        const { node, bodies = new Map() } = items.get(local) ?? {};
+        const lines = node?.split("\n") ?? [];
+        const start = lines.indexOf(`${" ".repeat(20)}Ty {`);
+        return start < 0 || !lines.includes(`${" ".repeat(24)}params: [],`) ? { unread: true } : treeType(lines, start, bodies, path => {
+            if (path.kind === "TyAlias" && path.local !== undefined && !path.hasArguments)
+                return aliased(path.local);
+            if (!["Struct", "Enum", "Union", "PrimTy"].includes(path.kind) || undistinguished.test(path.means))
+                return { unread: true };
+            return { name: path.means, args: [], ...path.local === undefined || inModules.has(path.local) ? {} : { vague: true } };
+        });
+    };
     const heads = [];
     const read = new Set();
     let unread = false;
@@ -35107,8 +35120,10 @@ async function readImplHeads(tree) {
                 const [written, full] = projected ? [path.written, means].map(name => name.split("::").slice(0, -1).join("::")) : [path.written, means];
                 const exact = !projected && !("why" in followed) && ["Trait", "Struct", "Enum", "Union", "PrimTy"].includes(followed.kind);
                 const vague = !("why" in followed) && followed.local !== undefined && !inModules.has(followed.local);
-                if (!head.paths.some(other => other.written === written && other.means === full && other.exact === exact && (other.vague === true) === vague))
-                    head.paths.push({ written, means: full, exact, ...vague ? { vague } : {} });
+                if (!head.paths.some(other => other.written === written && other.means === full && other.exact === exact && (other.vague === true) === vague)) {
+                    const type = "why" in followed && path.local !== undefined && !path.hasArguments ? aliased(path.local) : undefined;
+                    head.paths.push({ written, means: full, exact, ...vague ? { vague } : {}, ...type === undefined ? {} : { type } });
+                }
             }
         }
         const trait = pathsOf(node.slice(of + 1, self).split("\n"))[0];
@@ -35142,6 +35157,59 @@ const unread = { unread: true };
 const primitives = new Set(["bool", "char", "str", "f16", "f32", "f64", "f128", ...["8", "16", "32", "64", "128", "size"].flatMap(size => [`i${size}`, `u${size}`])]);
 /** Whether a trailing argument is the allocator the standard library's own types take when the code writes none. */
 const defaultAllocator = (type) => "name" in type && type.name === "alloc::alloc::Global";
+/**
+ * The type the `Ty {` at `lines[start]` of a tree is, with `bodies` those of its item, by number: a type by name, which
+ * `named` tells from its path, its arguments left out, or a reference, slice, array or tuple of such. Any other isn't read.
+ */
+function treeType(lines, start, bodies, named) {
+    const indent = indentOf(lines[start]);
+    let end = start + 1;
+    while (end < lines.length && indentOf(lines[end]) > indent)
+        end++;
+    /** The lines of the type `depth` further in than it, and what stands there. */
+    const at = (depth) => Array.from({ length: end - start }, (_, index) => start + index).filter(index => indentOf(lines[index]) === indent + depth).map(index => ({ index, text: lines[index].trimStart() }));
+    const typeAt = ({ index }) => treeType(lines, index, bodies, named);
+    const kind = /^kind: (\w+)\($/.exec(at(4).find(({ text }) => text.startsWith("kind: "))?.text ?? "")?.[1];
+    const inside = at(8);
+    if (kind === "Slice" && inside[0]?.text === "Ty {")
+        return { name: "[]", args: [typeAt(inside[0])] };
+    if (kind === "Array" && inside[0]?.text === "Ty {")
+        return { name: "[;]", args: [typeAt(inside[0]), treeConst(lines.slice(inside[0].index, end), bodies)] };
+    if (kind === "Tup")
+        return { name: "()", args: at(12).filter(({ text }) => text === "Ty {").map(typeAt) };
+    if (kind === "Ref") {
+        const [type, mutable] = [at(12).find(({ text }) => text === "ty: Ty {"), at(12).find(({ text }) => text.startsWith("mutbl: "))?.text];
+        return type === undefined || mutable === undefined ? unread : { name: mutable === "mutbl: Mut," ? "&mut" : "&", args: [typeAt(type)] };
+    }
+    // `Resolved(None, Path { … })`: with a type in place of the `None`, it is a projection.
+    if (kind !== "Path" || inside[0]?.text !== "Resolved(" || at(12)[0]?.text !== "None,")
+        return unread;
+    const path = pathsOf(lines.slice(start, end))[0];
+    const type = path === undefined ? unread : named(path);
+    if (path === undefined || !path.hasArguments || !("name" in type))
+        return type;
+    // A segment's arguments, `args: Some(GenericArgs { args: [ … ] })`: only the last segment of a type's path has any.
+    const lists = at(32).filter(({ text }) => text.startsWith("args: ["));
+    if (lists.length !== 1 || at(32).some(({ text }) => /^(?:constraints: \[$|parenthesized: (?!No,))/.test(text)))
+        return unread;
+    const args = at(36).filter(({ index }) => index > lists[0].index);
+    return { ...type, args: args.flatMap(({ index, text }) => {
+            if (text === "Lifetime(" || !text.endsWith("("))
+                return [];
+            if (text === "Type(" && lines[index + 1].trimStart() === "Ty {")
+                return [typeAt({ index: index + 1 })];
+            let last = index + 1;
+            while (indentOf(lines[last]) > indent + 36)
+                last++;
+            return [text === "Const(" ? treeConst(lines.slice(index, last), bodies) : unread];
+        }) };
+}
+/** The const argument `lines`, a part of a tree, end in, when its body is a whole number and nothing else. */
+function treeConst(lines, bodies) {
+    const body = referencesOf(`${lines.join("\n")}\n`).at(-1)?.body;
+    const value = /^ {12}value: Expr \{\n[^\n]*\n {16}kind: Lit\(\n {20}Spanned \{\n {24}node: Int\(\n {28}Pu128\(\n {32}(\d+),\n/m.exec(bodies.get(body ?? "") ?? "")?.[1];
+    return value === undefined ? unread : { name: value, args: [] };
+}
 /** Whether two types, consts or traits of two heads are the same, differ, or can't be told apart from here. */
 function sameType(one, other) {
     if ("unread" in one || "unread" in other)
@@ -35203,7 +35271,7 @@ const written = new RegExp(`^((?:(?:::)?${ident}|\\$crate)(?:::${ident})*)(?:<(.
 /**
  * The identity of the impl whose head, masked Rust with its comments and literals blanked, is `head`: each path in it is
  * the item rustc resolved it to (`paths`). What isn't a name, a reference, a slice, an array, a tuple or a whole number,
- * such as an alias of more than one type, a projection or an expression, isn't read, and neither is a path that two
+ * such as another crate's alias, a projection or an expression, isn't read, and neither is a path that two
  * places of the head write alike and mean differently. Its trait is `resolved`, however the code writes it.
  */
 function writtenIdentity(head, paths, resolved) {
@@ -35265,6 +35333,8 @@ function writtenIdentity(head, paths, resolved) {
         const means = paths.filter(entry => entry.written === name);
         if (means.length === 0)
             return list === undefined && primitives.has(name) ? { name, args } : unread;
+        if (means.length === 1 && means[0].type !== undefined)
+            return list === undefined ? means[0].type : unread;
         if (means.length > 1 || !means[0].exact || undistinguished.test(means[0].means))
             return unread;
         return { name: means[0].means, args, ...means[0].vague ? { vague: true } : {} };
@@ -35345,6 +35415,11 @@ function loggedDrop(trait, self) {
 /** `identity` with each name read back through `back`. */
 function renamedIdentity(identity, back) {
     const type = (one) => "unread" in one ? one : "parameter" in one ? { parameter: back(one.parameter) } : { ...one, name: back(one.name), args: one.args.map(type) };
+    return { trait: type(identity.trait), types: identity.types.map(type) };
+}
+/** `identity` with each name `vague` that leads into a crate which isn't the only one of its name, by `several`. */
+function vagueIdentity(identity, several) {
+    const type = (one) => !("name" in one) ? one : { ...one, args: one.args.map(type), ...one.name.includes("::") && several(one.name.split("::")[0]) ? { vague: true } : {} };
     return { trait: type(identity.trait), types: identity.types.map(type) };
 }
 /**
@@ -35434,7 +35509,7 @@ function listedName(text, paths) {
     const beside = paths.filter(({ written }) => !placed.has(written)).map(({ written, means }) => `${written} = ${means}`);
     return `${words}${beside.length ? ` (${beside.join(", ")})` : ""}`.trim().replace(/\s+/g, " ").replaceAll("#", "\\u{23}");
 }
-return { readImplHeads, sameType, sameImpl, writtenIdentity, loggedIdentity, loggedDrop, renamedIdentity, surelyPaths, listedName };
+return { readImplHeads, sameType, sameImpl, writtenIdentity, loggedIdentity, loggedDrop, renamedIdentity, vagueIdentity, surelyPaths, listedName };
 })();
 
 // attribute-rules.ts
@@ -36874,8 +36949,8 @@ function macroBodies(code) {
 const inertAttribute = /^\s*(?:allow|warn|deny|forbid|expect|cfg|doc|deprecated|must_use|inline|cold|repr|non_exhaustive|macro_export|macro_use|feature|no_std|no_main|recursion_limit|type_length_limit|crate_type|crate_name)\s*(?:[=(]|$)/;
 /** The clauses of a Verus function's contract, whose expressions can hold braces before the body's. */
 const clauseWord = /(?:requires|ensures|default_ensures|returns|recommends|decreases|opens_invariants|no_unwind|invariant|atomically|via|when|with|by)(?![A-Za-z0-9_])/y;
-/** What can only be past an item, right after one of its braces: nothing, the end of what encloses it, an attribute, or a word that starts an item and continues no expression. */
-const pastItem = /^\s*(?:$|[)\]}#]|(?:pub|fn|mod|impl|trait|struct|enum|union|type|use|static|const|extern|async|default|macro_rules|proof|spec|exec|open|closed|uninterp|broadcast|tracked|ghost|global)(?![A-Za-z0-9_]))/;
+/** What can only be past an item, the first token after one of its braces: nothing, the end of what encloses it, an attribute, or a word that starts an item and continues no expression. */
+const pastItem = /\s*(?:$|[)\]}#]|(?:pub|fn|mod|impl|trait|struct|enum|union|type|use|static|const|extern|async|default|macro_rules|proof|spec|exec|open|closed|uninterp|broadcast|tracked|ghost|global)(?![A-Za-z0-9_]))/y;
 /**
  * Where the item, statement or expression that starts at `at` of masked Rust `code` may last end: at its body's brace or
  * its `;`, or where what encloses it ends. A brace of a function with a contract may be the contract's, so it ends one
@@ -36901,8 +36976,11 @@ function itemEnd(code, at) {
             if (brackets === 0)
                 return at;
             brackets--;
-            if (char === "}" && brackets === 0 && angles === 0 && bodied && (!contract || pastItem.test(code.slice(at + 1, at + 400))))
-                return at + 1;
+            if (char === "}" && brackets === 0 && angles === 0 && bodied) {
+                pastItem.lastIndex = at + 1;
+                if (!contract || pastItem.test(code))
+                    return at + 1;
+            }
         }
         else if (brackets > 0)
             continue;
@@ -41223,7 +41301,7 @@ const { findUnzipLines, unzipLine } = module_backends_unzip_rules;
 const { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset } = module_backends_verus_derives;
 const { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, headReads, implSelfWritten, implsIn, implTrait, implTraitWritten, macroDefinitions, placesOf, withoutGenerics } = module_backends_verus_expand;
 const { itemHeads } = module_backends_verus_expand_rules;
-const { listedName, loggedDrop, loggedIdentity, readImplHeads, renamedIdentity, sameImpl, surelyPaths, writtenIdentity } = module_backends_verus_impl_heads;
+const { listedName, loggedDrop, loggedIdentity, readImplHeads, renamedIdentity, sameImpl, surelyPaths, vagueIdentity, writtenIdentity } = module_backends_verus_impl_heads;
 const { attributeReach, justify, linkingAttributes, listWord, linkingPlaces, buildOnlyAttributes, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, sourceTrust, traitImpls, unmatchedLinking } = module_backends_verus_justify;
 const { closingBracket, lineOf } = module_backends_verus_rust_text_rules;
 const { closingCount, driftOf, isErrorLine, runCut } = module_backends_verus_account_run_rules;
@@ -43110,7 +43188,8 @@ async function compiledImpls(crate, packageName, crateName, flags, edition, run,
  * Whether a macro was given the tokens of the impl at a place of the sources, by rustc's record of each macro it ran
  * (`ran`, those a macro's own rule calls among them): a call around it, or an attribute on it or on what encloses it. Such
  * a macro can write the impl's attributes, the account's mark among them, on another impl, and other tokens where the
- * impl's were. Rust's own macros and Verus's write what they are given as it stands.
+ * impl's were, or where its own tokens end, which is where an impl right after them starts. Rust's own macros and
+ * Verus's write what they are given as it stands.
  */
 function handedOver(ran, metadata) {
     const reaches = new Map();
@@ -43124,7 +43203,7 @@ function handedOver(ran, metadata) {
         const attribute = kind === "Bang" ? undefined : written.get(source).filter(entry => entry.start <= start && start < entry.end).at(-1);
         reaches.set(source, [...reaches.get(source) ?? [], attribute === undefined ? { start, end } : attributeReach(source.code, attribute)]);
     }
-    return ({ source, at }) => (reaches.get(source) ?? []).some(reach => reach.start <= at && at < reach.end);
+    return ({ source, at }) => (reaches.get(source) ?? []).some(reach => reach.start <= at && at <= reach.end);
 }
 /**
  * How many minutes rustc may take to print the names of one crate. It takes seconds for a crate of a few megabytes; the
@@ -43183,9 +43262,9 @@ async function nameImpls(heads, where, packageName, crateName, flags, run, metad
             impl.unpinned = unpinned;
         // A path into a crate whose name another has too, as a binary often has its library's, doesn't say which it is in.
         const several = (name) => sharedCrateName(name, metadata) || flags[0] === "--bin" && name === crateName && metadata.packages.some(entry => libraryName(entry) === name);
-        const identity = writtenIdentity(head.head, names.paths.map(path => several(path.means.split("::")[0]) ? { ...path, vague: true } : path), names.trait);
+        const identity = writtenIdentity(head.head, names.paths, names.trait);
         if (identity !== undefined)
-            impl.identity = identity;
+            impl.identity = vagueIdentity(identity, several);
     }
     return undefined;
 }

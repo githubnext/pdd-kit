@@ -2218,6 +2218,10 @@ test("an attribute reaches past the body of the function it is on, whatever brac
             assert.ok(rest === after || after === "verus_specs();" && contract !== "" && rest === "", `${contract} … ${after}: ${rest}`);
         }
     }
+    const long = `/* ${"a long comment. ".repeat(400)} */`;
+    assert.equal(reach(`#[dep::m] fn held(x: u64) requires if x == 1 { true } ${long} else { false }, ${body} fn next() {}`), "fn next() {}");
+    assert.equal(reach(`#[dep::m] fn held(x: u64) requires if x == 1 { true } else { false }, ${body} ${long} fn next() {}`), `${long} fn next() {}`);
+    assert.equal(reach(`#[dep::m] fn held(x: u64) requires if x == 1 { true } else { false }, ${body} ${long} odd {}`), "", "it can't be told");
     assert.equal(reach(`mod m { #[dep::m] fn held() ensures S { a: 1 } == s ${body} odd {} } fn out() {}`), "} fn out() {}", "to the end of the module");
     assert.equal(reach("#[dep::m] impl A for C<{ 1 }> { } struct N;"), "struct N;");
     assert.equal(reach("#[dep::m] mod a; mod b {}"), "mod b {}");
@@ -2294,10 +2298,21 @@ test("real Verus: a macro that writes a verified impl where the source writes an
     }
     // One macro_rules! writes both, so both stand at one place: what Verus's log says of the one it verified tells which it is, or can't.
     const calls = (bytes: string, array: string) => lib(`pub type Bytes = Vec<u8>;\nverus! { pub const SIZE: usize = 4; }\nmacro_rules! plain { ($($held:tt)*) => { $($held)* } }\nmacro_rules! from { ($t:ty, $($by:tt)*) => { $($by)* { impl Tag<$t> for T { fn f(&self) -> u64 { 1 } } } } }\nfrom!(Bytes, ${bytes}!);\npub mod keys { use super::*; from!([u8; SIZE], ${array}!); }\n`);
-    for (const [files, count] of [[calls("verus", "verus"), 0], [calls("verus", "plain"), 1], [calls("plain", "verus"), 2]] as const) {
+    const either = calls("plain", "verus")["lib.rs"].replace("from!(Bytes,", "from!(<u8 as Pick>::X,");
+    for (const [files, count] of [[calls("verus", "verus"), 0], [calls("verus", "plain"), 1], [calls("plain", "verus"), 1], [lib(either), 2]] as const) {
         const said = await account(files);
         assert.equal(said.filter(line => /^MISSING {4}trait impl Tag</.test(line)).length, count, said.join("\n"));
     }
+
+    // An alias is the type it stands for, so what a macro was handed whole is still told from another in its place.
+    const spec = "pub type Bytes = Vec<u8>;\npub type Key = ([u8; 4], Option<Bytes>);\nverus! { pub trait Sp<K> { spec fn s(&self) -> int; } pub trait Bare<K> {} }\npub mod twins { use vstd::prelude::*; verus! { pub trait Bare<K> { spec fn s(&self) -> bool; } } }\nmacro_rules! whole { ($($i:tt)*) => { verus! { $($i)* } } }\n";
+    const ours = async (text: string, count: number) => {
+        const said = await account(lib(`${spec}${text}`));
+        assert.equal(said.filter(line => /^MISSING {4}trait impl (?:Sp|Bare)</.test(line)).length, count, said.join("\n"));
+        assert.doesNotMatch(said.join("\n"), /^(?:UNEXPANDED|NOT VERIFIED|UNREAD)/m);
+    };
+    await ours("whole! { impl Sp<Bytes> for U { open spec fn s(&self) -> int { 1 } } impl Sp<Key> for U { open spec fn s(&self) -> int { 2 } } }\n", 0);
+    await ours("#[place_macros::ghost(twins::Bare<Bytes> for U)]\nimpl Bare<Bytes> for U {}\n", 1);
 
     // A type in a function's body, or in a binary's crate, prints as one of another module or of the library does.
     const missing = async (files: Record<string, string>, count: number) => {
@@ -2319,6 +2334,11 @@ test("real Verus: a macro that writes a verified impl where the source writes an
     const twin = (text: string) => lib(`use vstd::prelude::*;\nverus! { pub struct T; pub fn one() -> (r: u64) ensures r == 1 { 1 } }\npub mod other { use vstd::prelude::*; verus! { pub trait Unpin { spec fn s(&self) -> bool; } } }\n${text}`);
     const ghost = await account(twin("#[place_macros::ghost(other::Unpin for T)]\nimpl Unpin for T {}\n"));
     assert.match(ghost.join("\n"), /^MISSING {4}trait impl Unpin for base_probe::T, a trait rustc uses on its own/m);
+    // Where another item ends is where the next one starts.
+    const next = await account(twin("#[place_macros::ghost_next(other::Unpin for T)]\npub struct Z;impl Unpin for T {}\n"));
+    assert.match(next.join("\n"), /^MISSING {4}trait impl Unpin for base_probe::T, a trait rustc uses on its own/m);
+    const after = await account(twin("verus! {\n#[place_macros::same]\npub struct Z;impl other::Unpin for T { open spec fn s(&self) -> bool { true } }\n}\n"));
+    assert.equal(after.at(-1), justifiedLine, after.join("\n"));
     const own = await account(twin("verus! {\n#[place_macros::same]\nimpl other::Unpin for T { open spec fn s(&self) -> bool { true } }\n}\n"));
     assert.equal(own.at(-1), justifiedLine, own.join("\n"));
 });

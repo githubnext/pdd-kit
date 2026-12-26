@@ -337,8 +337,8 @@ const inertAttribute = /^\s*(?:allow|warn|deny|forbid|expect|cfg|doc|deprecated|
 /** The clauses of a Verus function's contract, whose expressions can hold braces before the body's. */
 const clauseWord = /(?:requires|ensures|default_ensures|returns|recommends|decreases|opens_invariants|no_unwind|invariant|atomically|via|when|with|by)(?![A-Za-z0-9_])/y;
 
-/** What can only be past an item, right after one of its braces: nothing, the end of what encloses it, an attribute, or a word that starts an item and continues no expression. */
-const pastItem = /^\s*(?:$|[)\]}#]|(?:pub|fn|mod|impl|trait|struct|enum|union|type|use|static|const|extern|async|default|macro_rules|proof|spec|exec|open|closed|uninterp|broadcast|tracked|ghost|global)(?![A-Za-z0-9_]))/;
+/** What can only be past an item, the first token after one of its braces: nothing, the end of what encloses it, an attribute, or a word that starts an item and continues no expression. */
+const pastItem = /\s*(?:$|[)\]}#]|(?:pub|fn|mod|impl|trait|struct|enum|union|type|use|static|const|extern|async|default|macro_rules|proof|spec|exec|open|closed|uninterp|broadcast|tracked|ghost|global)(?![A-Za-z0-9_]))/y;
 
 /**
  * Where the item, statement or expression that starts at `at` of masked Rust `code` may last end: at its body's brace or
@@ -362,7 +362,10 @@ function itemEnd(code: string, at: number): number {
     else if (")]}".includes(char)) {
       if (brackets === 0) return at;
       brackets--;
-      if (char === "}" && brackets === 0 && angles === 0 && bodied && (!contract || pastItem.test(code.slice(at + 1, at + 400)))) return at + 1;
+      if (char === "}" && brackets === 0 && angles === 0 && bodied) {
+        pastItem.lastIndex = at + 1;
+        if (!contract || pastItem.test(code)) return at + 1;
+      }
     } else if (brackets > 0) continue;
     else if (char === ";") return at + 1;
     else if (contract) continue;

@@ -15,9 +15,10 @@ import { readVirPath, rustName, type RustName, type VirNode, type VirPathText } 
  * type by name (its arguments left out), and each path its head writes with the full path of the item it `means`, and
  * whether it names just that trait or type (`exact`), no alias of more or projection. A `vague` one is of a body, whose
  * items rustc prints as it does a module's of the body's name, or of a crate that isn't the only one of its name: another
- * item can print the same. `unpinned` says why the head can't be told whole, when it can't.
+ * item can print the same. An alias of the crate has the `type` it stands for. `unpinned` says why the head can't be told
+ * whole, when it can't.
  */
-export type ResolvedHead = { unsafe: boolean; written: string; writtenSelf: string; trait: RustName; self?: RustName; paths: { written: string; means: string; exact: boolean; vague?: boolean }[]; unpinned?: string };
+export type ResolvedHead = { unsafe: boolean; written: string; writtenSelf: string; trait: RustName; self?: RustName; paths: { written: string; means: string; exact: boolean; vague?: boolean; type?: HeadType }[]; unpinned?: string };
 
 /** One path of a tree: what it resolved to, its kind (`Struct`, `TyAlias`, `PrimTy`) and full path, and the index of a local item. */
 type Path = { written: string; kind: string; means: string; local?: number; hasArguments: boolean; indent: number; at: number };
@@ -100,7 +101,7 @@ function itemOf(text: string): Item | undefined {
   if (!impl && !node.includes(`\n${" ".repeat(16)}kind: TyAlias(\n`)) return { index: Number(index), holds, module, impl, bodies: new Map() };
   // Copies, so that the little kept of a tree doesn't hold all of it in memory.
   const kept = (part: string) => Buffer.from(part).toString();
-  return { index: Number(index), holds, module, impl, node: kept(node), bodies: impl ? new Map([...bodies].map(([number, body]) => [number, kept(body)])) : new Map() };
+  return { index: Number(index), holds, module, impl, node: kept(node), bodies: new Map([...bodies].map(([number, body]) => [number, kept(body)])) };
 }
 
 /** Whether the type a path at `lines[path.at]` is projected from, `<X as Trait>::Item`, names one of the impl's own parameters. */
@@ -157,6 +158,18 @@ export async function readImplHeads(tree: AsyncIterable<string> | Iterable<strin
     return follow(named[0]!);
   };
 
+  /** The type an alias of the crate without parameters stands for. */
+  const aliased = (local: number): HeadType => {
+    const { node, bodies = new Map<string, string>() } = items.get(local) ?? {};
+    const lines = node?.split("\n") ?? [];
+    const start = lines.indexOf(`${" ".repeat(20)}Ty {`);
+    return start < 0 || !lines.includes(`${" ".repeat(24)}params: [],`) ? { unread: true } : treeType(lines, start, bodies, path => {
+      if (path.kind === "TyAlias" && path.local !== undefined && !path.hasArguments) return aliased(path.local);
+      if (!["Struct", "Enum", "Union", "PrimTy"].includes(path.kind) || undistinguished.test(path.means)) return { unread: true };
+      return { name: path.means, args: [], ...path.local === undefined || inModules.has(path.local) ? {} : { vague: true as const } };
+    });
+  };
+
   const heads: ResolvedHead[] = [];
   const read = new Set<number>();
   let unread = false;
@@ -186,7 +199,10 @@ export async function readImplHeads(tree: AsyncIterable<string> | Iterable<strin
         const [written, full] = projected ? [path.written, means].map(name => name.split("::").slice(0, -1).join("::")) as [string, string] : [path.written, means];
         const exact = !projected && !("why" in followed) && ["Trait", "Struct", "Enum", "Union", "PrimTy"].includes(followed.kind);
         const vague = !("why" in followed) && followed.local !== undefined && !inModules.has(followed.local);
-        if (!head.paths.some(other => other.written === written && other.means === full && other.exact === exact && (other.vague === true) === vague)) head.paths.push({ written, means: full, exact, ...vague ? { vague } : {} });
+        if (!head.paths.some(other => other.written === written && other.means === full && other.exact === exact && (other.vague === true) === vague)) {
+          const type = "why" in followed && path.local !== undefined && !path.hasArguments ? aliased(path.local) : undefined;
+          head.paths.push({ written, means: full, exact, ...vague ? { vague } : {}, ...type === undefined ? {} : { type } });
+        }
       }
     }
     const trait = pathsOf(node.slice(of + 1, self).split("\n"))[0];
@@ -232,6 +248,51 @@ const primitives = new Set(["bool", "char", "str", "f16", "f32", "f64", "f128", 
 
 /** Whether a trailing argument is the allocator the standard library's own types take when the code writes none. */
 const defaultAllocator = (type: HeadType) => "name" in type && type.name === "alloc::alloc::Global";
+
+/**
+ * The type the `Ty {` at `lines[start]` of a tree is, with `bodies` those of its item, by number: a type by name, which
+ * `named` tells from its path, its arguments left out, or a reference, slice, array or tuple of such. Any other isn't read.
+ */
+function treeType(lines: readonly string[], start: number, bodies: ReadonlyMap<string, string>, named: (path: Path) => HeadType): HeadType {
+  const indent = indentOf(lines[start]!);
+  let end = start + 1;
+  while (end < lines.length && indentOf(lines[end]!) > indent) end++;
+  /** The lines of the type `depth` further in than it, and what stands there. */
+  const at = (depth: number) => Array.from({ length: end - start }, (_, index) => start + index).filter(index => indentOf(lines[index]!) === indent + depth).map(index => ({ index, text: lines[index]!.trimStart() }));
+  const typeAt = ({ index }: { index: number }) => treeType(lines, index, bodies, named);
+  const kind = /^kind: (\w+)\($/.exec(at(4).find(({ text }) => text.startsWith("kind: "))?.text ?? "")?.[1];
+  const inside = at(8);
+  if (kind === "Slice" && inside[0]?.text === "Ty {") return { name: "[]", args: [typeAt(inside[0])] };
+  if (kind === "Array" && inside[0]?.text === "Ty {") return { name: "[;]", args: [typeAt(inside[0]), treeConst(lines.slice(inside[0].index, end), bodies)] };
+  if (kind === "Tup") return { name: "()", args: at(12).filter(({ text }) => text === "Ty {").map(typeAt) };
+  if (kind === "Ref") {
+    const [type, mutable] = [at(12).find(({ text }) => text === "ty: Ty {"), at(12).find(({ text }) => text.startsWith("mutbl: "))?.text];
+    return type === undefined || mutable === undefined ? unread : { name: mutable === "mutbl: Mut," ? "&mut" : "&", args: [typeAt(type)] };
+  }
+  // `Resolved(None, Path { … })`: with a type in place of the `None`, it is a projection.
+  if (kind !== "Path" || inside[0]?.text !== "Resolved(" || at(12)[0]?.text !== "None,") return unread;
+  const path = pathsOf(lines.slice(start, end))[0];
+  const type = path === undefined ? unread : named(path);
+  if (path === undefined || !path.hasArguments || !("name" in type)) return type;
+  // A segment's arguments, `args: Some(GenericArgs { args: [ … ] })`: only the last segment of a type's path has any.
+  const lists = at(32).filter(({ text }) => text.startsWith("args: ["));
+  if (lists.length !== 1 || at(32).some(({ text }) => /^(?:constraints: \[$|parenthesized: (?!No,))/.test(text))) return unread;
+  const args = at(36).filter(({ index }) => index > lists[0]!.index);
+  return { ...type, args: args.flatMap(({ index, text }): HeadType[] => {
+    if (text === "Lifetime(" || !text.endsWith("(")) return [];
+    if (text === "Type(" && lines[index + 1]!.trimStart() === "Ty {") return [typeAt({ index: index + 1 })];
+    let last = index + 1;
+    while (indentOf(lines[last]!) > indent + 36) last++;
+    return [text === "Const(" ? treeConst(lines.slice(index, last), bodies) : unread];
+  }) };
+}
+
+/** The const argument `lines`, a part of a tree, end in, when its body is a whole number and nothing else. */
+function treeConst(lines: readonly string[], bodies: ReadonlyMap<string, string>): HeadType {
+  const body = referencesOf(`${lines.join("\n")}\n`).at(-1)?.body;
+  const value = /^ {12}value: Expr \{\n[^\n]*\n {16}kind: Lit\(\n {20}Spanned \{\n {24}node: Int\(\n {28}Pu128\(\n {32}(\d+),\n/m.exec(bodies.get(body ?? "") ?? "")?.[1];
+  return value === undefined ? unread : { name: value, args: [] };
+}
 
 /** Whether two types, consts or traits of two heads are the same, differ, or can't be told apart from here. */
 export function sameType(one: HeadType, other: HeadType): "same" | "differs" | "unknown" {
@@ -290,7 +351,7 @@ const written = new RegExp(`^((?:(?:::)?${ident}|\\$crate)(?:::${ident})*)(?:<(.
 /**
  * The identity of the impl whose head, masked Rust with its comments and literals blanked, is `head`: each path in it is
  * the item rustc resolved it to (`paths`). What isn't a name, a reference, a slice, an array, a tuple or a whole number,
- * such as an alias of more than one type, a projection or an expression, isn't read, and neither is a path that two
+ * such as another crate's alias, a projection or an expression, isn't read, and neither is a path that two
  * places of the head write alike and mean differently. Its trait is `resolved`, however the code writes it.
  */
 export function writtenIdentity(head: string, paths: ResolvedHead["paths"], resolved: RustName): ImplIdentity | undefined {
@@ -339,6 +400,7 @@ export function writtenIdentity(head: string, paths: ResolvedHead["paths"], reso
     if (list === undefined && name === "Self") return self;
     const means = paths.filter(entry => entry.written === name);
     if (means.length === 0) return list === undefined && primitives.has(name) ? { name, args } : unread;
+    if (means.length === 1 && means[0]!.type !== undefined) return list === undefined ? means[0]!.type : unread;
     if (means.length > 1 || !means[0]!.exact || undistinguished.test(means[0]!.means)) return unread;
     return { name: means[0]!.means, args, ...means[0]!.vague ? { vague: true as const } : {} };
   };
@@ -416,6 +478,12 @@ export function loggedDrop(trait: VirPathText, self: VirPathText): ImplIdentity 
 /** `identity` with each name read back through `back`. */
 export function renamedIdentity(identity: ImplIdentity, back: (text: string) => string): ImplIdentity {
   const type = (one: HeadType): HeadType => "unread" in one ? one : "parameter" in one ? { parameter: back(one.parameter) } : { ...one, name: back(one.name), args: one.args.map(type) };
+  return { trait: type(identity.trait), types: identity.types.map(type) };
+}
+
+/** `identity` with each name `vague` that leads into a crate which isn't the only one of its name, by `several`. */
+export function vagueIdentity(identity: ImplIdentity, several: (crate: string) => boolean): ImplIdentity {
+  const type = (one: HeadType): HeadType => !("name" in one) ? one : { ...one, args: one.args.map(type), ...one.name.includes("::") && several(one.name.split("::")[0]!) ? { vague: true as const } : {} };
   return { trait: type(identity.trait), types: identity.types.map(type) };
 }
 

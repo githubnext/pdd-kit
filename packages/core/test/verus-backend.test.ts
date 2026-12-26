@@ -1084,6 +1084,31 @@ test("each trait impl's head is read by what rustc resolved it to, in the order 
 });
 
 // The forms on the right are Verus's own, from its log of impls with these heads.
+// Real output of the pinned Rust for the crate beside it (hir/aliases/lib.rs): the forms on the right are Verus's for the same types.
+test("an alias of the crate is the type it stands for, whole: its arguments, references, tuples, slices and arrays, and other aliases in it; one with parameters, or of a projection, an expression or a function pointer, leaves it open", async () => {
+    const heads = (await readImplHeads([await readFile(join(fixtures, "hir", "aliases.hir"), "utf8")]))!;
+    const written = implsIn(await readFile(join(fixtures, "hir", "aliases", "lib.rs"), "utf8"));
+    const u8 = "(Typ Int (IntRange U 8))";
+    const vec = (type: string) => `(Typ Datatype (Dt Path alloc::t%vec::t%Vec) (${type} (Typ Datatype (Dt Path alloc::t%alloc::t%Global) () ())) ())`;
+    const array = (length: number) => `(Typ Primitive (Primitive Array) (${u8} (Typ ConstInt ${length})))`;
+    const forms: Record<string, string> = {
+        Bytes: vec(u8), Nested: `(Typ Datatype (Dt Tuple 2) (${vec(u8)} ${array(3)}) ())`, Lent: `(Typ MutRef (Typ Primitive (Primitive Slice) (${u8})))`,
+        Pair: `(Typ Datatype (Dt Path aliases::t%G) (${u8} (Typ Bool)) ())`, Unit: "(Typ Datatype (Dt Tuple 0) () ())", Many: `(Typ Datatype (Dt Path aliases::t%C) ((Typ ConstInt 4)) ())`,
+    };
+    const open = ["Sizes", "Sum", "Call", "Item", "Of", "Object", "Inner"];
+    const names = [...Object.keys(forms), ...open];
+    assert.equal(heads.length, names.length);
+    for (const [index, name] of names.entries()) {
+        const identity = writtenIdentity(written[index]!.head, heads[index]!.paths, heads[index]!.trait);
+        for (const [other, form] of Object.entries(forms)) {
+            const said = sameImpl(identity, loggedIdentity("aliases::t%Tag" as VirPathText, parseVir(`((Typ Datatype (Dt Path aliases::t%T) () ()) ${form})`)[0]));
+            if (name in forms) assert.equal(said, name === other ? "same" : "differs", `${name}: ${other}`);
+            else assert.notEqual(said, "same", `${name}: ${other}`);
+        }
+    }
+    assert.ok(heads.every(head => head.unpinned !== undefined), "a list line can still not say what an alias stands for");
+});
+
 test("an impl of Verus's log is the one a head writes when its trait, its type and every argument are the same, whatever the head leaves out or calls them; another argument tells two apart, and an alias, a projection or an expression leaves it open", () => {
     const paths = [["Tag", "app::Tag"], ["other::Tag", "app::other::Tag"], ["T", "app::T"], ["R", "app::R"], ["G", "app::G"], ["C", "app::C"], ["Short", "app::T"], ["Num", "u8"], ["Vec", "alloc::vec::Vec"], ["Box", "alloc::boxed::Box"], ["Ghost", "verus_builtin::Ghost"], ["nat", "verus_builtin::nat"], ["r::try::K", "app::try::K"]]
         .map(([written, means]) => ({ written: written!, means: means!, exact: true }));

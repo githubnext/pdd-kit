@@ -57,18 +57,24 @@ pub fn also(head: TokenStream, item: TokenStream) -> TokenStream {
 /// The item, then in its place an impl of `head` that only the verifier compiles, with a spec function alone.
 #[proc_macro_attribute]
 pub fn ghost(head: TokenStream, item: TokenStream) -> TokenStream {
-    let (_, original) = split(item.clone());
-    let start = original[0].span();
-    let inner = match original.last().unwrap() {
-        TokenTree::Group(group) => group.stream().into_iter().next().map_or(start, |token| token.span()),
-        _ => start,
-    };
+    let start = split(item.clone()).1[0].span();
+    [item, ghost_twin(head, start)].into_iter().collect()
+}
+
+/// The same with that impl where the item ends, which is where the next one starts when nothing is between them.
+#[proc_macro_attribute]
+pub fn ghost_next(head: TokenStream, item: TokenStream) -> TokenStream {
+    let end = item.clone().into_iter().last().unwrap().span().end();
+    [item, ghost_twin(head, end)].into_iter().collect()
+}
+
+fn ghost_twin(head: TokenStream, start: Span) -> TokenStream {
     let mut whole: TokenStream = placed("impl".parse().unwrap(), start);
     whole.extend(head);
-    whole.extend(placed("{ open spec fn s(&self) -> bool { true } }".parse().unwrap(), inner));
+    whole.extend(placed("{ open spec fn s(&self) -> bool { true } }".parse().unwrap(), start));
     let mut twin: TokenStream = "#[cfg(verus_keep_ghost)] ::vstd::prelude::verus!".parse().unwrap();
     twin.extend([TokenTree::from(Group::new(Delimiter::Brace, whole))]);
-    [item, twin].into_iter().collect()
+    twin
 }
 
 /// The item without its attributes, then a verified impl of `head` in its place, which has them.
