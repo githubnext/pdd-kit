@@ -277,6 +277,18 @@ export function piecesInOrder(items: ReportedItem[]): Piece[] {
   return pieces;
 }
 
+/**
+ * Whether an impl the build compiles and Verus doesn't verify needs a trust list line of its own: `written` counts the
+ * impls written on its source line, itself among them, and `reported` those Verus's log reports there by their methods.
+ */
+export function implNeedsLine(isUnsafe: boolean, reported: number, written: number): boolean {
+  //@ type reported nat
+  //@ type written nat
+  // An impl Verus doesn't verify goes without a trust list line of its own only when it is safe, Verus's log reports an impl written on its line, and no other impl is written there
+  //@ ensures \result <==> (isUnsafe || reported === 0 || written !== 1)
+  return isUnsafe || reported === 0 || written !== 1;
+}
+
 // The spot functions: exact answers, each proved from the contracts above alone, and each run by trust-list-rules.test.ts.
 // They sit here, beside the reader their contracts name: lsc 0.6.6 writes an imported function's contract into a test
 // module with that reader unqualified and without its module, so a spot in trust-list-rules.test.ts can't build.
@@ -501,4 +513,28 @@ export function spotFirstReportKeys(): Piece[] {
     { id: "external_body", name: "app::first", path: "app::f", assumption: false, ignored: false },
     { id: "external_body", name: "app::second", path: "app::f", assumption: false, ignored: false },
   ]);
+}
+
+// pdd_spot: an unsafe impl needs a line of its own even when the log reports its methods.
+//@ ensures \result === true
+export function spotUnsafeImplNeedsLine(): boolean {
+  return implNeedsLine(true, 1, 1);
+}
+
+// pdd_spot: a safe impl the log reports by its methods needs no second line.
+//@ ensures \result === false
+export function spotReportedImplNeedsNoLine(): boolean {
+  return implNeedsLine(false, 1, 1);
+}
+
+// pdd_spot: a safe impl with no method, which the log doesn't report, needs a line.
+//@ ensures \result === true
+export function spotUnreportedImplNeedsLine(): boolean {
+  return implNeedsLine(false, 0, 1);
+}
+
+// pdd_spot: when two impls are written on one line, neither can be told to be the one the log reports.
+//@ ensures \result === true
+export function spotSharedLineImplsNeedLines(): boolean {
+  return implNeedsLine(false, 1, 2);
 }

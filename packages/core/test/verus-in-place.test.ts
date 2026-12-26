@@ -1,5 +1,5 @@
-import { temporary, withVariables } from "./support/hermetic.ts";
-import "./support/setup.ts";
+import { setVariables, temporary, withVariables } from "./support/hermetic.ts";
+import { personalHomes } from "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { chmod, cp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
@@ -318,6 +318,22 @@ test("every impl of a build's expansion is found wherever it is written, a funct
         { modules: "", direct: false, head: "impl Drop for Bomb", trait: { unsafe: false, trait: "Drop", self: "Bomb" } },
         { modules: "", direct: true, head: "impl Inherent", trait: undefined },
     ], "an impl in a type's place (a return type, an argument) isn't one");
+    const heads = [
+        ["unsafe impl<const N: usize> Fits<{ N }> for Buf<N>", "Fits", "Buf", "Fits<{N}>"],
+        ["unsafe impl Zeroed<{ 1 + 2 }> for T", "Zeroed", "T", "Zeroed<{1+2}>"],
+        ["unsafe impl<X: Q<{ 2 > 1 }>> Send for W<X> where X: Q<{ 3 < 4 }>", "Send", "W", "Send"],
+        ["unsafe impl Tag for [u8; { 1 + 2 }]", "Tag", "[u8; { 1 + 2 }]", "Tag"],
+        ["unsafe impl<F: Fn(u8) -> [u8; 2]> Tag<F> for Box<dyn Fn(u8) -> u8>", "Tag", "Box", "Tag<F>"],
+        ["unsafe impl Tag for for<'a> fn(&'a u8)", "Tag", "for fn(&'a u8)", "Tag"],
+        ["unsafe impl Tag for <A as B>::C where A: B", "Tag", "::C", "Tag"],
+    ] as const;
+    for (const [head, trait, self, written] of heads) {
+        const [impl] = implsIn(`${head} { fn f() {} }\nfn after() {}`);
+        assert.equal(impl?.head, head);
+        assert.equal(impl?.body, "{ fn f() {} }", head);
+        assert.deepEqual(implTrait(head), { unsafe: true, trait, self }, head);
+        assert.equal(implTraitWritten(head), written, head);
+    }
     assert.match(implsIn(text)[0]!.attributes, /#\[doc = "marked"\]/, "the attributes written before it, literals as written");
 });
 
@@ -1763,6 +1779,75 @@ test("real Verus: everyday verus! code passes the account with nothing to justif
     ].join("\n"));
     const imported = await trustAccount(dir, undefined, spawnCommand, verusRelease);
     assert.equal(imported.lines.at(-1), justifiedLine, imported.lines.join("\n"));
+});
+
+test("real Verus: compared with a trust list, the account still holds each SPOT to a verified run and each impl the build compiles unverified to a line, and matches once the list names them all", { skip: realVerus, timeout: 1_800_000 }, async t => {
+    await ownTargetDir(t, "verus-list-obligations");
+    setVariables(t, { PDD_KIT_TOOLS_HOME: personalHomes.tools });
+    const saved = process.env.PATH;
+    process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
+    t.after(() => { process.env.PATH = saved; });
+    const dir = await realProbe(t, "base_probe");
+    const list = join(dir, "trusted.txt");
+    const spot = (attributes = "") => `\n#[cfg(test)]\nmod spots {\n    use super::*;\n    use vstd::pervasive::runtime_assert;\n    verus! {\n    /// pdd_spot: three goes to four.\n    ${attributes}#[test]\n    fn spot_inc_three() {\n        let r = inc(3);\n        runtime_assert(r == 4);\n    }\n    } // verus!\n}\n`;
+    const proven = "use vstd::prelude::*;\nverus! {\npub struct Kept { pub x: u64 }\npub fn inc(x: u64) -> (r: u64) requires x < 1000, ensures r == x + 1, { x + 1 }\n} // verus!\n";
+    const account = async (source: string, listed: string) => {
+        await writeFile(join(dir, "src", "lib.rs"), source);
+        await writeFile(list, `# the plan's trusted pieces\n${listed}`);
+        return (await trustAccount(dir, list, spawnCommand, verusRelease)).lines;
+    };
+    const matches = (lines: string[]) => assert.equal(lines.at(-1), `trust account: matches ${list}`, lines.join("\n"));
+    const differs = (lines: string[]) => assert.equal(lines.at(-1), `trust account: DIFFERS from ${list}`, lines.join("\n"));
+
+    matches(await account(`${proven}${spot()}`, ""));
+    const uncompiled = await account(`${proven}${spot("#[cfg(any())]\n    ")}`, "");
+    assert.match(uncompiled.join("\n"), /^UNPROVEN {3}src\/lib\.rs:\d+ {2}spot src\/lib\.rs:\d+:\d+::spot_inc_three: /m);
+    differs(uncompiled);
+
+    /** The account of `source` differs from an empty list by exactly `names`, and matches once the list names them. */
+    const listsExactly = async (source: string, names: string[]) => {
+        const unlisted = await account(source, "");
+        const printed = unlisted.flatMap(line => /^NOT LISTED (\S+ .*?) {2}/.exec(line)?.[1] ?? []);
+        assert.deepEqual(printed.map(name => name.replace(/%\d+/, "%N")).sort(), [...names].sort(), unlisted.join("\n"));
+        differs(unlisted);
+        matches(await account(source, `${printed.join("\n")}\n`));
+    };
+    const handle = `${proven}pub struct Handle(*const u8);\nunsafe impl Send for Handle {}\n`;
+    await listsExactly(handle, ["unsafe_impl Send for base_probe::Handle"]);
+    const gone = await account(proven, "unsafe_impl Send for base_probe::Handle\n");
+    assert.match(gone.join("\n"), /^LISTED BUT NOT FOUND unsafe_impl Send for base_probe::Handle /m);
+    differs(gone);
+    await listsExactly(`${proven}impl PartialEq for Kept { fn eq(&self, other: &Self) -> bool { self.x == other.x } }\nimpl Eq for Kept {}\nmod drops { use crate::Kept; impl Drop for Kept { fn drop(&mut self) {} } }\n`,
+        ["drop base_probe::Kept", "external base_probe::impl&%N::eq", "trait_impl Eq for base_probe::Kept"]);
+
+    // One impl the log reports never stands for another: of a type named alike elsewhere, of the same line, or a derive's.
+    const tagged = `${proven}verus! { pub trait Tag<K> { fn f(&self) -> (r: u64) ensures r < 10, { 3 } } }\n`;
+    await listsExactly(`${tagged}impl Tag<u8> for Kept {}\nmod h { use crate::Kept; impl crate::Tag<u16> for Kept { fn f(&self) -> u64 { 9 } } }\n`,
+        ["external base_probe::h::impl&%N::f", "trait_impl Tag<u8> for Kept (base_probe::Kept)"]);
+    await listsExactly(`${proven}verus! { pub struct Other { pub x: u64 } }\nimpl PartialEq for Other { fn eq(&self, _o: &Other) -> bool { false } }\nverus! { #[derive(PartialEq, Eq)] pub struct A { pub x: u64 } } impl Eq for Other {}\n`,
+        ["external base_probe::impl&%N::eq", "trait_impl Eq for base_probe::Other"]);
+    await listsExactly(`${tagged}verus! {\n#[verifier::external]\nimpl Tag<u8> for Kept { fn f(&self) -> u64 { 9 } }\n}\n`, ["external base_probe::impl&%N::f"]);
+
+    // An impl whose head holds braces is read whole, and its line names its parameters, arguments and bounds.
+    await listsExactly(`${proven}pub unsafe trait Fits<const N: usize> {}\npub struct Buf<const N: usize>([u8; N]);\nunsafe impl<const N: usize> Fits<{ N }> for Buf<N> {}\npub struct Cell<X>(X);\nunsafe impl<X: Send> Send for Cell<X> where X: Copy {}\npub struct Ch<const C: char>(*const u8);\nunsafe impl Send for Ch<'#'> {}\n`,
+        ["unsafe_impl <const N : usize> Fits<{ N }> for Buf<N> (base_probe::Buf)", "unsafe_impl <X: Send> Send for Cell<X> where X: Copy (base_probe::Cell)", "unsafe_impl Send for Ch<'\\u{23}'> (base_probe::Ch)"]);
+    const inline = await trustAccount(dir, undefined, spawnCommand, verusRelease);
+    assert.match(inline.lines.join("\n"), /^MISSING {4}unsafe impl Fits<\{N\}> for Buf<N>, an axiom whatever its trait /m, "without a list too");
+    // A raw name is listed by its plain one, so a line copied from the account matches.
+    await listsExactly(`${proven}pub struct r#fn(*const u8);\nunsafe impl Send for r#fn {}\npub mod r#try { pub struct H<X>(*const X); }\nunsafe impl<X> Send for r#try::H<X> {}\n`,
+        ["unsafe_impl Send for fn (base_probe::fn)", "unsafe_impl <X> Send for try::H<X> (base_probe::try::H)"]);
+    // A binary's Drop impl is its own, though the crates share a name and its log holds the library's drop too.
+    await writeFile(join(dir, "src", "main.rs"), "use vstd::prelude::*;\nverus! { pub fn two(_t: &base_probe::Kept) -> (r: u64) ensures r == 2 { 2 } }\npub struct Out { pub x: u64 }\nimpl Drop for Out { fn drop(&mut self) {} }\nfn main() {}\n");
+    await listsExactly(`${proven}impl Drop for Kept { fn drop(&mut self) {} }\n`, ["drop base_probe::Kept", "trait_impl Drop for base_probe::Out"]);
+    await rm(join(dir, "src", "main.rs"));
+    // Without a list, an impl Verus verifies needs nothing though its head holds braces, nor does a derive on such a type.
+    const braced = `${proven}verus! {\npub trait Lim<const N: usize> { fn lim(&self) -> (r: usize) ensures r <= N; }\npub struct Held<const N: usize> { pub x: u64 }\nimpl<const N: usize> Lim<{ N }> for Held<N> { fn lim(&self) -> (r: usize) { 0 } }\nimpl Lim<{ 3 }> for Kept { fn lim(&self) -> (r: usize) { 3 } }\n}\npub trait Q<const B: bool> {}\n#[derive(Clone, PartialEq)]\npub struct C<X: Q<{ 2 > 1 }>> { pub x: X }\npub unsafe trait Fits<const N: usize> {}\nfn hidden() {\n    // TRUSTED: the probe reads nothing of it.\n    unsafe impl Fits<{ 1 + 2 }> for Kept {}\n}\n`;
+    await writeFile(join(dir, "src", "lib.rs"), braced);
+    const verified = await trustAccount(dir, undefined, spawnCommand, verusRelease);
+    assert.equal(verified.lines.at(-1), justifiedLine, verified.lines.join("\n"));
+    // A trait renamed to a raw or a non-ASCII name is the trait it renames.
+    await listsExactly(`${tagged}use Tag as r#type;\nuse Tag as Étiquette;\nimpl r#type<u8> for Kept {}\nimpl Étiquette<u16> for Kept {}\n`,
+        ["trait_impl type<u8> for Kept (base_probe::Kept)", "trait_impl Étiquette<u16> for Kept (base_probe::Kept)"]);
 });
 
 test("real Verus: a crate whose files open with doc comments for themselves (`//!`, `/*!`), in its root, a module file and an inline module, passes the account, since the copy the account builds still compiles", { skip: realVerus, timeout: 1_800_000 }, async t => {

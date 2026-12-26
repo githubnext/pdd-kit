@@ -119,6 +119,12 @@ export function trustItems(log: VirLog, scope: TrustScope = {}): TrustItem[] {
  */
 export type TrustScope = { crate?: string; implNames?: ReadonlyMap<string, ImplName> };
 
+/**
+ * A trait impl the build compiles that Verus doesn't verify and whose assumption no item of its log stands for, such as
+ * `unsafe impl Send for T {}`: how a trust list names it after its id, an `identity` no other impl has, and its place.
+ */
+export type UnverifiedImpl = { unsafe: boolean; name: string; identity: string; file: string; line: number };
+
 /** One line per item, for a reader: its kind, its full path as Rust names it, where it is, and what Verus does with it. */
 export const describeTrustItems = (items: readonly TrustItem[]): string[] =>
   items.map(item => `${item.assumption ? "ASSUMPTION" : item.ignored ? "ignored   " : "trusted   "} ${item.id}  ${friendlyName(item.path)}  ${item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)"}  ${item.detail}`);
@@ -128,11 +134,16 @@ export const describeTrustItems = (items: readonly TrustItem[]): string[] =>
  * `<id> <path>` per line, such as `external_body app::io::read_input`, blank lines and `#` comments ignored, each path
  * as Rust names it. Each line is one piece: two items Verus keeps apart that Rust names alike (in `mod m` and in `fn m`)
  * need a line each. Every item Verus trusts that the list doesn't name, and every listed piece Verus doesn't trust, is
- * printed; an assumption (`assume`, `admit`, `assume_termination`) is never a trusted piece, so it differs even when
+ * printed, and so is each of `impls` it doesn't name, as `unsafe_impl <trait> for <type>` or, for a safe one,
+ * `trait_impl <trait> for <type>`; an assumption (`assume`, `admit`, `assume_termination`) is never a trusted piece, so it differs even when
  * listed, and code Verus ignores that verified code can't reach needs no line. Gives back the comparison's heading and
  * each difference, none when both agree; the account refuses on each.
  */
-export function compareTrust(items: readonly TrustItem[], expected: string, file: string): { header: string; differences: string[] } {
+export function compareTrust(items: readonly TrustItem[], expected: string, file: string, impls: readonly UnverifiedImpl[] = []): { header: string; differences: string[] } {
+  const reported = [
+    ...items.map(item => ({ id: item.id, name: friendlyName(item.path) as string, path: item.path as string, file: item.file, line: item.line, assumption: item.assumption, ignored: item.ignored })),
+    ...impls.map(impl => ({ id: impl.unsafe ? "unsafe_impl" : "trait_impl", name: impl.name, path: impl.identity, file: impl.file, line: impl.line, assumption: false, ignored: false })),
+  ];
   const listed = new Map<string, number>();
   for (const line of expected.split("\n")) {
     const key = lineKey(line);
@@ -140,21 +151,21 @@ export function compareTrust(items: readonly TrustItem[], expected: string, file
   }
   const left = new Map(listed);
   const pieces = new Map<string, Set<string>>();
-  for (const item of items) {
+  for (const item of reported) {
     if (item.assumption || item.ignored) continue;
-    const key = itemKey(item.id, friendlyName(item.path));
+    const key = itemKey(item.id, item.name);
     pieces.set(key, (pieces.get(key) ?? new Set<string>()).add(item.path));
   }
   // Each piece takes a line that names it, in the order piecesInOrder gives: the trusted ones, then code Verus ignores.
   const taken = new Map<string, boolean>();
-  for (const piece of piecesInOrder(items.map(item => ({ id: item.id, name: friendlyName(item.path), path: item.path, assumption: item.assumption, ignored: item.ignored })))) {
+  for (const piece of piecesInOrder(reported.map(({ id, name, path, assumption, ignored }) => ({ id, name, path, assumption, ignored })))) {
     const count = left.get(piece.key) ?? 0;
     if (count) left.set(piece.key, count - 1);
     taken.set(piece.identity, count > 0);
   }
   const lines: string[] = [];
-  for (const item of items) {
-    const key = itemKey(item.id, friendlyName(item.path));
+  for (const item of reported) {
+    const key = itemKey(item.id, item.name);
     const where = item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)";
     if (item.assumption) lines.push(`NOT LISTED ${key}  ${printedPath(item.file)}:${item.line}  an assumption is never a trusted piece`);
     else if (!item.ignored && !taken.get(itemKey(item.id, item.path))) lines.push(`NOT LISTED ${key}  ${where}${listed.has(key) ? `  (the list names it ${listed.get(key)} time(s), and Verus keeps ${pieces.get(key)!.size} item(s) of this name apart: name it once for each)` : ""}`);

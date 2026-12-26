@@ -175,6 +175,11 @@ method piecesInOrder (items : Array ReportedItem) returns (res : Array Piece)
       j := j + 1
     return pieces
 
+method implNeedsLine (isUnsafe : Bool) (reported : Nat) (written : Nat) returns (res : Bool)
+  ensures ensures_1: (res ↔ isUnsafe ∨ reported = 0 ∨ written ≠ 1 : Prop)
+  do
+    return Pure.implNeedsLine isUnsafe reported written
+
 method spotLinePlain  returns (res : String)
   ensures ensures_1: (res = "external_body app::io::read_input" : Prop)
   do
@@ -367,3 +372,23 @@ method spotFirstReportKeys  returns (res : Array Piece)
   do
     let _t17 ← piecesInOrder #[{ id := "external_body", name := "app::first", path := "app::f", assumption := false, ignored := false }, { id := "external_body", name := "app::second", path := "app::f", assumption := false, ignored := false }]
     return _t17
+
+method spotUnsafeImplNeedsLine  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotUnsafeImplNeedsLine
+
+method spotReportedImplNeedsNoLine  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotReportedImplNeedsNoLine
+
+method spotUnreportedImplNeedsLine  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotUnreportedImplNeedsLine
+
+method spotSharedLineImplsNeedLines  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotSharedLineImplsNeedLines

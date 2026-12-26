@@ -5,6 +5,9 @@ set_option velvet.semantics.termination "total"
 prove_correct crateOf by
   velvet_vcgen [crateOf] with finish [Pure.crateOf]
 
+prove_correct implNeedsLine by
+  velvet_vcgen [implNeedsLine] with finish [Pure.implNeedsLine]
+
 prove_correct isVstdPath by
   velvet_vcgen [isVstdPath] with finish [Pure.isVstdPath]
 
@@ -830,3 +833,35 @@ prove_correct spotFirstReportKeys by
     · exfalso
       exact hfirst 0 (by omega) ⟨by simp, by simpa using h2, by simpa using h3⟩
     · simp at hm
+
+prove_correct spotUnsafeImplNeedsLine by
+  velvet_vcgen [spotUnsafeImplNeedsLine] with expose_names
+  simp only [Pure.spotUnsafeImplNeedsLine]
+  have c0 := post_of_triple (implNeedsLine.spec true 1 1)
+  generalize Pure.implNeedsLine true 1 1 = v0 at *
+  simp only [Named.mk_eq] at *
+  simp_all
+
+prove_correct spotReportedImplNeedsNoLine by
+  velvet_vcgen [spotReportedImplNeedsNoLine] with expose_names
+  simp only [Pure.spotReportedImplNeedsNoLine]
+  have c0 := post_of_triple (implNeedsLine.spec false 1 1)
+  generalize Pure.implNeedsLine false 1 1 = v0 at *
+  simp only [Named.mk_eq] at *
+  simp_all
+
+prove_correct spotUnreportedImplNeedsLine by
+  velvet_vcgen [spotUnreportedImplNeedsLine] with expose_names
+  simp only [Pure.spotUnreportedImplNeedsLine]
+  have c0 := post_of_triple (implNeedsLine.spec false 0 1)
+  generalize Pure.implNeedsLine false 0 1 = v0 at *
+  simp only [Named.mk_eq] at *
+  simp_all
+
+prove_correct spotSharedLineImplsNeedLines by
+  velvet_vcgen [spotSharedLineImplsNeedLines] with expose_names
+  simp only [Pure.spotSharedLineImplsNeedLines]
+  have c0 := post_of_triple (implNeedsLine.spec false 1 2)
+  generalize Pure.implNeedsLine false 1 2 = v0 at *
+  simp only [Named.mk_eq] at *
+  simp_all
