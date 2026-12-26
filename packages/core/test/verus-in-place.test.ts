@@ -9,7 +9,7 @@ import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { cpuLimited, itemMarkPlaces, refutedItems, spawnCommand, trustAccount, type RunCommand } from "../src/backends/verus/account.ts";
+import { itemMarkPlaces, refutedItems, spawnCommand, trustAccount, type RunCommand } from "../src/backends/verus/account.ts";
 import { justifiedLine } from "../src/trust/ledger.ts";
 import { erasedPass, expandedItems, expansionDifferences, firstPass, ghostNames, implsIn, implTrait, implTraitWritten, placesOf, withoutGenerics } from "../src/backends/verus/expand.ts";
 import { itemHeads } from "../src/backends/verus/expand-rules.ts";
@@ -2022,12 +2022,14 @@ test("real Verus: a trust list's line pins the impl it names by the trait and th
     matches(await account(both, names));
 });
 
-test("a command run with a limit of processor time has every program it starts stopped at it, and one that waits is not", { skip: process.platform === "win32" }, async () => {
+test("a command past its time limit is ended with every program it started, one in a process group of its own among them; one within it is left alone", { skip: process.platform === "win32" }, async () => {
     const dir = temporary("pdd-kit-limit-");
-    const spins = await spawnCommand(cpuLimited(["sh", "-c", `"$0" -e "for (;;) {}"; echo "ended $?"`, process.execPath], 1), { cwd: dir });
-    assert.deepEqual([spins.exit_code, spins.stdout], [0, "ended 152\n"], "a signal, SIGXCPU, ends the program the command started");
-    const waits = await spawnCommand(cpuLimited(["sh", "-c", "sleep 2; echo \"$0\"", "a  b"], 1), { cwd: dir });
-    assert.deepEqual([waits.exit_code, waits.stdout], [0, "a  b\n"]);
+    // What a command started holds its output open for as long as it runs, so output cut short means some of it still does.
+    for (const script of ["sleep 600 & wait", "(sleep 600 & sleep 600) & wait", "set -m; sleep 600 & wait"]) {
+        const ended = await spawnCommand(["sh", "-c", `echo started; ${script}`], { cwd: dir, timeoutMs: 1_000 });
+        assert.deepEqual([ended.timed_out, ended.exit_code, ended.stdout, ended.stdout_truncated], [true, null, "started\n", undefined], script);
+    }
+    assert.deepEqual(await spawnCommand(["sh", "-c", "sleep 1 & wait; echo \"$0\"; exit 3", "a  b"], { cwd: dir, timeoutMs: 60_000 }), { exit_code: 3, stdout: "a  b\n", stderr: "", timed_out: false });
 });
 
 test("real Verus: a trust list's line stops matching when an import, a crate or a macro call behind its name changes; a Drop impl Verus checks in a library needs no line where a binary uses the type; and rustc is asked for names only when they decide something, for a limited time", { skip: realVerus, timeout: 1_800_000 }, async t => {
@@ -2051,15 +2053,15 @@ test("real Verus: a trust list's line stops matching when an import, a crate or 
     const once = 'outside = { path = "../outside" }\n';
     await depends(once);
     const proven = "use vstd::prelude::*;\nverus! {\npub struct Kept { pub x: u64 }\npub trait Tag<K> { fn f(&self) -> (r: u64) ensures r < 10, { 3 } }\npub fn inc(x: u64) -> (r: u64) requires x < 1000, ensures r == x + 1, { x + 1 }\n}\n";
-    const asked: string[] = [];
-    const limited = cpuLimited([], 300).join(" ");
+    const asked: (number | undefined)[] = [];
     let longest = 0;
     let late = false;
     const run: RunCommand = async (argv, options) => {
         if (!argv.includes("-Zunpretty=hir-tree")) return spawnCommand(argv, options);
-        asked.push(argv.slice(0, 5).join(" "));
+        assert.equal(argv[0], "cargo", "no shell reads the command");
+        asked.push(options.timeoutMs);
         longest = Math.max(...(await readFile(join(options.cwd, "src", "lib.rs"), "utf8")).split("\n").map(line => line.length));
-        return late ? { exit_code: 101, stdout: "", stderr: "process didn't exit successfully: `rustc` (signal: 24, SIGXCPU: cpu time limit exceeded)", timed_out: false } : spawnCommand(argv, options);
+        return late ? { exit_code: null, stdout: "", stderr: "", timed_out: true } : spawnCommand(argv, options);
     };
     const account = async (files: Record<string, string>, listed?: readonly string[]) => {
         await rm(join(dir, "src"), { recursive: true, force: true });
@@ -2153,10 +2155,10 @@ test("real Verus: a trust list's line stops matching when an import, a crate or 
     matches(await account({ "lib.rs": settled }, []));
     assert.deepEqual(asked, [], "each impl is accounted for");
     justified(await account({ "lib.rs": `${settled}impl core::fmt::Display for Plain { fn fmt(&self, _: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { Ok(()) } }\n` }));
-    assert.deepEqual(asked, [limited], "what trait an impl is of is rustc's to say");
+    assert.deepEqual(asked, [1_800_000], "what trait an impl is of is rustc's to say");
     assert.ok(longest > 0 && longest < 2_000, "rustc reads the table over many lines, as it reads a line again for each token on it");
     justified(await account({ "lib.rs": `${settled}macro_rules! silent { () => { impl Tag<u16> for Plain {} } }\n` }));
-    assert.deepEqual(asked, [limited], "an `impl` no reading of the build accounts for is rustc's to tell too");
+    assert.deepEqual(asked, [1_800_000], "an `impl` no reading of the build accounts for is rustc's to tell too");
     matches(await account({ "lib.rs": `${proven}${table}${own}` }, ["unsafe_impl core::marker::Send for base_probe::H"]));
     const same = `${proven}verus! { #[derive(PartialEq)] pub struct T { pub x: u64 } }\nimpl outside::Same for T {}\n`;
     assert.match((await account({ "lib.rs": same })).join("\n"), /^MISSING {4}trait impl outside::Same for base_probe::T, a trait Verus knows/m);
@@ -2167,7 +2169,7 @@ test("real Verus: a trust list's line stops matching when an import, a crate or 
 
     late = true;
     const over = await account({ "lib.rs": same });
-    assert.match(over.join("\n"), /^UNEXPANDED base_probe --lib: so which impls the build compiles is unknown: rustc didn't say which trait and type each impl names, for which it has 5 minutes of processor time .*SIGXCPU: cpu time limit exceeded/m);
+    assert.match(over.join("\n"), /^UNEXPANDED base_probe --lib: so which impls the build compiles is unknown: rustc didn't say within 30 minutes which trait and type each impl names, so it was stopped with everything it had started: if another build held cargo's lock, run this again once that build ends/m);
     assert.notEqual(over.at(-1), justifiedLine);
 });
 

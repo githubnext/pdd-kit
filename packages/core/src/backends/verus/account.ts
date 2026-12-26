@@ -65,7 +65,7 @@ import { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, lastR
 export type CommandResult = { exit_code: number | null; stdout: string; stderr: string; timed_out: boolean; error?: string; stdout_truncated?: true; stderr_truncated?: true };
 /**
  * Runs one command in `cwd`, with no shell, with `env` added to this process's environment (or, with `clean`, as its whole
- * environment), and waits for it.
+ * environment), and waits for it. A command still running after `timeoutMs` is ended with every program it started.
  */
 export type RunCommand = (argv: readonly string[], options: { cwd: string; timeoutMs?: number; env?: Readonly<Record<string, string>>; clean?: boolean }) => Promise<CommandResult>;
 
@@ -1201,28 +1201,18 @@ const expansionPrinted = (output: string) => /^#!\[feature\(prelude_import\)\]/m
 const expansionRecord = ["-Zunpretty=expanded,hygiene", "-Zverbose-internals"] as const;
 
 /**
- * `argv`, a POSIX command, run so that the system stops each process of it, whatever started it, once that process has
- * used `seconds` of processor time: one that waits, as cargo does for its lock, isn't stopped, and none outlives its limit.
- */
-export const cpuLimited = (argv: readonly string[], seconds: number) => ["sh", "-c", 'ulimit -S -t "$1" && shift && exec "$@"', "sh", `${seconds}`, ...argv];
-
-/**
  * The expansion of one target of the crate at `where` as a plain build compiles it, after `cargo clean -p`, in a target
  * directory of its own beside the account's (named for `crate`, the crate `where` is a copy of, if it is one), with the
  * Rust Verus runs on, whatever the crate's own build uses (see toolchainNote). `print` are the flags that say what
  * rustc prints: the expansion, or with {@link expansionRecord} the expansion and rustc's record of it. With
- * `cpuSeconds`, the rustc it runs is stopped after so long.
+ * `timeoutMs`, cargo is stopped after so long, with the rustc it runs; the wait for a build that holds cargo's lock counts.
  */
-async function plainExpansion(where: string, packageName: string, flags: readonly string[], run: RunCommand, metadata: CargoMetadata, crate = where, print: readonly string[] = ["-Zunpretty=expanded"], cpuSeconds?: number): Promise<CommandResult> {
+async function plainExpansion(where: string, packageName: string, flags: readonly string[], run: RunCommand, metadata: CargoMetadata, crate = where, print: readonly string[] = ["-Zunpretty=expanded"], timeoutMs?: number): Promise<CommandResult> {
   const target = `${accountTarget(crate, metadata)}-plain`;
   const verus = await verusToolchain(run, where);
   const env = { RUSTC_BOOTSTRAP: "1", ..."toolchain" in verus ? { RUSTUP_TOOLCHAIN: verus.toolchain } : {} };
   await run(["cargo", "clean", "-p", packageName, "--target-dir", checkedAgain(target)], { cwd: where, env });
-  const command = ["cargo", "rustc", "-q", "-p", packageName, ...flags, "--target-dir", target, "--", ...print];
-  if (cpuSeconds === undefined) return run(command, { cwd: where, env });
-  // On Windows cargo ends the rustc it runs when it is stopped itself.
-  if (process.platform === "win32") return run(command, { cwd: where, env, timeoutMs: cpuSeconds * 1_000 });
-  return run(cpuLimited(command, cpuSeconds), { cwd: where, env });
+  return run(["cargo", "rustc", "-q", "-p", packageName, ...flags, "--target-dir", target, "--", ...print], { cwd: where, env, ...timeoutMs === undefined ? {} : { timeoutMs } });
 }
 
 /** The Rust toolchain the Verus on PATH runs on, as `verus --version` names it (`1.100.0-x86_64-unknown-linux-gnu`), or why it names none. */
@@ -1940,8 +1930,11 @@ function handedOver(ran: readonly RanMacro[], metadata: CargoMetadata): (site: {
   return ({ source, at }) => (reaches.get(source) ?? []).some(reach => reach.start <= at && at < reach.end);
 }
 
-/** How many seconds of processor time rustc may take to print the names of one crate, of any size it builds in a fraction of that. */
-const namesSeconds = 300;
+/**
+ * How many minutes rustc may take to print the names of one crate. It takes seconds for a crate of a few megabytes; the
+ * rest is for a slow machine and for another build, which cargo may wait for before it runs rustc.
+ */
+const namesMinutes = 30;
 
 /**
  * Has rustc say what the head of each impl of `heads` names, and writes that in the impl, or says why it can't be told:
@@ -1954,9 +1947,9 @@ async function nameImpls(heads: readonly { impl: CompiledImpl; head: ImplHead; t
   let resolved: ResolvedHead[] | undefined;
   try {
     const tree = join(scratch, "crate.hir");
-    const printed = await plainExpansion(where, packageName, flags, run, metadata, crate, ["--cap-lints=allow", "-Zunpretty=hir-tree", "-o", tree], namesSeconds);
-    // Past its limit cargo says which signal ended rustc; on Windows only the runner knows.
-    if (printed.exit_code !== 0) return `rustc didn't say which trait and type each impl names, for which it has ${namesSeconds / 60} minutes of processor time (if it needs more, move a large table or generated code out of this crate): ${printed.timed_out ? "it was stopped" : printedTail(lastChars(printed.stderr.trim(), 600))}`;
+    const printed = await plainExpansion(where, packageName, flags, run, metadata, crate, ["--cap-lints=allow", "-Zunpretty=hir-tree", "-o", tree], namesMinutes * 60_000);
+    if (printed.timed_out) return `rustc didn't say within ${namesMinutes} minutes which trait and type each impl names, so it was stopped with everything it had started: if another build held cargo's lock, run this again once that build ends; if none did, move a large table or generated code out of this crate`;
+    if (printed.exit_code !== 0) return `rustc doesn't say which trait and type each impl names: ${printedTail(lastChars(printed.stderr.trim(), 600))}`;
     resolved = existsSync(tree) ? await readImplHeads(createReadStream(tree, { encoding: "utf8", highWaterMark: 1024 * 1024 })) : undefined;
   } finally {
     await rm(scratch, { recursive: true, force: true });
@@ -3916,9 +3909,18 @@ export async function trustAccount(opened: string, expectFile: string | undefine
   return { lines, matches: verdict.justified, ...verdict.justified ? {} : refusal };
 }
 
-/** The commands that run now, and the signal that stopped the committed gate, after which it starts no other. */
-const running = new Set<ChildProcess>();
+/** The commands that run now, each with the folder it runs in, and the signal that stopped the committed gate, after which it starts no other. */
+const running = new Map<ChildProcess, string>();
 let gateStopped: NodeJS.Signals | undefined;
+
+/**
+ * Ends `child`, a command run in `cwd`, with every program it started: on Windows Node ends the command alone, so
+ * Windows' own taskkill ends the rest first.
+ */
+function endCommand(child: ChildProcess, cwd: string): void {
+  if (process.platform === "win32" && child.pid !== undefined) windowsTool("taskkill.exe", ["/PID", `${child.pid}`, "/T", "/F"], [cwd]);
+  killProcessTree(child);
+}
 
 /** Runs a command the way the committed script does, with Node's own `spawn`. */
 export const spawnCommand: RunCommand = (argv, options) => new Promise(done => {
@@ -3946,7 +3948,7 @@ export const spawnCommand: RunCommand = (argv, options) => new Promise(done => {
     return done({ exit_code: null, stdout: "", stderr: stopped, timed_out: false, error: stopped });
   }
   const child = spawn(program, argv.slice(1), { cwd: options.cwd, env, stdio: ["ignore", "pipe", "pipe"] });
-  running.add(child);
+  running.set(child, options.cwd);
   const stdout: Buffer[] = [];
   const stderr: Buffer[] = [];
   let timedOut = false;
@@ -3956,8 +3958,8 @@ export const spawnCommand: RunCommand = (argv, options) => new Promise(done => {
   const ended = { stdout: false, stderr: false };
   const timer = options.timeoutMs === undefined ? undefined : setTimeout(() => {
     timedOut = true;
-    // Once the command has exited, what holds its output is a process it started, which killing it wouldn't end.
-    if (exited === undefined) child.kill("SIGKILL");
+    // Once the command has exited, what holds its output is a process it started, which nothing links to it any more.
+    if (exited === undefined) endCommand(child, options.cwd);
     else finish(exited.code);
   }, options.timeoutMs);
   child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
@@ -4061,7 +4063,7 @@ export async function checkTrust(args: readonly string[], release: VerusRelease)
   for (const name of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     process.once(name, () => {
       gateStopped ??= name;
-      for (const child of running) killProcessTree(child);
+      for (const [child, cwd] of running) endCommand(child, cwd);
     });
   }
   const exitCode = await checkedTrust(args, release);

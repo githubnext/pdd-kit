@@ -4,3 +4,5 @@
   ([#814](https://github.com/githubnext/pdd-kit/issues/814))
 - `pdd-kit tool verus trust` counts a binary's verified impls as verified when its library has the same name and both have trait impls. Before, it reported them as impls that Verus doesn't verify. If you gave one a `// TRUSTED:` comment or a line in `trusted.txt` for that, remove it.
   ([#814](https://github.com/githubnext/pdd-kit/issues/814))
+- The committed Verus trust gate ends every program that a command started when the command runs out of time. Before, it ended the command alone, and `cargo`'s own `rustc` could keep running. Run `pdd-kit tool verus trust-gate` to update a committed trust gate.
+  ([#812](https://github.com/githubnext/pdd-kit/issues/812))
