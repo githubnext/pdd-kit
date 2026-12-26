@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { closeSync, existsSync, openSync } from "node:fs";
 import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
-import { chmod, mkdir, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, realpath, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -572,10 +572,38 @@ test("a folder in a Verus crate counts by where its Rust files are: linked from 
   await writeFile(join(root, ".gitignore"), "/k/build\n");
   await write(join(root, "k", "build", "debug", "out", "private.rs"));
   assert.deepEqual(await unbound(), ["k/build/debug/out/private.rs"]);
-  for (const mark of ["CACHEDIR.TAG", ".rustc_info.json"]) await write(join(root, "k", "build", mark));
+  await write(join(root, "k", "build", ".rustc_info.json"));
   assert.deepEqual(await unbound(), [], "the build folder a project's Cargo settings name holds no source");
   await symlink(join(root, "k", "Cargo.toml"), join(root, "shared", "Cargo.toml"));
   assert.deepEqual(await unbound(), [], "a linked manifest elsewhere is no part of this crate");
+});
+
+test("a crate's file counts as read under any spelling that opens it, and a hidden folder, or one that can't be entered, holds none of its modules", { skip: noLinks }, async t => {
+  const root = await project(t, true);
+  const outside = await project(t);
+  await writeFile(join(outside, "made.rs"), "");
+  await writeFile(join(root, "caf\u00e9.rs"), "");
+  execFileSync("git", ["-C", root, "add", "."]);
+  const unbound = async () => await unboundFilesIn(root)("verus", [{ path: "", folder: true }]);
+  await rename(join(root, "lib.rs"), join(root, "Lib.rs"));
+  await rename(join(root, "caf\u00e9.rs"), join(root, "cafe\u0301.rs"));
+  const oneName = existsSync(join(root, "lib.rs"));
+  if (oneName) assert.deepEqual(await unbound(), []);
+  await writeFile(join(root, ".gitignore"), "/data\n/.direnv\n");
+  await mkdir(join(root, ".direnv"));
+  await symlink(outside, join(root, ".direnv", "inputs"), "junction");
+  await mkdir(join(root, "data"));
+  await writeFile(join(root, "data", "row.rs"), "");
+  assert.deepEqual(await unbound(), ["data/row.rs"]);
+  if (process.platform === "win32" || process.getuid?.() === 0) return;
+  try {
+    await chmod(join(root, "data"), 0o000);
+    assert.deepEqual(await unbound(), []);
+    await chmod(join(root, "data"), 0o100);
+    assert.deepEqual(await unbound(), ["data"], "a build can open a module by name in a folder it can enter");
+  } finally {
+    await chmod(join(root, "data"), 0o700);
+  }
 });
 
 test("a LemmaScript file that isn't text can't tell which Lean files it names, so its run isn't recorded as proven", native, async t => {

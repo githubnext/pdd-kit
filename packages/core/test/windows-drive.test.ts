@@ -12,10 +12,12 @@ import { registry } from "../src/backends/registry.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import type { ProofBackend } from "../src/backends/types.ts";
 import { spawnProgramSync, thisNode } from "../src/program-launch.ts";
-import { readReceipt } from "../src/progress/receipts.ts";
+import { evidenceRefusal } from "../src/progress/evidence.ts";
+import type { ProgressRecord } from "../src/progress/progress-record.ts";
+import { issueReceipt, readReceipt } from "../src/progress/receipts.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 import { windowsDriveFolder } from "./support/windows-drive.ts";
-import { checkPlaces, existingRealPath, explainsReceipts, mountIdOf, mountLines, onWindowsDrives, readMountinfo, receiptDriveHint, temporaryFolder, unescapeField, windowsDriveWarning } from "../src/windows-drive.ts";
+import { checkPlaces, existingRealPath, explainsReceipts, mountIdOf, mountLines, onWindowsDrives, readMountinfo, receiptDriveHint, receiptsRefusedBecause, temporaryFolder, unescapeField, windowsDriveWarning } from "../src/windows-drive.ts";
 
 // Lines of /proc/self/mountinfo as WSL 2 writes them: the Linux disk, with optional fields before the separator, a tmpfs,
 // WSL's own 9P drivers, drive C: (9P serving drvfs) without metadata as this machine mounts it, drive D: with metadata,
@@ -201,6 +203,50 @@ test("a ready check whose receipt can't be written still passes, and says the pr
   const refused = await ready(root);
   assert.equal(refused.code, 0, "the check's own exit code stands");
   assert.match(refused.err, /^pdd-kit couldn't record this run for the progress record: .*\nlemmascript ready ran, and its output and exit code stand, but no receipt of this run was written, so the progress record can't count it\.\n$/);
+});
+
+/** A project whose plan `fees` proves lib.rs with Verus and is at its last review, and why its `proved` is refused, on the mount `id`. */
+async function provenPlan(root: string): Promise<(id: number) => Promise<string | undefined>> {
+  await keptProject(root);
+  await mkdir(join(root, "plans"));
+  await writeFile(join(root, "lib.rs"), "fn f() {}\n");
+  await writeFile(join(root, "plans", "fees.md"), "# Fees\n\n# Entrypoints\n\n## 1. `f`\n\n<details>\n<summary>A fee is charged once</summary>\n\n**Formal spec**\n\n[`lib.rs`](../lib.rs)\n\n```rust\nfn f() {}\n```\n\n</details>\n");
+  const at = "2026-12-22T10:00:00.000Z";
+  const record: ProgressRecord = { version: 1, setup: [], active: { kind: "plan", slug: "fees" }, plans: [{ slug: "fees", step: "prove.attack", tries: { review: 0, attack: 1 }, backends: ["verus"], history: [{ step: "prove.attack", at, try: 1 }] }] };
+  return id => evidenceRefusal(root, record, { target: { kind: "plan", slug: "fees" }, step: "proved" }, undefined, async project => receiptsRefusedBecause(project, { WSL_DISTRO_NAME: "Ubuntu" }, mountinfo, () => id));
+}
+
+test("proved's evidence names the receipt that can't be written on a Windows drive, never changed files, and elsewhere says what it always has", { skip: linuxOnly.skip || needsNativeAddon }, async () => {
+  const [ext4, withoutMetadata, withMetadata] = [64, 83, 84];
+  const root = temporary("windows-drive-proved-");
+  const refusal = await provenPlan(root);
+  const everywhereElse = async (expected: RegExp) => {
+    for (const id of [ext4, withMetadata]) assert.match(await refusal(id) ?? "", expected);
+  };
+  const named = /^there is no receipt of a passing run of pdd-kit tool verus trust on the files as they are now, and none can be written here\. The project is on a Windows drive \(C:\\ at \/mnt\/c\), mounted without metadata, .*\. Clone the project into the Linux filesystem, such as ~\/.*\\\\wsl\$\\Ubuntu\\.*\. Then run it again there, and finish independent review before recording proved$/;
+  assert.match(await refusal(withoutMetadata) ?? "", named, "no run is recorded");
+  await everywhereElse(/^no run of pdd-kit tool verus trust is recorded for this project/);
+  const crate = [{ path: "", folder: true }];
+  await issueReceipt(root, "verus", "trust", 1, crate);
+  assert.match(await refusal(withoutMetadata) ?? "", named, "a failed run from before can't be replaced");
+  await everywhereElse(/^the last run of pdd-kit tool verus trust failed \(exit 1\)/);
+  assert.ok(await issueReceipt(root, "verus", "trust", 0, crate));
+  for (const id of [ext4, withoutMetadata, withMetadata]) assert.equal(await refusal(id), undefined, "a receipt that holds counts wherever the project is");
+  await writeFile(join(root, "lib.rs"), "fn g() {}\n");
+  assert.match(await refusal(withoutMetadata) ?? "", named, "the files changed");
+  await everywhereElse(/^the project's files changed since pdd-kit tool verus trust last passed/);
+});
+
+test("on a real Windows drive, proved is refused for the receipt that can't be written, not for changed files", { skip: needsNativeAddon || onDriveOnly.skip }, async t => {
+  const drive = driveOf(await readFile("/proc/self/mountinfo", "utf8"));
+  if (drive.superOptions.split(/[,;]/).includes("metadata")) return t.skip("the drive keeps Linux permissions");
+  const project = join(driveFolder!, "proved");
+  await provenPlan(project);
+  const at = "2026-12-22T10:00:00.000Z";
+  await writeFile(join(project, ".pdd-kit", "state", "progress.json"), JSON.stringify({ version: 1, setup: [], active: { kind: "plan", slug: "fees" }, plans: [{ slug: "fees", step: "prove.attack", tries: { review: 0, attack: 1 }, backends: ["verus"], history: [{ step: "prove.attack", at, try: 1 }] }] }));
+  const err: string[] = [];
+  assert.equal(await runTool("progress", "record", ["fees", "proved", "--project", project], { out: () => {}, err: text => void err.push(text) }), 1);
+  assert.match(err.join(""), /none can be written here\. The project is on a Windows drive/);
 });
 
 test("on a real Windows drive, ready warns once, names the drive as the receipt's likely cause, and a Linux copy keeps its receipt", { skip: needsNativeAddon || onDriveOnly.skip }, async () => {

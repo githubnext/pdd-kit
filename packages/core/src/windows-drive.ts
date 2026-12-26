@@ -220,6 +220,14 @@ export function windowsDriveWarning(found: readonly DrivePlace[], env: NodeJS.Pr
 }
 
 /**
+ * Why no receipt can be written in the project at `root`, and the fix, when it is on a Windows drive mounted without
+ * `metadata`; undefined anywhere else, a drive with `metadata` included, where a receipt may be written.
+ */
+export function receiptsRefusedBecause(root: string, env: NodeJS.ProcessEnv = process.env, mountinfo: string | undefined = readMountinfo(), mountId: (path: string) => number | undefined = mountIdOf): string | undefined {
+  return explainsReceipts(onWindowsDrives([{ what: "project", path: root }], mountinfo, mountId)) ? receiptDriveHint(root, env, mountinfo, mountId) : undefined;
+}
+
+/**
  * The likely reason a receipt couldn't be written in the project at `root`, and the fix, when the project is on a
  * Windows drive; undefined when it isn't. On a drive mounted without `metadata`, every folder shows every permission
  * bit, so the private folder a receipt is staged in can't be made.

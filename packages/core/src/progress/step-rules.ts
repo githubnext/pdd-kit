@@ -266,6 +266,17 @@ export function receiptProblem(found: boolean, exitCode: number, sameFiles: bool
   return "";
 }
 
+/**
+ * {@link receiptProblem}'s `problem` as the person can act on it: "unwritable" when a new run is needed and the project
+ * can't keep its receipt (`kept` false), whatever an earlier receipt says.
+ */
+export function receiptCause(problem: string, kept: boolean): string {
+  // Where the project can't keep a receipt, every problem a new run would settle is named as that, never as failed or changed files, and a step that is shown stays shown
+  //@ ensures \result === (problem === "" || kept ? problem : "unwritable")
+  if (problem === "" || kept) return problem;
+  return "unwritable";
+}
+
 /** The fingerprint of the project's files a receipt records: `worktree` for a run that exited 0, and "" for any other. */
 export function recordedWorktree(exitCode: number, worktree: string): string {
   // A receipt records the files' fingerprint only for a run that passed, so a failed run's receipt matches no files
@@ -647,6 +658,24 @@ export function spotTriesResetOnResult(): number {
 //@ ensures \result === "uncovered"
 export function spotReceiptUncovered(): string {
   return receiptProblem(true, 0, true, false);
+}
+
+// pdd_spot: files that changed since, where no receipt can be kept, is named as the receipt that can't be written.
+//@ ensures \result === "unwritable"
+export function spotStaleUnwritable(): string {
+  return receiptCause("stale", false);
+}
+
+// pdd_spot: where receipts are kept, files that changed since stay the reason.
+//@ ensures \result === "stale"
+export function spotStaleKept(): string {
+  return receiptCause("stale", true);
+}
+
+// pdd_spot: a passing run on the files as they are still counts where no new receipt can be kept.
+//@ ensures \result === ""
+export function spotPassUnwritable(): string {
+  return receiptCause("", false);
 }
 
 // pdd_spot: a failed run records no fingerprint.
