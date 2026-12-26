@@ -1,4 +1,4 @@
-import { readTlcConfig, tlcConfigGaps } from "./config.ts";
+import { checksOnlyAssumptions, readTlcConfig, tlcConfigGaps } from "./config.ts";
 import { isCompletionLine, isDepthFirstLine, isErrorLine, isSimulationLine, isSymmetryLivenessWarning, isTraceHeader, tlcVerdict, uncheckedReasons as uncheckedReasonCodes, type TlcSeen } from "./tlc-outcome-rules.ts";
 import { printedText } from "../../workflows/lib/printed-path.ts";
 
@@ -131,6 +131,14 @@ export interface TlcRunFacts {
 const symmetryLiveness = "the temporal properties were checked under symmetry, where TLC may miss a liveness violation: check them in a configuration without SYMMETRY";
 const checksNothing = "the configuration names no invariant and no property and deadlock checking is off, so TLC checked nothing";
 
+const noState = "TLC found no state: none satisfies both the initial predicate and the constraints, so it explored nothing";
+
+/** Whether TLC's final count says it found no state at all, so what its configuration names was checked of nothing. A configuration that leaves only the module's assumptions to check needs no state. */
+const foundNoState = (lines: readonly string[], facts: TlcRunFacts) => {
+  const statistics = lastStatistics(lines);
+  return statistics !== undefined && Number(statistics[2]) === 0 && !(facts.config !== undefined && checksOnlyAssumptions(facts.config));
+};
+
 const errorsBlock = (line: string) => /^\*\*\* Errors: \d+$/.test(line);
 
 /** What the TLC rule reads of a run: what it printed, how it ended, and what its configuration checks. */
@@ -148,13 +156,13 @@ function seenOf(lines: readonly string[], facts: TlcRunFacts): TlcSeen {
     depthFirst: lines.some(isDepthFirstLine),
     timedOut: facts.timedOut === true,
     livenessUnderSymmetry: gaps.includes("liveness-under-symmetry") || lines.some(isSymmetryLivenessWarning),
-    checksNothing: gaps.includes("checks-nothing"),
+    checksNothing: gaps.includes("checks-nothing") || foundNoState(lines, facts),
     failedExit: facts.exitCode !== undefined && facts.exitCode !== 0,
   };
 }
 
 /** Why a run that found no error still leaves its properties unchecked: TLC stopped before exploring every state, or checked in a way that may miss a violation. */
-function uncheckedReasons(seen: TlcSeen, facts: TlcRunFacts): string[] {
+function uncheckedReasons(seen: TlcSeen, facts: TlcRunFacts, lines: readonly string[]): string[] {
   const said: Record<string, string> = {
     "timeout": "a timeout stopped TLC before it finished",
     "simulation": "TLC ran in simulation mode, which samples behaviors up to a depth and never explores the whole state space",
@@ -163,7 +171,7 @@ function uncheckedReasons(seen: TlcSeen, facts: TlcRunFacts): string[] {
     "not-counted": "TLC printed no final count of the states it generated, found and left on its queue, so nothing shows it explored every reachable state",
     "left-on-queue": `TLC stopped with ${seen.leftOnQueue} states left on its queue, so those states and every state after them were never explored`,
     "liveness-under-symmetry": symmetryLiveness,
-    "checks-nothing": checksNothing,
+    "checks-nothing": foundNoState(lines, facts) ? noState : checksNothing,
     "failed-exit": `TLC exited ${facts.exitCode ?? "by signal"} without naming a violation or an error`,
   };
   return uncheckedReasonCodes(seen).map(code => said[code]!);
@@ -172,7 +180,7 @@ function uncheckedReasons(seen: TlcSeen, facts: TlcRunFacts): string[] {
 /**
  * What a TLC run found, from what it printed. A violation TLC names is a counterexample with its trace; any other
  * `Error:` is an error; a run that names neither is a pass only when TLC says it completed with no state left on its
- * queue and printed its final count of states, ran neither simulation nor a depth-bounded search, and didn't check
+ * queue and printed its final count of states, with at least one found unless only assumptions are checked, ran neither simulation nor a depth-bounded search, and didn't check
  * liveness under symmetry; when the configuration is given, its own reading (not TLC's warnings, which `-nowarning`
  * silences) decides whether it checks liveness under symmetry or checks nothing at all. Everything else is unchecked, never a pass.
  */
@@ -188,7 +196,7 @@ export function parseTlcOutput(output: string, facts: TlcRunFacts = {}): TlcOutc
   }
   if (verdict === "error") return { kind: "error", message: errorMessage(lines), steps: traceOf(lines).steps };
   const statistics = lastStatistics(lines);
-  if (verdict !== "pass" || statistics === undefined) return { kind: "unchecked", reasons: uncheckedReasons(seen, facts) };
+  if (verdict !== "pass" || statistics === undefined) return { kind: "unchecked", reasons: uncheckedReasons(seen, facts, lines) };
   const depth = lines.map(line => /^The depth of the complete state graph search is (\d+)\.$/.exec(line)).filter(match => match !== null).at(-1);
   return { kind: "pass", generated: Number(statistics[1]), distinct: Number(statistics[2]), ...depth ? { depth: Number(depth[1]) } : {} };
 }
@@ -203,6 +211,7 @@ const stepLine = (step: TlcStep) => {
 export function describeTlcOutcome(outcome: TlcOutcome): string {
   switch (outcome.kind) {
     case "pass":
+      if (outcome.distinct === 0) return "PASS: TLC checked the module's assumptions and found none false. The configuration names no behavior, so there were no states to explore. This holds for the configuration's constants only.";
       return `PASS: TLC explored all ${outcome.distinct} distinct reachable states (${outcome.generated} generated${outcome.depth === undefined ? "" : `, depth ${outcome.depth}`}) and found no violation. This holds for the configuration's constants and constraints only.`;
     case "counterexample": {
       const loop = outcome.loop === undefined ? [] : outcome.loop.kind === "stuttering" ? ["  then it stutters forever"] : [`  then ${printedText(outcome.loop.action)} goes back to state ${outcome.loop.state}, forever`];

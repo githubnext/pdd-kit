@@ -46,6 +46,7 @@ const ablations: Ablation[] = [
   { name: "the completion line taken away", output: text => text.replace(completion, ""), outcome: "unchecked", verdict: { exit: 1, says: unchecked("TLC didn't finish exploring the states of models/tla/Counter/Counter\\.tla with models/tla/Counter/Counter\\.cfg$") } },
   { name: "the final count of states taken away", output: text => text.replace(`${statistics}The depth`, "The depth").replace(/^Progress\(4\).*\n/m, ""), outcome: "unchecked", verdict: { exit: 1, says: unchecked("TLC stopped with an unknown number of states left on its queue") } },
   { name: "states left on the queue", output: text => text.split("\n").map(line => line === statistics.trimEnd() ? line.replace("0 states left", "2 states left") : line).join("\n"), outcome: "unchecked", verdict: { exit: 1, says: unchecked("TLC stopped with 2 states left on its queue") } },
+  { name: "no state found", output: text => text.replaceAll("4 states generated, 4 distinct states found", "0 states generated, 0 distinct states found"), outcome: "unchecked", verdict: { exit: 1, says: unchecked("TLC found no state for models/tla/Counter/Counter\\.tla with models/tla/Counter/Counter\\.cfg") } },
   // How TLC exited, against what it printed.
   { name: "an exit code of 12, TLC's code for a violation", exit: 12, outcome: "unchecked", verdict: { exit: 1 } },
   { name: "an exit code of 150, TLC's code for a spec it can't parse", exit: 150, outcome: "unchecked", verdict: { exit: 125 } },

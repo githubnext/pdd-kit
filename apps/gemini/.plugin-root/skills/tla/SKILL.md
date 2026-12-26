@@ -20,7 +20,8 @@ and reading traces, and [refinement and traces](references/refinement-and-traces
 trace replay. A third, [attacking](references/attacking.md), holds the cheat catalogue and the attacker's table; it is
 long and only an audit or an attack needs it, so leave it unread while you write a model.
 
-A `PASS` needs a completed search with no violation, zero states left on the queue, and at least one check enabled.
+A `PASS` needs a completed search with no violation, at least one state found, zero states left on the queue, and at least one check enabled.
+A module that checks only its `ASSUME`s needs no state, when its configuration names no behavior, invariant or property.
 A simulation, a depth bound, or a temporal property checked under `SYMMETRY` can't establish `PASS`.
 If the wrapper prints `UNCHECKED`, report the property as unchecked, never as proven. Include the reason it prints.
 A `COUNTEREXAMPLE` shows a violation. An `ERROR` means TLC couldn't complete the check.
