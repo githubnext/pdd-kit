@@ -22,7 +22,7 @@ import { palcsIrFile, palcsTrust } from "../src/backends/pulse-csharp/trust.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
 import { gateBackends, trustGateBody, trustGateScript, writeTrustGate, type GateBackend } from "../src/backends/trust-kit/file.ts";
-import { trustGate } from "../src/backends/trust-kit/main.ts";
+import { buildTrustGateReceipt, trustGate } from "../src/backends/trust-kit/main.ts";
 import { matchTrusted, readSourceText, writtenText } from "../src/backends/trust-kit/sites.ts";
 import { temporary } from "./support/hermetic.ts";
 import { fakeElanHome } from "./support/lemmascript-project.ts";
@@ -4069,4 +4069,103 @@ test("writing the gate says to commit it, or them with Lean's audit program besi
   assert.match(await write("lemmascript", join(dir, ".github", "pdd-kit")), /\nCommit them: each backend's CI step runs `node \.github\/pdd-kit\/trust-gate\.mjs <backend> …`/);
   assert.match(await write("pulse-c", join(dir, "elsewhere")), /\nCommit it in \.github\/pdd-kit\/, where CI reads it: each backend's CI step runs /);
   assert.match(await write("lemmascript", join(dir, "elsewhere-too")), /\nCommit them in \.github\/pdd-kit\/, where CI reads them: each backend's CI step runs /);
+});
+
+test("trustGate supports --format json and --json-out without changing default output or exit codes", async t => {
+  const root = await project(t, {
+    "pal.h": testPalHeader,
+    "pal_specs.h": "#include \"pal.h\"\n\n// TRUSTED: called by another unit\nint32_t other(int32_t x);\n",
+    "inc.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t inc(int32_t x) { return x; }\n",
+  });
+  await palOut(root, [{ file: "Func_inc.fst", text: proved("inc"), fsti: iface("inc", "True"), messages: targetMessages("Func_inc"), decl: "inc", from: "inc.c", line: 3, end: [3, 36] }]);
+  const base = ["pulse-c", "--root", root, "--run", join(root, "out"), join(root, "inc.c"), "--spec", join(root, "pal_specs.h")];
+
+  const plain = await trustGate(base, "unused");
+  const json = await trustGate([...base, "--format", "json"], "unused");
+  assert.equal(json.exitCode, plain.exitCode, json.text);
+  const receipt = JSON.parse(json.text);
+  assert.equal(receipt.schema_version, 1);
+  assert.equal(receipt.receipt_kind, "local-trust-gate");
+  assert.equal(receipt.backend, "pulse-c");
+  assert.equal(receipt.ok, plain.exitCode === 0);
+  assert.equal(receipt.exit_code, plain.exitCode);
+  assert.equal(receipt.verdict, lastLine(plain.text));
+  assert.equal(receipt.raw_text, plain.text);
+  assert.ok(Array.isArray(receipt.entries));
+  assert.ok(Array.isArray(receipt.unverified_or_missing));
+  assert.ok(receipt.unverified_or_missing.includes("spec_quality"));
+  assert.ok(receipt.unverified_or_missing.includes("external_attestation"));
+
+  const outFile = join(root, "receipts", "trust-gate.json");
+  const withOut = await trustGate([...base, "--json-out", outFile], "unused");
+  assert.equal(withOut.exitCode, plain.exitCode, withOut.text);
+  assert.equal(withOut.text, plain.text);
+  const written = JSON.parse(await readFile(outFile, "utf8"));
+  assert.deepEqual(written, receipt);
+
+  const badFormat = await trustGate([...base, "--format", "yaml"], "unused");
+  assert.equal(badFormat.exitCode, 2);
+  assert.match(badFormat.text, /--format must be text or json/);
+
+  const missingFormat = await trustGate([...base, "--format"], "unused");
+  assert.equal(missingFormat.exitCode, 2);
+  assert.match(missingFormat.text, /--format needs text or json/);
+
+  const missingOut = await trustGate([...base, "--json-out"], "unused");
+  assert.equal(missingOut.exitCode, 2);
+  assert.match(missingOut.text, /--json-out needs a file path/);
+
+  const structured = buildTrustGateReceipt("pulse-csharp", {
+    exitCode: 0,
+    text: [
+      "proven     A.F  A.cs:10",
+      "justified  SpecOp  A.cs:12  // TRUSTED: F*'s binding",
+      "EXEMPT     Legacy.G  Legacy.cs:4  outside scope",
+      "trust account: justified",
+    ].join("\n"),
+    notes: ["note 1"],
+    read: ["A.cs"],
+    generated: [],
+  });
+  assert.equal(structured.ok, true);
+  assert.equal(structured.verdict, "trust account: justified");
+  assert.deepEqual(structured.counts, { justified: 1, missing: 0, stray: 0, proven: 1, exempt: 1, refused: 0 });
+  assert.deepEqual(structured.files, { read: ["A.cs"], generated: [] });
+  assert.deepEqual(structured.notes, ["note 1"]);
+  assert.deepEqual(structured.unverified_or_missing, ["tool_versions", "input_digests", "spec_quality", "external_attestation"]);
+
+  const failing = buildTrustGateReceipt("pulse-c", {
+    exitCode: 1,
+    text: [
+      "MISSING    ext_double  pal_specs.h:3  (no TRUSTED comment)",
+      "STRAY      pal_specs.h:8  sits on nothing",
+      "REFUSED    bad  a.c:1",
+      "trust account: 3 problem(s): read the lines above",
+    ].join("\n"),
+  });
+  assert.equal(failing.ok, false);
+  assert.deepEqual(failing.counts, { justified: 0, missing: 1, stray: 1, proven: 0, exempt: 0, refused: 1 });
+  assert.ok(failing.unverified_or_missing.includes("read_files"));
+  assert.ok(failing.unverified_or_missing.includes("generated_files"));
+});
+
+test("trustGate --format json preserves exit code 1 and counts MISSING entries", async t => {
+  const root = await project(t, {
+    "lib/pal.h": testPalHeader,
+    "lib/pal_specs.h": "#include \"pal.h\"\n#include <stdint.h>\nint32_t ext_double(int32_t x)\n    _requires(x < 100)\n    _ensures(return == x * 2);\n",
+    "lib/quad.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t ext_double(int32_t x);\nint32_t quad(int32_t x) { return ext_double(x); }\n",
+  });
+  const doubling = "(Int32.v ret_ext_double) == (Int32.v var_x) * 2";
+  await palOut(root, [
+    { file: "Func_quad.fst", text: proved("quad"), fsti: iface("quad", "True"), messages: targetMessages("Func_quad"), decl: "quad", from: "lib/quad.c", line: 4, end: [4, 48] },
+    { file: "Func_ext_double.fst", text: external("ext_double", doubling), fsti: iface("ext_double", doubling, true), messages: targetMessages("Func_ext_double"), decl: "ext_double", from: "lib/quad.c", line: 3, end: [3, 27] },
+  ]);
+  await palOut(root, [{ file: "Func_ext_double.fst", text: external("ext_double", doubling), fsti: iface("ext_double", doubling, true), decl: "ext_double", from: "lib/pal_specs.h", line: 3, end: [3, 27] }], { out: "spec" });
+  const result = await trustGate(["pulse-c", "--root", root, "--run", join(root, "out"), join(root, "lib/quad.c"), "--spec", join(root, "lib/pal_specs.h"), "--spec-out", join(root, "spec"), "--format", "json"], "unused");
+  assert.equal(result.exitCode, 1, result.text);
+  const receipt = JSON.parse(result.text);
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.exit_code, 1);
+  assert.ok(receipt.counts.missing >= 1, JSON.stringify(receipt.counts));
+  assert.ok(receipt.entries.some((entry: { status: string }) => entry.status === "missing"));
 });

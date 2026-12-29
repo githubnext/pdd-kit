@@ -9,13 +9,15 @@
  *   pulse-csharp-files <project.csproj>   the C# files a project that references Pal.Annotations compiles, one a line
  *
  * Paths are relative to the current folder, and `--root <dir>` names the repository (the git top level, else the
- * current folder). pulse-c's TRUSTED comments are checked for strays in the C files it is given, and with `--whole`, as
+ * current folder). `--format json` prints a machine-readable JSON receipt summary instead of the human-readable account,
+ * and `--json-out <file.json>` writes that JSON receipt summary to a file while keeping stdout in the requested format.
+ * pulse-c's TRUSTED comments are checked for strays in the C files it is given, and with `--whole`, as
  * CI runs it over every file, in the headers too. It prints the account and returns 0 when it ends with `trust account:
  * justified`, 1 when it doesn't, and 2 on a mistake in its arguments. `--help` or `-h`, alone or right after the
  * backend, prints how to call it, for that backend or for every one, and returns 0; anywhere else it is a mistake.
  */
-import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
-import { isAbsolute, resolve, sep } from "node:path";
+import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, resolve, sep } from "node:path";
 
 import { lemmascriptTrust, type GateAudit } from "../lemmascript/trust.ts";
 import { resolveProgram, spawnProgramSync } from "../../program-launch.ts";
@@ -83,6 +85,74 @@ function sameText(a: string, b: string): boolean {
   }
 }
 
+type ReceiptEntryStatus = "justified" | "missing" | "stray" | "proven" | "exempt" | "refused" | "other";
+type ReceiptEntry = { status: ReceiptEntryStatus; line: string };
+type TrustGateReceipt = {
+  schema_version: 1;
+  receipt_kind: "local-trust-gate";
+  backend: string;
+  ok: boolean;
+  exit_code: number;
+  verdict: string;
+  counts: { justified: number; missing: number; stray: number; proven: number; exempt: number; refused: number };
+  entries: ReceiptEntry[];
+  notes: string[];
+  files: { read?: string[]; generated?: string[] };
+  raw_text: string;
+  unverified_or_missing: string[];
+};
+
+const classifyReceiptLine = (line: string): ReceiptEntryStatus => {
+  if (/^justified(?:\s|$)/i.test(line)) return "justified";
+  if (/^MISSING(?:\s|$)/.test(line)) return "missing";
+  if (/^STRAY(?:\s|$)/.test(line)) return "stray";
+  if (/^proven(?:\s|$)/i.test(line)) return "proven";
+  if (/^EXEMPT(?:\s|$)/.test(line)) return "exempt";
+  if (/^(?:REFUSED|NO PROOF|ASSUME|ADMIT)(?:\s|$)/.test(line)) return "refused";
+  return "other";
+};
+
+export const buildTrustGateReceipt = (
+  backend: string,
+  result: { text: string; exitCode: number; notes?: string[]; read?: string[]; generated?: string[] },
+): TrustGateReceipt => {
+  const lines = result.text.split("\n").filter(line => line.length > 0);
+  const last = lines.at(-1) ?? "";
+  const hasVerdict = last.startsWith("trust account:");
+  const bodyLines = hasVerdict ? lines.slice(0, -1) : lines;
+  const counts = { justified: 0, missing: 0, stray: 0, proven: 0, exempt: 0, refused: 0 };
+  const entries: ReceiptEntry[] = bodyLines.map(line => {
+    const status = classifyReceiptLine(line);
+    if (status !== "other") counts[status]++;
+    return { status, line };
+  });
+  const unverified_or_missing = [
+    "tool_versions",
+    "input_digests",
+    "spec_quality",
+    "external_attestation",
+    ...result.read === undefined ? ["read_files"] : [],
+    ...result.generated === undefined ? ["generated_files"] : [],
+  ];
+  return {
+    schema_version: 1,
+    receipt_kind: "local-trust-gate",
+    backend,
+    ok: result.exitCode === 0,
+    exit_code: result.exitCode,
+    verdict: hasVerdict ? last : "",
+    counts,
+    entries,
+    notes: result.notes ?? [],
+    files: {
+      ...result.read === undefined ? {} : { read: result.read },
+      ...result.generated === undefined ? {} : { generated: result.generated },
+    },
+    raw_text: result.text,
+    unverified_or_missing,
+  };
+};
+
 /**
  * Runs the gate `args` name, Lean's audit running `auditProgram`, PddKitAudit.lean, which an `--audit` must name, and
  * gives back what to print and the exit code, and for LemmaScript a line for each of Lean's programs that ran, saying
@@ -101,6 +171,32 @@ export async function trustGate(args: readonly string[], auditProgram: string, s
   const help = args.find(isHelp);
   if (help !== undefined) return refused(known ? backend : undefined, known || isHelp(backend) ? `${help} asks for the usage alone: give it by itself, or right after the backend, never in a call that checks something.` : `trust-gate has no backend ${backend}.`);
   const words = [...rest];
+  let format: "text" | "json" = "text";
+  const formatAt = words.indexOf("--format");
+  if (formatAt >= 0) {
+    const value = words[formatAt + 1];
+    words.splice(formatAt, 2);
+    if (value === undefined) return refused(backend, "--format needs text or json.");
+    if (value !== "text" && value !== "json") return refused(backend, `--format must be text or json, not ${value}.`);
+    format = value;
+  }
+  let jsonOut: string | undefined;
+  const jsonOutAt = words.indexOf("--json-out");
+  if (jsonOutAt >= 0) {
+    jsonOut = words[jsonOutAt + 1];
+    words.splice(jsonOutAt, 2);
+    if (jsonOut === undefined || jsonOut.length === 0) return refused(backend, "--json-out needs a file path.");
+  }
+  const emit = (result: { text: string; exitCode: number; notes?: string[]; audits?: Map<string, GateAudit>; read?: string[]; generated?: string[] }) => {
+    if (format === "text" && jsonOut === undefined) return result;
+    const json = JSON.stringify(buildTrustGateReceipt(backend ?? "", result), null, 2);
+    if (jsonOut !== undefined) {
+      const target = resolve(jsonOut);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, `${json}\n`, "utf8");
+    }
+    return format === "json" ? { ...result, text: json } : result;
+  };
   let root: string | undefined;
   const at = words.indexOf("--root");
   if (at >= 0) {
@@ -121,7 +217,7 @@ export async function trustGate(args: readonly string[], auditProgram: string, s
     }
     try {
       const result = await gobraTrust({ files: words.map(file => resolve(file)), root: top, signal: signal ?? controller?.signal });
-      return { text: result.text, exitCode: result.ok ? 0 : 1 };
+      return emit({ text: result.text, exitCode: result.ok ? 0 : 1 });
     } finally {
       if (controller) {
         process.off("SIGINT", stop);
@@ -142,7 +238,7 @@ export async function trustGate(args: readonly string[], auditProgram: string, s
     if (option !== undefined) return refused(backend, `trust-gate lemmascript has no option ${option}.`);
     if (!words.length) return refused(backend, "trust-gate lemmascript needs the .ts files to check.");
     const result = await lemmascriptTrust({ files: words.map(file => resolve(file)), root: top, auditProgram: resolve(auditProgram) });
-    return { text: result.text, exitCode: result.ok ? 0 : 1, notes: result.helpers, audits: result.audits };
+    return emit({ text: result.text, exitCode: result.ok ? 0 : 1, notes: result.helpers, audits: result.audits });
   }
   if (backend === "pulse-c") {
     const runs: { files: string[]; specs: { file: string; out?: string }[]; out: string }[] = [];
@@ -166,7 +262,7 @@ export async function trustGate(args: readonly string[], auditProgram: string, s
     if (runs.some(run => !run.files.length)) return refused(backend, `--run ${runs.find(run => !run.files.length)!.out} needs the .c files PAL translates in that run.`);
     const owned = new Set(runs.flatMap(run => run.files.map(file => resolve(file))));
     const result = await palTrust({ runs: runs satisfies PalRun[], root: top, ...whole ? {} : { owned: (path: string) => owned.has(path) } });
-    return { text: result.text, exitCode: result.ok ? 0 : 1, read: result.read, generated: result.generated };
+    return emit({ text: result.text, exitCode: result.ok ? 0 : 1, read: result.read, generated: result.generated });
   }
   if (backend === "pulse-csharp") {
     const option = (name: string) => {
@@ -184,12 +280,12 @@ export async function trustGate(args: readonly string[], auditProgram: string, s
     if (!dir || !palcs || project === "") return refused(backend, `trust-gate pulse-csharp needs ${[...!dir ? ["--out <out>"] : [], ...!palcs ? ["--palcs <pal-csharp checkout>"] : [], ...project === "" ? ["the value of --project"] : []].join(" and ")}.`);
     if (!words.length) return refused(backend, "trust-gate pulse-csharp needs the .cs files to check.");
     const result = await palcsTrust({ files: words.map(file => resolve(file)), out: resolve(dir), palcs: resolve(palcs), root: top, ...project === undefined ? {} : { project: resolve(project) } });
-    return { text: result.text, exitCode: result.ok ? 0 : 1 };
+    return emit({ text: result.text, exitCode: result.ok ? 0 : 1 });
   }
   if (backend === "pulse-csharp-files") {
     if (words.length !== 1) return refused(backend, "trust-gate pulse-csharp-files needs one project file, <project.csproj>.");
     const files = await csharpProjectFiles(words[0]!, process.cwd());
-    return typeof files === "string" ? { text: files, exitCode: 1 } : { text: files.join("\n"), exitCode: 0 };
+    return emit(typeof files === "string" ? { text: files, exitCode: 1 } : { text: files.join("\n"), exitCode: 0 });
   }
   return refused(undefined, backend === undefined ? "trust-gate needs the backend to check first." : `trust-gate has no backend ${backend}.`);
 }
