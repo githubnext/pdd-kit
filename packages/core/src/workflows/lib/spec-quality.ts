@@ -716,7 +716,7 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
                     const judged = known?.unviable === false ? known : undefined;
                     const survived = mutant.outcome === "survived";
                     mutants.set(key, {
-                        mutant, check: judged?.survived ? judged.check : report.check, survived: survived || judged?.survived === true,
+                        mutant: judged?.survived ? judged.mutant : mutant, check: judged?.survived ? judged.check : report.check, survived: survived || judged?.survived === true,
                         timedOut: mutant.outcome === "timeout" || judged?.timedOut === true, unviable: false,
                         claim: judged?.claim ?? (survived ? claims.get(mutant.id) : undefined),
                     });
