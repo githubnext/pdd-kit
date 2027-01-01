@@ -1049,6 +1049,8 @@ test("citing one run twice, or two runs over the same sites, doesn't add mutants
     assert.deepEqual(overlapping.survivors.map(survivor => survivor.mutant.id), [firstOfEight], "killed in one run and survived in another is a survivor");
     const reversed = await judge(cwd, scratch, [{ ...given[0]!, mutation: [{ kind: "spec", report: other, survivors: [] }, { kind: "spec", report: half, survivors: [] }, given[0]!.mutation[1]!] }]);
     assert.deepEqual(reversed.survivors.map(survivor => survivor.mutant.id), [firstOfEight], "whichever run comes last");
+    assert.equal(overlapping.survivors[0]!.mutant.outcome, "survived", "the survivor record keeps the outcome of the run it survived");
+    assert.equal(reversed.survivors[0]!.mutant.outcome, "survived", "in either report order");
     assert.equal(reversed.status, "fail");
 });
 
